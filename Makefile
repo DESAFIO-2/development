@@ -50,7 +50,7 @@ help:
 	@echo "  make semana3-quatro-bracos-v3 - Tabela dos 4 braços da rodada v3"
 	@echo "  make guardrail-holdout     - Camada 1, camada 2 (Llama Guard 3) e as duas no holdout"
 	@echo "  make demo-agents           - Executa os 5 cenários da orquestração Semana 4 via API"
-	@echo "  make semana4-pilot         - Piloto MacBook/Ollama (2 cenários, Qwen2.5 7B vs 14B)"
+	@echo "  make semana4-pilot         - Piloto Ollama (2 cenários; modelos em S4_MODELS)"
 	@echo "  make semana4-compare       - Comparativo completo Semana 4 no Ollama local"
 	@echo "  make semana4-eval          - Avaliação automatizada Semana 4 (controles + Juiz LLM + RAGAS)"
 	@echo "  make demo-multimodal       - Demonstração multimodal Semana 5 (PDF digital + texto/áudio)"
