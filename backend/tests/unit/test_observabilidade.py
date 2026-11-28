@@ -18,10 +18,11 @@ def test_toda_resposta_tem_request_id() -> None:
     assert len(response.headers["X-Request-ID"]) == 32
 
 
-def test_reaproveita_request_id_recebido() -> None:
+def test_substitui_request_id_recebido() -> None:
     response = client.get("/health", headers={"X-Request-ID": "abc123"})
 
-    assert response.headers["X-Request-ID"] == "abc123"
+    assert response.headers["X-Request-ID"] != "abc123"
+    assert len(response.headers["X-Request-ID"]) == 32
 
 
 def test_registra_rota_status_e_duracao(caplog: pytest.LogCaptureFixture) -> None:
@@ -60,12 +61,12 @@ def test_formatador_gera_json_com_request_id() -> None:
 
 
 def test_requisicao_gera_span_com_rota_e_request_id(spans: InMemorySpanExporter) -> None:
-    client.get("/health", headers={"X-Request-ID": "abc123"})
+    response = client.get("/health", headers={"X-Request-ID": "abc123"})
 
     span_http = next(s for s in spans.get_finished_spans() if s.parent is None)
     atributos = span_http.attributes or {}
     assert atributos["http.route"] == "/health"
-    assert atributos["app.request_id"] == "abc123"
+    assert atributos["app.request_id"] == response.headers["X-Request-ID"]
 
 
 def test_trace_operation_vira_span(spans: InMemorySpanExporter) -> None:

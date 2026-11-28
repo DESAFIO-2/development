@@ -67,7 +67,9 @@ async def registrar_requisicao(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     """Dá um ID a cada requisição, devolve no cabeçalho e registra rota, status e duração."""
-    request_id = request.headers.get(CABECALHO_REQUEST_ID) or uuid.uuid4().hex
+    # A borda pública não confia em IDs fornecidos pelo cliente: mesmo uma
+    # string curta/alfanumérica pode conter dado pessoal e contaminar traces.
+    request_id = uuid.uuid4().hex
     token = request_id_var.set(request_id)
     # Grava o request_id no trace da requisição: dá para buscar por ele no Jaeger.
     trace.get_current_span().set_attribute("app.request_id", request_id)

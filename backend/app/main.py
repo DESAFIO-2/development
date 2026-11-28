@@ -1,8 +1,10 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.autenticacao import configurar as configurar_auth
 from app.api.autenticacao import construir_autenticacao
@@ -20,6 +22,7 @@ from app.api.routes.agents import router as agents_router
 from app.api.routes.multimodal import router as multimodal_router
 from app.api.routes.pharmacies import router as pharmacies_router
 from app.api.routes.prescriptions import router as prescriptions_router
+from app.api.schemas.erro import ErroDTO, erros_validacao_seguros
 from app.container import build_services, set_services
 from app.core.config import settings
 from app.core.logs import configurar_logs
@@ -56,7 +59,19 @@ app = FastAPI(
     docs_url="/docs" if settings.docs_expostos else None,
     redoc_url="/redoc" if settings.docs_expostos else None,
     openapi_url="/openapi.json" if settings.docs_expostos else None,
+    responses={422: {"model": ErroDTO, "description": "Entrada inválida"}},
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def erro_validacao_seguro(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Não serializa input, contexto, mensagens ou chaves arbitrárias do usuário."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": erros_validacao_seguros(exc.errors())},
+    )
+
+
 # Ordem: o último middleware registrado é o mais externo. Teto de corpo e rate
 # limit ficam por dentro do CORS e dos cabeçalhos, para que um 413/429 também
 # saia com CORS (o app web lê o erro) e com os cabeçalhos de segurança.
@@ -78,6 +93,7 @@ if settings.cors_origins_list:
         allow_methods=["GET", "POST", "OPTIONS"],
         # Token vai no cabeçalho Authorization (nunca em cookie): CSRF não se aplica.
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 app.middleware("http")(registrar_requisicao)
 app.middleware("http")(aplicar_cabecalhos_seguranca)
