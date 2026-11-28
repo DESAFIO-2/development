@@ -13,7 +13,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
-from app.api.schemas.erro import ERROS_MULTIMODAL
+from app.api.autenticacao import ROTA_COM_LOGIN
+from app.api.schemas.erro import (
+    ERROS_MULTIMODAL,
+    MUITAS_REQUISICOES,
+    NAO_AUTENTICADO,
+    erros_validacao_seguros,
+)
 from app.api.schemas.prescription_request import DataISO, MedicationItemDTO
 from app.application.multimodal import MultimodalRequest, MultimodalResponse
 from app.container import get_services
@@ -152,7 +158,7 @@ def _parsear_itens_json(itens_json: str | None) -> list[MedicationItemInput]:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(include_input=False, include_context=False, include_url=False),
+                detail=erros_validacao_seguros(exc.errors()),
             ) from exc
         itens.append(MedicationItemInput.model_validate(dto.model_dump()))
     return itens
@@ -161,8 +167,9 @@ def _parsear_itens_json(itens_json: str | None) -> list[MedicationItemInput]:
 @router.post(
     "/multimodal",
     response_model=MultimodalResponse,
-    responses=ERROS_MULTIMODAL,
+    responses={**ERROS_MULTIMODAL, **MUITAS_REQUISICOES, **NAO_AUTENTICADO},
     openapi_extra=_MULTIMODAL_OPENAPI_EXTRA,
+    dependencies=ROTA_COM_LOGIN,
 )
 async def orchestrate_multimodal(request: Request) -> MultimodalResponse:
     content_type_raw = request.headers.get("Content-Type", "")
@@ -246,7 +253,7 @@ async def orchestrate_multimodal(request: Request) -> MultimodalResponse:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(include_input=False, include_context=False, include_url=False),
+                detail=erros_validacao_seguros(exc.errors()),
             ) from exc
 
         itens = _parsear_itens_json(campos.itens_json)
@@ -265,7 +272,7 @@ async def orchestrate_multimodal(request: Request) -> MultimodalResponse:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(include_input=False, include_context=False, include_url=False),
+                detail=erros_validacao_seguros(exc.errors()),
             ) from exc
 
         services = get_services()
