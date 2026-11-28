@@ -86,6 +86,24 @@ O schema é criado na subida (`CREATE TABLE IF NOT EXISTS`). Para os testes de c
 
 ## Limitações conhecidas e próximos passos
 
+### Candidata pós-Strix (28/11/2026)
+
+- Rotação de refresh passa a consumir e inserir em uma operação atômica;
+  revogação familiar usa a mesma exclusão no PostgreSQL. Ver [ADR 0010](../adr/0010_rotacao_refresh_atomica.md).
+  Testes no banco ainda precisam ser executados antes de promover a candidata.
+- `X-Request-ID` é sempre gerado pelo servidor. O cliente deve guardar o ID da
+  resposta, exposto por CORS; IDs enviados não são propagados para logs/traces.
+- Erros 422 de validação automática e de modelos multimodais usam lista segura:
+  `loc` preserva apenas campos conhecidos/índices; `msg` vem de um catálogo controlado (por tipo de erro e por regras de negócio conhecidas, como data futura) e é genérica fora dele.
+  Não incluem `input`, `ctx` nem mensagens originadas na entrada.
+- A imagem usa Uvicorn com proxy headers explícitos e `FORWARDED_ALLOW_IPS`
+  restrito por padrão a loopback. Configurar a cadeia real com Tayrine.
+  Access log do servidor desabilitado para não imprimir query strings; logs
+  estruturados da aplicação continuam ativos. Rever também logs da borda.
+- Não houve mudança de TTL, política de cadastro ou parâmetros Argon2 de produção.
+
+Para os demais integrantes, consultar o [guia de integração](../runbooks/integracao_semana6.md).
+
 - **Revogação do access token:** depois de "sair", o access token emitido continua válido até expirar (no máximo 15 minutos), porque é validado sem consulta ao banco.
 - **Login em aparelho novo:** o perfil exibido é o de demonstração (`mobile/src/data/mock.ts`) com o CPF da pessoa, porque o perfil completo só existe no aparelho onde foi feito o cadastro. Definir com o time se o perfil passa a ser sincronizado, cifrado, pela API.
 - **DAST:** o `make dast` sobe a API com `APP_AUTH_OBRIGATORIA=true`, cadastra um usuário sintético e passa o token ao ZAP (`ZAP_AUTH_HEADER_VALUE`) e ao Schemathesis (`-H`). Assim o ZAP e o Schemathesis exercitam a autenticação de verdade. O rate limit segue desligado no DAST, senão o fuzzing viraria uma sequência de 429. O Postgres fica de fora: a API do DAST usa o repositório em memória.

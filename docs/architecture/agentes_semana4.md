@@ -154,8 +154,11 @@ uv run python -m app.agents.demo --strict --summary
 ```
 
 Para comparar `qwen2.5:7b` vs `qwen2.5:14b` no MacBook com checkpoints e medição
-de latência RNF04 (`evals/runners/semana4_comparativo.py`), use `make semana4-pilot`
-(2 cenários) e `make semana4-compare` (5 cenários) na raiz do repositório.
+de latência RNF04 (`evals/runners/semana4_comparativo.py`), informe explicitamente
+`S4_MODELS="qwen2.5:7b qwen2.5:14b"` ao usar `make semana4-pilot` e
+`make semana4-compare`. O padrão atual do Makefile/runner é `qwen3.5:4b`.
+Use diretórios próprios de piloto e coleta, sem sobrescrever resultados antigos;
+comandos completos no [runbook do MacBook](../runbooks/validacao_macbook_pos_strix.md).
 Para testar apenas o 14B na demo, alterar somente `APP_AGENTS_MODEL=qwen2.5:14b`.
 No PowerShell, usar `$env:APP_AGENTS_PROVIDER='ollama'` e
 `$env:APP_AGENTS_MODEL='qwen2.5:7b'`. Nenhum modelo é baixado automaticamente pela API.

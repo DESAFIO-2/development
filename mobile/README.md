@@ -47,3 +47,27 @@ cd mobile
 npx tsc --noEmit
 npx eslint src
 ```
+
+## Inventário: real × simulado (verificado no código em 28/11/2026)
+
+Levantado por leitura e busca no código de `mobile/src`; não foi executado em aparelho
+nem contra uma API implantada. Serve para a Tayrine distinguir o que já fala com o
+backend do que ainda é demonstração. Atualize esta tabela a cada tela integrada.
+
+| Tela / fluxo | Estado | Evidência e pendência |
+| --- | --- | --- |
+| Cadastro, login, renovação de sessão e sair | **Real** (API `/api/v1/auth/*`) | `state/auth.ts` chama `cadastrarConta`, `entrarConta`, `renovarSessao`, `sairConta`. |
+| Biometria e bloqueio por inatividade | Local do aparelho | `state/auth.ts`; não depende da API. |
+| Perfil após login em aparelho novo | **Simulado** | `state/auth.ts` usa `usuarioMock` com o CPF digitado; deve virar "perfil não sincronizado", não pessoa fictícia. |
+| "Esqueci minha senha" | **Simulado** | `login.tsx` exibe "Enviamos um código..." sem enviar nada; deve ficar indisponível. |
+| Entrar com gov.br | Indisponível | `login.tsx` mostra aviso "em breve". |
+| Início (agenda, renovação, rastreio) | **Simulado** | `inicio.tsx` usa `agenda` do mock; os toasts de renovação enviada à UBS e de entrega até sexta não chamam API. |
+| Receitas | **Simulado** | `receitas.tsx` usa `receitas` do mock; renovar e digitalizar são apenas toasts. `orchestrateMultimodal` não é chamado. |
+| Farmácias | **Simulado** | `farmacias.tsx` usa `farmacias` do mock, mapa por URL externa e texto fixo de proximidade. `fetchNearbyPharmacies` e `fetchCeafStock` não são chamados. |
+| Zelo (chat) | **Simulado** | `zelo.tsx` responde com `respostaDemo`; `orchestrateAgents` não é chamado. |
+| Remédios e doses | Estado local em memória | `state/app-state.tsx` guarda doses sem persistir nem chamar API (Losartana já vem marcada às 08:05); o toast diz "registrada no seu prontuário". |
+| Notificações | **Simulado** | `notificacoes.tsx` usa `notificacoes` do mock. |
+
+Funções de `services/api.ts` sem nenhuma tela consumidora: `checkHealth`,
+`autocompleteMedications`, `auditPrescription`, `orchestrateAgents`,
+`orchestrateMultimodal`, `fetchNearbyPharmacies`, `fetchCeafStock`.
