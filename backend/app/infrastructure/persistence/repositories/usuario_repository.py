@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from psycopg.rows import dict_row
@@ -149,6 +149,48 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
             self._um("SELECT * FROM sessoes_refresh WHERE token_hash = %s", (token_hash,))
         )
 
+    def trocar_sessao(self, anterior: bytes, nova: SessaoRefresh, agora: datetime) -> bool:
+        # Mesmo lock transacional usado pelo logout. Nenhum sucessor pode ser
+        # inserido entre a leitura e a revogação da família, inclusive entre processos.
+        with self.pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (nova.familia.int % (2**63),))
+            atual = _sessao(
+                cast(
+                    dict[str, Any] | None,
+                    conn.execute(
+                        "SELECT * FROM sessoes_refresh WHERE token_hash = %s", (anterior,)
+                    ).fetchone(),
+                )
+            )
+            if (
+                atual is None
+                or atual.familia != nova.familia
+                or atual.usuario_id != nova.usuario_id
+            ):
+                return False
+            if atual.revogado_em is not None:
+                conn.execute(
+                    "UPDATE sessoes_refresh SET revogado_em = %s "
+                    "WHERE familia = %s AND revogado_em IS NULL",
+                    (agora, atual.familia),
+                )
+                return False
+            if atual.expira_em <= agora:
+                return False
+            conn.execute(
+                "UPDATE sessoes_refresh SET revogado_em = %s WHERE id = %s", (agora, atual.id)
+            )
+            conn.execute(
+                "INSERT INTO sessoes_refresh "
+                "(id, usuario_id, familia, token_hash, expira_em) VALUES (%s, %s, %s, %s, %s)",
+                (nova.id, nova.usuario_id, nova.familia, nova.token_hash, nova.expira_em),
+            )
+            conn.execute(
+                "DELETE FROM sessoes_refresh WHERE familia = %s AND expira_em < %s",
+                (nova.familia, agora),
+            )
+            return True
+
     def revogar_sessao(self, sessao_id: UUID, agora: datetime) -> bool:
         return (
             self._executar(
@@ -159,11 +201,13 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
         )
 
     def revogar_familia(self, familia: UUID, agora: datetime) -> None:
-        self._executar(
-            "UPDATE sessoes_refresh SET revogado_em = %s "
-            "WHERE familia = %s AND revogado_em IS NULL",
-            (agora, familia),
-        )
+        with self.pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (familia.int % (2**63),))
+            conn.execute(
+                "UPDATE sessoes_refresh SET revogado_em = %s "
+                "WHERE familia = %s AND revogado_em IS NULL",
+                (agora, familia),
+            )
 
 
 class MemoriaUsuarioRepository(UsuarioRepositoryPort):
@@ -219,6 +263,26 @@ class MemoriaUsuarioRepository(UsuarioRepositoryPort):
     def salvar_sessao(self, sessao: SessaoRefresh) -> None:
         with self._lock:
             self._sessoes[sessao.id] = sessao
+
+    def trocar_sessao(self, anterior: bytes, nova: SessaoRefresh, agora: datetime) -> bool:
+        with self._lock:
+            atual = next((s for s in self._sessoes.values() if s.token_hash == anterior), None)
+            if (
+                atual is None
+                or atual.familia != nova.familia
+                or atual.usuario_id != nova.usuario_id
+            ):
+                return False
+            if atual.revogado_em is not None:
+                for sid, sessao in list(self._sessoes.items()):
+                    if sessao.familia == atual.familia and sessao.revogado_em is None:
+                        self._sessoes[sid] = replace(sessao, revogado_em=agora)
+                return False
+            if atual.expira_em <= agora:
+                return False
+            self._sessoes[atual.id] = replace(atual, revogado_em=agora)
+            self._sessoes[nova.id] = nova
+            return True
 
     def buscar_sessao_por_hash(self, token_hash: bytes) -> SessaoRefresh | None:
         with self._lock:

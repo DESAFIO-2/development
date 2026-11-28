@@ -81,6 +81,10 @@ class UsuarioRepositoryPort(ABC):
     def salvar_sessao(self, sessao: SessaoRefresh) -> None: ...
 
     @abstractmethod
+    def trocar_sessao(self, anterior: bytes, nova: SessaoRefresh, agora: datetime) -> bool:
+        """Consome e insere atomicamente; reuso revoga a família antes de retornar False."""
+
+    @abstractmethod
     def buscar_sessao_por_hash(self, token_hash: bytes) -> SessaoRefresh | None: ...
 
     @abstractmethod
@@ -211,13 +215,11 @@ class AutenticacaoService:
             raise CredenciaisInvalidas
         if sessao.expira_em <= agora:
             raise CredenciaisInvalidas
-        if not self.repo.revogar_sessao(sessao.id, agora):
-            # Outra requisição trocou este mesmo token ao mesmo tempo: trata como reuso.
-            self.repo.revogar_familia(sessao.familia, agora)
-            raise CredenciaisInvalidas
         if self.repo.buscar_por_id(sessao.usuario_id) is None:
             raise CredenciaisInvalidas
-        return self._emitir(sessao.usuario_id, familia=sessao.familia)
+        return self._emitir(
+            sessao.usuario_id, familia=sessao.familia, anterior=_hash_token(refresh_token)
+        )
 
     def sair(self, refresh_token: str) -> None:
         """Encerra a sessão deste aparelho. Token desconhecido não é erro (idempotente)."""
@@ -227,7 +229,7 @@ class AutenticacaoService:
 
     # --- Tokens ----------------------------------------------------------------
 
-    def _emitir(self, usuario_id: UUID, *, familia: UUID) -> Tokens:
+    def _emitir(self, usuario_id: UUID, *, familia: UUID, anterior: bytes | None = None) -> Tokens:
         agora = self.relogio()
         claims: dict[str, Any] = {
             "sub": str(usuario_id),
@@ -241,15 +243,17 @@ class AutenticacaoService:
         }
         access = jwt.encode(claims, self.config.jwt_secret, algorithm=ALGORITMO_JWT)
         refresh = secrets.token_urlsafe(32)
-        self.repo.salvar_sessao(
-            SessaoRefresh(
-                id=uuid.uuid4(),
-                usuario_id=usuario_id,
-                familia=familia,
-                token_hash=_hash_token(refresh),
-                expira_em=agora + self.config.refresh_ttl,
-            )
+        sessao = SessaoRefresh(
+            id=uuid.uuid4(),
+            usuario_id=usuario_id,
+            familia=familia,
+            token_hash=_hash_token(refresh),
+            expira_em=agora + self.config.refresh_ttl,
         )
+        if anterior is None:
+            self.repo.salvar_sessao(sessao)
+        elif not self.repo.trocar_sessao(anterior, sessao, agora):
+            raise CredenciaisInvalidas
         return Tokens(
             access_token=access,
             refresh_token=refresh,

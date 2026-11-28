@@ -11,6 +11,7 @@ import os
 import threading
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -67,6 +68,65 @@ def _sessao(usuario_id: uuid.UUID, familia: uuid.UUID, dias: int = 30) -> Sessao
     )
 
 
+def test_rotacoes_concorrentes_revogam_todos_os_sucessores(repo: UsuarioRepositoryPort) -> None:
+    u = _usuario()
+    repo.criar(u)
+    original = _sessao(u.id, uuid.uuid4())
+    repo.salvar_sessao(original)
+    novos = [_sessao(u.id, original.familia) for _ in range(2)]
+    barreira = threading.Barrier(2)
+
+    def trocar(nova: SessaoRefresh) -> bool:
+        barreira.wait(timeout=10)
+        return repo.trocar_sessao(original.token_hash, nova, AGORA)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        resultados = list(executor.map(trocar, novos))
+    assert sorted(resultados) == [False, True]
+    for nova in novos:
+        sessao = repo.buscar_sessao_por_hash(nova.token_hash)
+        assert sessao is None or sessao.revogado_em is not None
+
+
+def test_logout_concorrente_nao_deixa_sucessor(repo: UsuarioRepositoryPort) -> None:
+    u = _usuario()
+    repo.criar(u)
+    original = _sessao(u.id, uuid.uuid4())
+    outro_aparelho = _sessao(u.id, uuid.uuid4())
+    repo.salvar_sessao(original)
+    repo.salvar_sessao(outro_aparelho)
+    nova = _sessao(u.id, original.familia)
+    barreira = threading.Barrier(2)
+
+    def trocar() -> bool:
+        barreira.wait(timeout=10)
+        return repo.trocar_sessao(original.token_hash, nova, AGORA)
+
+    def sair() -> None:
+        barreira.wait(timeout=10)
+        repo.revogar_familia(original.familia, AGORA)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        troca, saida = executor.submit(trocar), executor.submit(sair)
+        troca.result(timeout=15)
+        saida.result(timeout=15)
+    atual = repo.buscar_sessao_por_hash(nova.token_hash)
+    assert atual is None or atual.revogado_em is not None
+    assert repo.buscar_sessao_por_hash(outro_aparelho.token_hash) == outro_aparelho
+
+
+def test_troca_recusa_token_expirado_e_familia_incorreta(repo: UsuarioRepositoryPort) -> None:
+    u = _usuario()
+    repo.criar(u)
+    original = _sessao(u.id, uuid.uuid4(), dias=1)
+    repo.salvar_sessao(original)
+    nova = _sessao(u.id, original.familia)
+    assert not repo.trocar_sessao(original.token_hash, nova, AGORA + timedelta(days=2))
+    assert not repo.trocar_sessao(original.token_hash, _sessao(u.id, uuid.uuid4()), AGORA)
+    assert repo.buscar_sessao_por_hash(nova.token_hash) is None
+    assert repo.buscar_sessao_por_hash(original.token_hash) == original
+
+
 def test_criar_e_buscar(repo: UsuarioRepositoryPort) -> None:
     u = _usuario()
     assert repo.criar(u)
@@ -74,6 +134,21 @@ def test_criar_e_buscar(repo: UsuarioRepositoryPort) -> None:
     assert repo.buscar_por_id(u.id) == u
     assert repo.buscar_por_cpf_hmac(b"x" * 32) is None
     assert repo.buscar_por_id(uuid.uuid4()) is None
+
+
+def test_falha_de_insert_na_rotacao_reverte_consumo_postgres(repo: UsuarioRepositoryPort) -> None:
+    if not isinstance(repo, PostgresUsuarioRepository):
+        pytest.skip("rollback transacional é contrato específico do PostgreSQL")
+    from psycopg.errors import UniqueViolation
+
+    u = _usuario()
+    repo.criar(u)
+    original = _sessao(u.id, uuid.uuid4())
+    repo.salvar_sessao(original)
+    # ID duplicado força erro depois do UPDATE: a transação precisa voltar inteira.
+    with pytest.raises(UniqueViolation):
+        repo.trocar_sessao(original.token_hash, original, AGORA)
+    assert repo.buscar_sessao_por_hash(original.token_hash) == original
 
 
 def test_cpf_duplicado_devolve_false(repo: UsuarioRepositoryPort) -> None:
