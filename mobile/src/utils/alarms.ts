@@ -81,17 +81,65 @@ export async function dispararAlertaDose(dose: DoseAlerta, segundos = 5): Promis
   }
 }
 
+const PREFIXO_DIARIO = 'remedia-diario-';
+
+/**
+ * Um alarme diário por remédio cadastrado, no horário dele. Refaz tudo a cada
+ * mudança na lista: cancela os diários anteriores e agenda os atuais. Lista vazia
+ * só cancela (e não pede permissão).
+ */
+export async function sincronizarAlarmesDiarios(remedios: DoseAlerta[]): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    await configurarAlarmes();
+    const agendados = await Notifications.getAllScheduledNotificationsAsync();
+    await Promise.all(
+      agendados
+        .filter((n) => n.identifier.startsWith(PREFIXO_DIARIO))
+        .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
+    );
+    if (remedios.length === 0) return true;
+    if (!(await temPermissao())) return false;
+    for (const r of remedios) {
+      const [hour, minute] = r.horario.split(':').map(Number);
+      await Notifications.scheduleNotificationAsync({
+        identifier: `${PREFIXO_DIARIO}${r.id ?? r.nome}`,
+        content: conteudo(r),
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          ...(canalPronto ? { channelId: CANAL_ANDROID } : {}),
+        },
+      });
+    }
+    return true;
+  } catch (e) {
+    console.warn('[alarmes] falha ao agendar os alarmes diários.', e);
+    return false;
+  }
+}
+
+/** Apaga todos os alarmes diários (usado ao apagar os dados do aparelho). */
+export async function cancelarAlarmesDiarios(): Promise<void> {
+  await sincronizarAlarmesDiarios([]);
+}
+
+function conteudo(dose: DoseAlerta): Notifications.NotificationContentInput {
+  return {
+    // Texto curto de propósito: telas de pulseira mostram ~2 linhas.
+    title: `💊 ${dose.nome} ${dose.dose}`.trim(),
+    body: `Hora do remédio • ${dose.horario}`,
+    categoryIdentifier: CATEGORIA_DOSE,
+    sound: 'default',
+    priority: Notifications.AndroidNotificationPriority.MAX,
+    data: { medId: dose.id ?? dose.nome.toLowerCase(), nome: `${dose.nome} ${dose.dose}`.trim() },
+  };
+}
+
 async function agendar(dose: DoseAlerta, segundos: number) {
   await Notifications.scheduleNotificationAsync({
-    content: {
-      // Texto curto de propósito: telas de pulseira mostram ~2 linhas.
-      title: `💊 ${dose.nome} ${dose.dose}`,
-      body: `Hora do remédio • ${dose.horario}`,
-      categoryIdentifier: CATEGORIA_DOSE,
-      sound: 'default',
-      priority: Notifications.AndroidNotificationPriority.MAX,
-      data: { medId: dose.id ?? dose.nome.toLowerCase(), nome: `${dose.nome} ${dose.dose}` },
-    },
+    content: conteudo(dose),
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: segundos,

@@ -1,12 +1,14 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 
 import { Screen } from '@/components/layout/screen';
 import { Icon } from '@/components/ui/icon';
+import { Vazio } from '@/components/layout/form-screen';
 import { Button, Card, LinearGradient, Pill } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
-import { receitas, type Receita } from '@/data/mock';
 import { useApp } from '@/state/app-state';
+import { type Receita, situacaoReceita, type StatusReceita } from '@/state/dados';
 import { accentBorder, shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
 
@@ -18,43 +20,13 @@ const STATUS = {
   vencida: { label: 'Vencida', tone: 'neutral' as const, barra: 'bg-outline' },
 };
 
-/** Desenho de QR code ilustrativo (o código real virá do backend). */
-function QrIlustrativo({ seed }: { seed: string }) {
-  const n = 21;
-  let h = 0;
-  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const cells: boolean[] = [];
-  for (let i = 0; i < n * n; i++) {
-    h = (h * 1103515245 + 12345) >>> 0;
-    cells.push(((h >> 16) & 1) === 1);
-  }
-  const finder = (r: number, c: number) => {
-    const inBox = (r0: number, c0: number) => r >= r0 && r < r0 + 7 && c >= c0 && c < c0 + 7;
-    const box = inBox(0, 0) ? [0, 0] : inBox(0, n - 7) ? [0, n - 7] : inBox(n - 7, 0) ? [n - 7, 0] : null;
-    if (!box) return null;
-    const rr = r - box[0];
-    const cc = c - box[1];
-    return rr === 0 || rr === 6 || cc === 0 || cc === 6 || (rr >= 2 && rr <= 4 && cc >= 2 && cc <= 4);
-  };
-  return (
-    <View className="rounded-xl bg-surface-container-lowest p-3" style={{ width: 21 * 9 + 24 }}>
-      {Array.from({ length: n }).map((_, r) => (
-        <View key={r} className="flex-row">
-          {Array.from({ length: n }).map((__, c) => {
-            const f = finder(r, c);
-            const on = f ?? cells[r * n + c];
-            return <View key={c} style={{ width: 9, height: 9, backgroundColor: on ? colors.primary : 'transparent' }} />;
-          })}
-        </View>
-      ))}
-    </View>
-  );
-}
+type ReceitaComStatus = Receita & { status: StatusReceita; diasRestantes: number; diasTotais: number };
 
-function ReceitaCard({ r, onMostrar, onRenovar }: { r: Receita; onMostrar: () => void; onRenovar: () => void }) {
+function ReceitaCard({ r, onRenovar, onRemover }: { r: ReceitaComStatus; onRenovar: () => void; onRemover: () => void }) {
   const st = STATUS[r.status];
   const pct = Math.max(0, Math.min(1, r.diasRestantes / r.diasTotais));
   const vencida = r.status === 'vencida';
+  const medico = [r.medico, r.crm].filter(Boolean).join(' • ');
   return (
     <View
       className={`gap-3 overflow-hidden rounded-xl bg-surface-container-lowest p-4 ${vencida ? 'opacity-70' : ''}`}
@@ -76,9 +48,11 @@ function ReceitaCard({ r, onMostrar, onRenovar }: { r: Receita; onMostrar: () =>
             <Txt v="title-md" className="text-primary">
               {r.medicamento}
             </Txt>
-            <Txt v="body-sm" className="text-on-surface-variant">
-              {r.posologia}
-            </Txt>
+            {r.posologia ? (
+              <Txt v="body-sm" className="text-on-surface-variant">
+                {r.posologia}
+              </Txt>
+            ) : null}
           </View>
         </View>
         <Pill label={st.label} tone={st.tone} upper />
@@ -87,7 +61,7 @@ function ReceitaCard({ r, onMostrar, onRenovar }: { r: Receita; onMostrar: () =>
       <View className="flex-row items-center gap-2 rounded-lg bg-surface-container-low px-3 py-2">
         <Icon name="stethoscope" size={16} color="secondary" />
         <Txt v="label-sm" w="medium" className="flex-1 text-on-surface" numberOfLines={1}>
-          {r.medico} • {r.crm}
+          {medico || 'Médico não informado'}
         </Txt>
         <Txt v="label-sm" w="medium" className="text-on-surface-variant">
           {r.tipo}
@@ -110,22 +84,37 @@ function ReceitaCard({ r, onMostrar, onRenovar }: { r: Receita; onMostrar: () =>
         </View>
       </View>
 
-      {!vencida && (
-        <View className="flex-row gap-2">
-          <Button label="Mostrar na farmácia" icon="qr_code" className="flex-1" onPress={onMostrar} />
-          {r.status === 'vencendo' && (
-            <Button label="Renovar" icon="sync_saved_loc" variant="surface" onPress={onRenovar} />
-          )}
-        </View>
-      )}
+      <View className="flex-row gap-2">
+        {r.status !== 'ativa' && (
+          <Button label="Como renovar" icon="sync_saved_loc" className="flex-1" onPress={onRenovar} />
+        )}
+        <Button
+          label="Remover"
+          icon="delete_outline"
+          iconColor="error"
+          variant="surface"
+          className={r.status === 'ativa' ? 'flex-1' : ''}
+          onPress={onRemover}
+        />
+      </View>
     </View>
   );
 }
 
 export default function Receitas() {
-  const { toast } = useApp();
+  const { usuario, receitas: cadastradas, carregado, removerReceita, toast } = useApp();
   const [filtro, setFiltro] = useState<Filtro>('ativas');
-  const [aberta, setAberta] = useState<Receita | null>(null);
+
+  const receitas: ReceitaComStatus[] = cadastradas
+    .map((r) => ({ ...r, ...situacaoReceita(r) }))
+    .sort((a, b) => a.diasRestantes - b.diasRestantes);
+
+  function confirmarRemocao(r: Receita) {
+    Alert.alert(`Remover a receita de ${r.medicamento}?`, 'Ela sai só deste aparelho.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Remover', style: 'destructive', onPress: () => removerReceita(r.id) },
+    ]);
+  }
 
   const lista = receitas.filter((r) =>
     filtro === 'ativas' ? r.status !== 'vencida' : filtro === 'vencendo' ? r.status === 'vencendo' : r.status === 'vencida',
@@ -151,7 +140,7 @@ export default function Receitas() {
           Minhas Receitas
         </Txt>
         <Txt v="body-sm" className="text-on-surface-variant">
-          Todas as suas receitas em um só lugar. Mostre o código na farmácia para retirar seu remédio de graça.
+          Guarde suas receitas e saiba quando cada uma vence, para renovar a tempo na UBS.
         </Txt>
       </View>
 
@@ -195,20 +184,20 @@ export default function Receitas() {
       {/* Adicionar */}
       <Pressable
         accessibilityRole="button"
-        onPress={() => toast('Aponte a câmera para a receita em papel para digitalizar.', 'document_scanner')}
+        onPress={() => router.push('/nova-receita')}
         className="flex-row items-center gap-3 rounded-xl border-2 border-dashed border-primary-fixed-dim bg-surface-container-low p-4 active:opacity-80">
         <View className="h-11 w-11 items-center justify-center rounded-xl bg-primary">
-          <Icon name="document_scanner" size={22} color="tertiary-fixed" />
+          <Icon name="post_add" size={22} color="tertiary-fixed" />
         </View>
         <View className="flex-1">
           <Txt v="title-md" className="text-primary">
-            Adicionar receita em papel
+            Adicionar receita
           </Txt>
           <Txt v="body-sm" className="text-on-surface-variant">
-            Tire uma foto e a gente organiza pra você
+            Copie os dados da receita e avisamos antes de vencer
           </Txt>
         </View>
-        <Icon name="photo_camera" size={22} />
+        <Icon name="add_circle" size={22} />
       </Pressable>
 
       {/* Filtros */}
@@ -235,11 +224,23 @@ export default function Receitas() {
           <ReceitaCard
             key={r.id}
             r={r}
-            onMostrar={() => setAberta(r)}
-            onRenovar={() => toast('Pedido de renovação enviado para a UBS 1 - Asa Sul.', 'task_alt')}
+            onRenovar={() =>
+              toast(
+                `Leve a receita e um documento com foto na ${usuario?.ubs || 'sua UBS'} e peça a renovação.`,
+                'sync_saved_loc',
+              )
+            }
+            onRemover={() => confirmarRemocao(r)}
           />
         ))}
-        {lista.length === 0 && (
+        {carregado && cadastradas.length === 0 && (
+          <Vazio
+            icon="prescriptions"
+            titulo="Nenhuma receita guardada"
+            texto="Adicione suas receitas para saber quando cada uma vence e renovar a tempo."
+          />
+        )}
+        {cadastradas.length > 0 && lista.length === 0 && (
           <Card className="items-center gap-2 py-8">
             <Icon name="inbox" size={32} color="outline" />
             <Txt v="body-md" className="text-on-surface-variant">
@@ -281,31 +282,6 @@ export default function Receitas() {
         </Txt>
       </View>
 
-      {/* Modal do código */}
-      <Modal visible={!!aberta} transparent animationType="fade" onRequestClose={() => setAberta(null)}>
-        <Pressable className="flex-1 items-center justify-center bg-primary/70 px-6" onPress={() => setAberta(null)}>
-          <Pressable className="w-full max-w-sm items-center gap-4 rounded-2xl bg-surface-container-lowest p-6" style={shadow.xl}>
-            <View className="items-center gap-1">
-              <Txt v="label-sm" upper className="text-on-surface-variant">
-                Receita digital SUS
-              </Txt>
-              <Txt v="title-lg" className="text-center text-primary">
-                {aberta?.medicamento}
-              </Txt>
-            </View>
-            {aberta && <QrIlustrativo seed={aberta.codigo} />}
-            <View className="items-center">
-              <Txt v="label-md" className="tracking-widest text-primary">
-                {aberta?.codigo}
-              </Txt>
-              <Txt v="body-sm" className="text-center text-on-surface-variant">
-                Mostre este código ao farmacêutico junto com seu documento com foto.
-              </Txt>
-            </View>
-            <Button label="Fechar" variant="surface" className="w-full" onPress={() => setAberta(null)} />
-          </Pressable>
-        </Pressable>
-      </Modal>
     </Screen>
   );
 }

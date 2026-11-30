@@ -15,14 +15,16 @@ import { Icon } from '@/components/ui/icon';
 import { Button, Card, Pill } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
+import { porHorario } from '@/state/dados';
 import { accentBorder, shadow } from '@/theme/shadows';
 import { dispararAlertaDose } from '@/utils/alarms';
+import { horaAgora } from '@/utils/datas';
 
 /**
  * Prévia do "alerta mini" como ele aparece numa pulseira inteligente.
  * O alerta real é a notificação do celular espelhada no pulso.
  */
-function TelaPulseira({ tomado }: { tomado: boolean }) {
+function TelaPulseira({ tomado, nome, detalhe, horario }: { tomado: boolean; nome: string; detalhe: string; horario: string }) {
   const shake = useSharedValue(0);
   useEffect(() => {
     if (tomado) {
@@ -50,7 +52,7 @@ function TelaPulseira({ tomado }: { tomado: boolean }) {
         <View className="h-64 w-36 rounded-[36px] bg-on-background p-2" style={shadow.xl}>
           <View className="flex-1 items-center justify-between rounded-[28px] bg-black px-3 py-4">
             <Txt v="label-sm" className="text-white/60" style={{ fontSize: 10 }}>
-              12:30
+              {horario}
             </Txt>
             {tomado ? (
               <View className="items-center gap-1.5">
@@ -66,12 +68,14 @@ function TelaPulseira({ tomado }: { tomado: boolean }) {
                 <View className="h-11 w-11 items-center justify-center rounded-full bg-tertiary-fixed-dim">
                   <Icon name="pill" size={24} color="tertiary" />
                 </View>
-                <Txt v="label-lg" className="text-center text-white" style={{ fontSize: 13 }}>
-                  Metformina
+                <Txt v="label-lg" className="text-center text-white" style={{ fontSize: 13 }} numberOfLines={2}>
+                  {nome}
                 </Txt>
-                <Txt v="label-sm" w="medium" className="text-center text-white/70" style={{ fontSize: 10 }}>
-                  850mg • após almoço
-                </Txt>
+                {detalhe ? (
+                  <Txt v="label-sm" w="medium" className="text-center text-white/70" style={{ fontSize: 10 }} numberOfLines={2}>
+                    {detalhe}
+                  </Txt>
+                ) : null}
               </View>
             )}
             {!tomado && (
@@ -104,13 +108,18 @@ const PASSOS = [
 
 export default function AlertaPulseira() {
   const insets = useSafeAreaInsets();
-  const { doses, registrarDose, toast } = useApp();
+  const { remedios, doses, registrarDose, toast } = useApp();
   const [enviado, setEnviado] = useState(false);
-  const tomado = doses.metformina === 'tomada';
+  // Prévia com o próximo remédio do dia ainda não tomado; sem remédio cadastrado, um alerta de teste genérico.
+  const proximo = porHorario(remedios).find((r) => doses[r.id]?.estado !== 'tomada') ?? porHorario(remedios)[0];
+  const alerta = proximo
+    ? { id: proximo.id, nome: proximo.nome, dose: proximo.dose, horario: proximo.horario }
+    : { id: 'teste', nome: 'Alerta de teste', dose: '', horario: horaAgora() };
+  const tomado = !!proximo && doses[proximo.id]?.estado === 'tomada';
 
   async function testar() {
     if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    const ok = await dispararAlertaDose({ id: 'metformina', nome: 'Metformina', dose: '850mg', horario: '12:30' }, 5);
+    const ok = await dispararAlertaDose(alerta, 5);
     setEnviado(ok);
     toast(
       ok
@@ -136,7 +145,12 @@ export default function AlertaPulseira() {
         </View>
 
         <Card className="items-center gap-4 py-6" elevation="md" style={accentBorder(0.25)}>
-          <TelaPulseira tomado={tomado} />
+          <TelaPulseira
+            tomado={tomado}
+            nome={alerta.nome}
+            detalhe={proximo ? [proximo.dose, proximo.instrucao].filter(Boolean).join(' • ') : 'Cadastre um remédio'}
+            horario={alerta.horario}
+          />
           <Txt v="label-sm" w="medium" className="text-on-surface-variant">
             Prévia de como aparece na pulseira
           </Txt>
@@ -145,12 +159,12 @@ export default function AlertaPulseira() {
         <View className="flex-row gap-2">
           <Button label={enviado ? 'Enviar de novo' : 'Enviar alerta de teste'} icon="watch" iconColor="tertiary-fixed" className="flex-1" size="lg" onPress={testar} />
         </View>
-        {!tomado && (
+        {proximo && !tomado && (
           <Button
             label="Simular toque em “Tomei” na pulseira"
             icon="touch_app"
             variant="surface"
-            onPress={() => registrarDose('metformina', 'Metformina 850mg')}
+            onPress={() => registrarDose(proximo.id)}
           />
         )}
 

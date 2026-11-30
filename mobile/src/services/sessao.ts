@@ -61,3 +61,105 @@ export const sessao = {
     await Promise.all([apagar(CHAVE_REFRESH), apagar(CHAVE_PERFIL)]);
   },
 };
+
+/*
+ * Dados do usuário (remédios, receitas, consultas, doses do dia) e perfil, um cofre por CPF.
+ *
+ * - Ficam no aparelho, cifrados no mesmo SecureStore da sessão. Não vão para a API.
+ * - Sair NÃO apaga: o cofre só abre depois do login daquele CPF (senha ou biometria),
+ *   e outra pessoa no mesmo aparelho cai em outro cofre. Para apagar de vez, há
+ *   "Apagar meus dados deste aparelho" no perfil.
+ * - O nome da chave usa um resumo do CPF, não o número (o SecureStore só aceita
+ *   letras, números, ".", "-" e "_" no nome).
+ * - O SecureStore pode recusar valores grandes (o iOS documenta 2048 bytes), então
+ *   o JSON é gravado em pedaços de até 600 caracteres (no máximo 1800 bytes em UTF-8).
+ */
+
+const PEDACO = 600;
+
+/** FNV-1a de 32 bits com duas sementes: 64 bits em hexadecimal. Só para nomear a chave. */
+function resumo(texto: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+/** `espaco` separa cofres do mesmo CPF: "dados" (remédios etc.) e "perfil". */
+function chaveDados(cpf: string, espaco: Espaco): string {
+  return `remedia.${espaco}.${resumo(`remedia:${cpf.replace(/\D/g, '')}`)}`;
+}
+
+type Espaco = 'dados' | 'perfil';
+
+/** Cabeçalho "geração:pedaços". Duas gerações (a/b) se alternam a cada gravação. */
+async function lerCabecalho(base: string): Promise<{ geracao: 'a' | 'b'; total: number } | null> {
+  const m = /^([ab]):(\d+)$/.exec((await ler(base)) ?? '');
+  return m ? { geracao: m[1] as 'a' | 'b', total: Number(m[2]) } : null;
+}
+
+/** Uma gravação por vez: duas seguidas não se intercalam na mesma geração. */
+let fila: Promise<void> = Promise.resolve();
+function enfileirar(tarefa: () => Promise<void>): Promise<void> {
+  const proxima = fila.then(tarefa);
+  fila = proxima.catch(() => undefined);
+  return proxima;
+}
+
+export const cofre = {
+  /**
+   * Grava a versão nova inteira na outra geração e só então troca o cabeçalho.
+   * Se o app fechar no meio, o cabeçalho ainda aponta para a versão anterior, completa.
+   */
+  salvar(cpf: string, valor: unknown, espaco: Espaco = 'dados'): Promise<void> {
+    return enfileirar(() => salvarAgora(cpf, valor, espaco));
+  },
+
+  ler<T>(cpf: string, espaco: Espaco = 'dados'): Promise<T | null> {
+    return lerAgora<T>(cpf, espaco);
+  },
+
+  apagar(cpf: string, espaco: Espaco = 'dados'): Promise<void> {
+    return enfileirar(() => apagarAgora(cpf, espaco));
+  },
+};
+
+async function salvarAgora(cpf: string, valor: unknown, espaco: Espaco): Promise<void> {
+  const base = chaveDados(cpf, espaco);
+  const json = JSON.stringify(valor);
+  const pedacos: string[] = [];
+  for (let i = 0; i < json.length; i += PEDACO) pedacos.push(json.slice(i, i + PEDACO));
+  const atual = await lerCabecalho(base);
+  const nova = atual?.geracao === 'a' ? 'b' : 'a';
+  for (let i = 0; i < pedacos.length; i++) await gravar(`${base}.${nova}.${i}`, pedacos[i]);
+  await gravar(base, `${nova}:${pedacos.length}`);
+  if (atual) for (let i = 0; i < atual.total; i++) await apagar(`${base}.${atual.geracao}.${i}`);
+}
+
+async function lerAgora<T>(cpf: string, espaco: Espaco): Promise<T | null> {
+  const base = chaveDados(cpf, espaco);
+  const cab = await lerCabecalho(base);
+  if (!cab) return null;
+  let json = '';
+  for (let i = 0; i < cab.total; i++) {
+    const parte = await ler(`${base}.${cab.geracao}.${i}`);
+    if (parte === null) return null;
+    json += parte;
+  }
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function apagarAgora(cpf: string, espaco: Espaco): Promise<void> {
+  const base = chaveDados(cpf, espaco);
+  const cab = await lerCabecalho(base);
+  await apagar(base);
+  if (cab) for (let i = 0; i < cab.total; i++) await apagar(`${base}.${cab.geracao}.${i}`);
+}

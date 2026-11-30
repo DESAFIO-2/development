@@ -16,7 +16,6 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { usuario as usuarioMock } from '@/data/mock';
 import {
   cadastrarConta,
   configurarAutenticacao,
@@ -26,9 +25,20 @@ import {
   sairConta,
   type TokensDTO,
 } from '@/services/api';
-import { sessao } from '@/services/sessao';
+import { cofre, sessao } from '@/services/sessao';
 
-export type Usuario = typeof usuarioMock;
+export type Usuario = {
+  /** Nome curto para saudação (dois primeiros nomes). */
+  nome: string;
+  nomeCompleto: string;
+  cpf: string;
+  nascimento: string;
+  celular: string;
+  email: string;
+  cns: string;
+  ubs: string;
+  cidade: string;
+};
 export type Resultado = { ok: true } | { ok: false; erro: string };
 
 export const BLOQUEIO_INATIVIDADE_MS = 5 * 60 * 1000;
@@ -44,10 +54,33 @@ function mensagemDeErro(err: unknown): string {
   return 'Não foi possível concluir agora. Tente de novo.';
 }
 
-/** Perfil do aparelho só vale para o mesmo CPF (aparelho compartilhado). */
+const nomeCurto = (completo: string) => completo.trim().split(/\s+/).slice(0, 2).join(' ');
+
+/** Perfil só com o que se sabe: nada de dado de exemplo no lugar do que falta. */
+export function montarPerfil(dados: Partial<Usuario> & { cpf: string }): Usuario {
+  const nomeCompleto = dados.nomeCompleto?.trim() ?? '';
+  return {
+    nomeCompleto,
+    nome: nomeCurto(nomeCompleto),
+    cpf: dados.cpf,
+    nascimento: dados.nascimento ?? '',
+    celular: dados.celular ?? '',
+    email: dados.email ?? '',
+    cns: dados.cns ?? '',
+    ubs: dados.ubs ?? '',
+    cidade: dados.cidade ?? 'Brasília, DF',
+  };
+}
+
+/**
+ * Perfil deste CPF no aparelho: primeiro o da sessão aberta; se a pessoa saiu e
+ * entrou de novo, o do cofre do CPF (guardado no cadastro).
+ */
 async function perfilDoCpf(cpf: string): Promise<Usuario | null> {
   const perfil = await sessao.lerPerfil<Usuario>();
-  return perfil && soDigitos(perfil.cpf) === soDigitos(cpf) ? perfil : null;
+  if (perfil && soDigitos(perfil.cpf) === soDigitos(cpf)) return montarPerfil(perfil);
+  const guardado = await cofre.ler<Usuario>(cpf, 'perfil');
+  return guardado ? montarPerfil({ ...guardado, cpf }) : null;
 }
 
 export function useAutenticacao() {
@@ -129,7 +162,7 @@ export function useAutenticacao() {
       try {
         const t = await entrarConta(cpf, senha);
         await guardarTokens(t);
-        const perfil = (await perfilDoCpf(cpf)) ?? { ...usuarioMock, cpf };
+        const perfil = (await perfilDoCpf(cpf)) ?? montarPerfil({ cpf });
         await sessao.salvarPerfil(perfil);
         setUsuario(perfil);
         return { ok: true };
@@ -145,14 +178,9 @@ export function useAutenticacao() {
       try {
         const t = await cadastrarConta(dados.cpf, senha);
         await guardarTokens(t);
-        const nomeCompleto = dados.nomeCompleto?.trim() || usuarioMock.nomeCompleto;
-        const perfil: Usuario = {
-          ...usuarioMock,
-          ...dados,
-          nomeCompleto,
-          nome: nomeCompleto.split(' ').slice(0, 2).join(' '),
-        };
+        const perfil = montarPerfil(dados);
         await sessao.salvarPerfil(perfil);
+        await cofre.salvar(perfil.cpf, perfil, 'perfil');
         setUsuario(perfil);
         return { ok: true };
       } catch (err) {

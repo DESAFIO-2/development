@@ -13,7 +13,7 @@ Base React Native (**Expo SDK 58 + NativeWind + TypeScript**) portado do reposit
   - `orchestrateMultimodal` (`POST /api/v1/agents/multimodal` — upload em memória de PDF digital + áudio + `confirmado_pelo_usuario`)
   - `fetchNearbyPharmacies` (`GET /api/v1/pharmacies/nearby`)
   - `fetchCeafStock` (`GET /api/v1/ceaf-stock` — Alto Custo CEAF com `stale_warning` > 48 h e `cobertura_ubs_disponivel: false`)
-- **Telas ainda em dados de exemplo (`src/data/mock.ts`):** a substituição dos mocks nas telas pelo SDK `src/services/api.ts` e a bateria interativa E2E de UI são responsabilidade da frente de **Front-End**.
+- **Sem dados de exemplo:** `src/data/mock.ts` foi removido. Todo usuário começa vazio e cadastra os próprios remédios, receitas e consultas (`novo-remedio`, `nova-receita`, `nova-consulta`). Esses dados ficam só no aparelho, cifrados no SecureStore, num cofre por CPF (`services/sessao.ts`, `cofre`). A bateria interativa E2E de UI continua com a frente de **Front-End**.
 
 ## Mapa de Integração para o Especialista de Front-End
 
@@ -48,7 +48,7 @@ npx tsc --noEmit
 npx eslint src
 ```
 
-## Inventário: real × simulado (verificado no código em 28/11/2026)
+## Inventário: real × simulado (verificado no código em 30/11/2026)
 
 Levantado por leitura e busca no código de `mobile/src`; não foi executado em aparelho
 nem contra uma API implantada. Serve para a Tayrine distinguir o que já fala com o
@@ -58,16 +58,16 @@ backend do que ainda é demonstração. Atualize esta tabela a cada tela integra
 | --- | --- | --- |
 | Cadastro, login, renovação de sessão e sair | **Real** (API `/api/v1/auth/*`) | `state/auth.ts` chama `cadastrarConta`, `entrarConta`, `renovarSessao`, `sairConta`. |
 | Biometria e bloqueio por inatividade | Local do aparelho | `state/auth.ts`; não depende da API. |
-| Perfil após login em aparelho novo | **Simulado** | `state/auth.ts` usa `usuarioMock` com o CPF digitado; deve virar "perfil não sincronizado", não pessoa fictícia. |
+| Perfil | Local do aparelho | Guardado no cadastro num cofre por CPF. Em aparelho novo, entra só com o CPF e os campos vazios (sem pessoa fictícia). |
 | "Esqueci minha senha" | **Simulado** | `login.tsx` exibe "Enviamos um código..." sem enviar nada; deve ficar indisponível. |
 | Entrar com gov.br | Indisponível | `login.tsx` mostra aviso "em breve". |
-| Início (agenda, renovação, rastreio) | **Simulado** | `inicio.tsx` usa `agenda` do mock; os toasts de renovação enviada à UBS e de entrega até sexta não chamam API. |
-| Receitas | **Simulado** | `receitas.tsx` usa `receitas` do mock; renovar e digitalizar são apenas toasts. `orchestrateMultimodal` não é chamado. |
-| Farmácias | **Simulado** | `farmacias.tsx` usa `farmacias` do mock, mapa por URL externa e texto fixo de proximidade. `fetchNearbyPharmacies` e `fetchCeafStock` não são chamados. |
-| Zelo (chat) | **Simulado** | `zelo.tsx` responde com `respostaDemo`; `orchestrateAgents` não é chamado. |
-| Remédios e doses | Estado local em memória | `state/app-state.tsx` guarda doses sem persistir nem chamar API (Losartana já vem marcada às 08:05); o toast diz "registrada no seu prontuário". |
-| Notificações | **Simulado** | `notificacoes.tsx` usa `notificacoes` do mock. |
+| Remédios, doses e alarmes | Local do aparelho | Cadastro em `novo-remedio.tsx` (sugestões por `autocompleteMedications`). Alarme diário por remédio (`sincronizarAlarmesDiarios`), doses do dia zeradas na virada, estoque descontado a cada dose. |
+| Início (remédios de hoje, renovação, agenda) | Local do aparelho | Tudo calculado dos dados do usuário (`state/dados.ts`). "Remédio em Casa" ainda é só um aviso de "em breve". |
+| Receitas | Local do aparelho | Cadastro em `nova-receita.tsx`; status (válida, vencendo em até 7 dias, vencida) calculado pela validade. `orchestrateMultimodal` (PDF) ainda não é chamado. |
+| Consultas e exames | Local do aparelho | Cadastro em `nova-consulta.tsx`; aviso no dia e na véspera. |
+| Farmácias | **Real** (API) | `fetchNearbyPharmacies` pela região da UBS do usuário ou todo o DF, com busca. `fetchCeafStock` ainda não é chamado. |
+| RemedIA (chat) | **Real** (API) | `orchestrateAgents` só com `pergunta_adicional` e a região. Sem histórico enviado. Voz ainda não. |
+| Notificações | Local do aparelho | Calculadas na hora: dose atrasada, estoque baixo, receita vencendo, consulta hoje ou amanhã. |
 
 Funções de `services/api.ts` sem nenhuma tela consumidora: `checkHealth`,
-`autocompleteMedications`, `auditPrescription`, `orchestrateAgents`,
-`orchestrateMultimodal`, `fetchNearbyPharmacies`, `fetchCeafStock`.
+`auditPrescription`, `orchestrateMultimodal`, `fetchCeafStock`.
