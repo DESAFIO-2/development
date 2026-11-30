@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
-import { Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 
+import { Vazio } from '@/components/layout/form-screen';
 import { Screen } from '@/components/layout/screen';
 import { Icon } from '@/components/ui/icon';
 import {
@@ -14,10 +15,11 @@ import {
   TimeBlock,
 } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
-import { agenda } from '@/data/mock';
 import { useApp } from '@/state/app-state';
+import { type Consulta, porHorario, proximasConsultas, situacaoDose, situacaoReceita, textoMinutos } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
+import { partesDaData } from '@/utils/datas';
 
 function saudacao() {
   const h = new Date().getHours();
@@ -27,9 +29,22 @@ function saudacao() {
 }
 
 export default function Inicio() {
-  const { usuario, doses, horaTomada, registrarDose, adiarDose, toast } = useApp();
-  const metforminaTomada = doses.metformina === 'tomada';
-  const metforminaAdiada = doses.metformina === 'adiada';
+  const { usuario, remedios, receitas, consultas, doses, carregado, registrarDose, adiarDose, removerConsulta, toast } = useApp();
+
+  const hoje = porHorario(remedios).map((r) => ({ r, ...situacaoDose(r, doses[r.id]) }));
+  const tomadas = hoje.filter((x) => x.situacao === 'tomada').length;
+  const vencendo = receitas
+    .map((rec) => ({ rec, ...situacaoReceita(rec) }))
+    .filter((x) => x.status === 'vencendo')
+    .sort((a, b) => a.diasRestantes - b.diasRestantes);
+  const agenda = proximasConsultas(consultas).slice(0, 3);
+
+  function confirmarRemocao(c: Consulta) {
+    Alert.alert('Tirar da agenda?', `${c.titulo} em ${c.data} às ${c.hora}.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Tirar', style: 'destructive', onPress: () => removerConsulta(c.id) },
+    ]);
+  }
 
   return (
     <Screen subtitle="Conectado">
@@ -41,7 +56,13 @@ export default function Inicio() {
               Acompanhamento SUS
             </Txt>
             <Txt v="headline-lg-mobile" className="text-primary">
-              {saudacao()}, <Txt v="headline-lg-mobile" w="semibold" className="text-primary">{usuario?.nome}</Txt>
+              {saudacao()}
+              {usuario?.nome ? ', ' : ''}
+              {usuario?.nome ? (
+                <Txt v="headline-lg-mobile" w="semibold" className="text-primary">
+                  {usuario.nome}
+                </Txt>
+              ) : null}
             </Txt>
           </View>
           <Pill label="Ativo" tone="success" dot upper />
@@ -57,36 +78,26 @@ export default function Inicio() {
             <Icon name="health_and_safety" size={100} color="on-primary" />
           </View>
           <View className="gap-3 p-4">
-            <View className="flex-row items-center justify-between">
-              <View className="flex-row items-center gap-2">
-                <Icon name="shield_person" size={20} color="tertiary-fixed" />
-                <Txt v="label-sm" upper className="text-tertiary-fixed">
-                  Cartão Nacional de Saúde
-                </Txt>
-              </View>
-              <View className="rounded-full bg-surface-container-lowest/15 px-2 py-0.5">
-                <Txt v="label-sm" className="text-surface-bright">
-                  CNS Ativo
-                </Txt>
-              </View>
+            <View className="flex-row items-center gap-2">
+              <Icon name="shield_person" size={20} color="tertiary-fixed" />
+              <Txt v="label-sm" upper className="text-tertiary-fixed">
+                Cartão Nacional de Saúde
+              </Txt>
             </View>
             <View>
               <Txt v="label-sm" className="text-primary-fixed-dim/80">
                 REGISTRO DO CIDADÃO
               </Txt>
-              <View className="flex-row items-center justify-between">
-                <Txt v="title-lg" w="medium" className="tracking-widest text-surface-container-lowest">
-                  {usuario?.cns}
-                </Txt>
-                <Icon name="verified" size={20} color="secondary-fixed" />
-              </View>
+              <Txt v="title-lg" w="medium" className="tracking-widest text-surface-container-lowest">
+                {usuario?.cns || 'Não informado'}
+              </Txt>
             </View>
           </View>
           <View className="flex-row items-center justify-between bg-primary/40 px-4 py-2">
             <View className="flex-1 flex-row items-center gap-1.5">
               <Icon name="location_on" size={15} color="secondary-fixed" />
               <Txt v="label-sm" className="text-surface-bright" numberOfLines={1}>
-                {usuario?.ubs} • {usuario?.cidade}
+                {[usuario?.ubs, usuario?.cidade].filter(Boolean).join(' • ')}
               </Txt>
             </View>
             <Txt v="label-sm" className="text-tertiary-fixed">
@@ -114,76 +125,65 @@ export default function Inicio() {
             </View>
           </LinearGradient>
           <View className="flex-1">
-            <View className="flex-row items-center gap-1.5">
-              <Txt v="title-md" className="text-primary">
-                Fale com a RemedIA
-              </Txt>
-              <View className="rounded bg-tertiary-fixed px-1.5">
-                <Txt v="label-sm" className="text-on-tertiary-fixed">
-                  24h
-                </Txt>
-              </View>
-            </View>
+            <Txt v="title-md" className="text-primary">
+              Fale com a RemedIA
+            </Txt>
             <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={1}>
               Dúvidas sobre seus remédios, receitas e consultas
             </Txt>
           </View>
         </View>
         <View className="ml-2 h-8 w-8 items-center justify-center rounded-full bg-surface-container">
-          <Icon name="mic" size={18} />
+          <Icon name="chat" size={18} />
         </View>
       </Pressable>
 
-      {/* Alerta de renovação de receita */}
-      <LinearGradient
-        colors={[colors['tertiary-fixed'], 'rgba(255, 183, 125, 0.9)']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        className="overflow-hidden rounded-xl p-4"
-        style={shadow.lg}>
-        <View className="flex-row items-start justify-between">
-          <View className="flex-1 flex-row items-center gap-2">
-            <View className="h-7 w-7 items-center justify-center rounded-lg bg-tertiary">
-              <Icon name="prescriptions" size={18} color="tertiary-fixed" />
+      {/* Receita perto de vencer (só aparece se houver) */}
+      {vencendo[0] && (
+        <LinearGradient
+          colors={[colors['tertiary-fixed'], 'rgba(255, 183, 125, 0.9)']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          className="overflow-hidden rounded-xl p-4"
+          style={shadow.lg}>
+          <View className="flex-row items-start justify-between">
+            <View className="flex-1 flex-row items-center gap-2">
+              <View className="h-7 w-7 items-center justify-center rounded-lg bg-tertiary">
+                <Icon name="prescriptions" size={18} color="tertiary-fixed" />
+              </View>
+              <View>
+                <Txt v="label-sm" upper className="text-on-tertiary-fixed-variant">
+                  Renovação de Receita
+                </Txt>
+                <Txt v="title-md" className="leading-tight text-tertiary">
+                  {vencendo[0].diasRestantes === 0
+                    ? 'Vence hoje'
+                    : `Vence em ${vencendo[0].diasRestantes} ${vencendo[0].diasRestantes === 1 ? 'dia' : 'dias'}`}
+                </Txt>
+              </View>
             </View>
-            <View>
-              <Txt v="label-sm" upper className="text-on-tertiary-fixed-variant">
-                Renovação de Receita
-              </Txt>
-              <Txt v="title-md" className="leading-tight text-tertiary">
-                Expira em 7 dias
-              </Txt>
-            </View>
+            <Pill label="Urgente" tone="danger" upper />
           </View>
-          <Pill label="Urgente" tone="danger" upper />
-        </View>
-        <View className="mt-3 flex-row items-center justify-between rounded-lg bg-surface-container-lowest/80 p-3">
-          <View className="flex-1">
-            <Txt v="label-sm" w="medium" className="text-on-surface-variant">
-              Medicamento Essencial Contínuo
-            </Txt>
+          <View className="mt-3 rounded-lg bg-surface-container-lowest/80 p-3">
             <Txt v="title-md" w="bold" className="text-primary">
-              Losartana Potássica 50mg
+              {vencendo[0].rec.medicamento}
             </Txt>
             <Txt v="body-sm" className="text-on-surface-variant">
-              Disponível em lote reservado na Farmácia de Alto Custo
+              Válida até {vencendo[0].rec.validade}
+              {vencendo.length > 1 ? ` • e mais ${vencendo.length - 1} vencendo` : ''}
             </Txt>
           </View>
-          <View className="ml-2 h-10 w-10 items-center justify-center rounded-lg bg-secondary-container">
-            <Icon name="inventory_2" size={22} color="on-secondary-container" />
+          <View className="mt-3 flex-row gap-2">
+            <Button
+              label="Ver receitas"
+              icon="prescriptions"
+              iconColor="tertiary-fixed"
+              className="flex-1"
+              onPress={() => router.navigate('/receitas')}
+            />
           </View>
-        </View>
-        <View className="mt-3 flex-row gap-2">
-          <Button
-            label="Pedir Renovação na UBS"
-            icon="sync_saved_loc"
-            iconColor="tertiary-fixed"
-            className="flex-1"
-            onPress={() => toast('Pedido de renovação enviado para a UBS 1 - Asa Sul.', 'task_alt')}
-          />
-          <Button label="Ver Guia" variant="white" iconRight="arrow_forward" onPress={() => router.navigate('/receitas')} />
-        </View>
-      </LinearGradient>
+        </LinearGradient>
+      )}
 
       {/* Remédios de hoje */}
       <View className="gap-3">
@@ -191,131 +191,84 @@ export default function Inicio() {
           icon="pace"
           title="Seus Remédios de Hoje"
           right={
-            <Txt v="label-md" upper className="text-on-surface-variant">
-              4 tomadas
-            </Txt>
+            hoje.length > 0 ? (
+              <Txt v="label-md" upper className="text-on-surface-variant">
+                {tomadas} de {hoje.length}
+              </Txt>
+            ) : undefined
           }
         />
 
-        {/* 1. Losartana — concluído */}
-        <Card className="flex-row items-start justify-between">
-          <View className="flex-1 flex-row items-start gap-3">
-            <TimeBlock time="08:00" className="bg-secondary-container" textClass="text-on-secondary-container" />
-            <View className="flex-1">
-              <View className="flex-row items-center gap-1.5">
-                <Txt v="title-md" className="shrink text-primary" numberOfLines={1}>
-                  Losartana Potássica
-                </Txt>
-                <Pill label="50mg" />
-              </View>
-              <View className="mt-1 flex-row items-center gap-1.5">
-                <Icon name="check_circle" size={16} color="secondary" />
-                <Txt v="body-sm" w="medium" className="text-secondary">
-                  Tomado às {horaTomada.losartana}
-                </Txt>
-              </View>
-            </View>
-          </View>
-          <Pill label="Pontual" tone="success" upper />
-        </Card>
-
-        {/* 2. Metformina — atrasada (destaque) */}
-        {metforminaTomada ? (
-          <Card className="flex-row items-start justify-between">
-            <View className="flex-1 flex-row items-start gap-3">
-              <TimeBlock time="12:30" className="bg-secondary-container" textClass="text-on-secondary-container" />
-              <View className="flex-1">
-                <Txt v="title-md" className="text-primary" numberOfLines={1}>
-                  Metformina Cloridrato
-                </Txt>
-                <View className="mt-1 flex-row items-center gap-1.5">
-                  <Icon name="check_circle" size={16} color="secondary" />
-                  <Txt v="body-sm" w="medium" className="text-secondary">
-                    Tomado às {horaTomada.metformina}
-                  </Txt>
-                </View>
-              </View>
-            </View>
-            <Pill label="Registrado" tone="success" upper />
-          </Card>
-        ) : (
-          <View className="rounded-xl bg-error-container p-4" style={shadow.md}>
-            <View className="flex-row items-start justify-between gap-2">
-              <View className="flex-1 flex-row items-start gap-3">
-                <TimeBlock time="12:30" className="bg-error" textClass="text-on-error" />
-                <View className="flex-1">
-                  <Txt v="title-md" w="bold" className="text-on-error-container">
-                    Metformina Cloridrato
-                  </Txt>
-                  <View className="mt-1 flex-row items-center gap-1.5">
-                    <Icon name={metforminaAdiada ? 'snooze' : 'timer_off'} size={18} color="error" />
-                    <Txt v="body-sm" w="semibold" className="text-error">
-                      {metforminaAdiada ? 'Adiado por 15 min' : 'Atrasado há 42 min'}
-                    </Txt>
-                  </View>
-                  <Txt v="label-sm" w="medium" className="mt-0.5 text-on-surface-variant">
-                    Tomar com 200ml de água após o almoço
-                  </Txt>
-                </View>
-              </View>
-              <Pill label="Alta prioridade" tone="danger" upper />
-            </View>
-            <View className="mt-4 flex-row gap-2">
-              <Button
-                label="Confirmar que tomei"
-                icon="check"
-                variant="success"
-                className="flex-1"
-                onPress={() => registrarDose('metformina', 'Metformina 850mg')}
-              />
-              <Button label="+15m" icon="snooze" variant="white" onPress={() => adiarDose('metformina')} />
-            </View>
-          </View>
+        {carregado && hoje.length === 0 && (
+          <Vazio
+            icon="medication"
+            titulo="Você ainda não cadastrou remédios"
+            texto="Cadastre o remédio e o horário. Avisamos todo dia na hora certa.">
+            <Button label="Adicionar remédio" icon="add" onPress={() => router.push('/novo-remedio')} />
+          </Vazio>
         )}
 
-        {/* 3. Sinvastatina */}
-        <Card className="flex-row items-start justify-between">
-          <View className="flex-1 flex-row items-start gap-3">
-            <TimeBlock time="19:00" className="bg-surface-container" textClass="text-primary" />
-            <View className="flex-1">
-              <View className="flex-row items-center gap-1.5">
-                <Txt v="title-md" className="shrink text-primary" numberOfLines={1}>
-                  Sinvastatina
-                </Txt>
-                <Pill label="20mg" />
+        {hoje.map(({ r, situacao, minutos }) => {
+          if (situacao === 'atrasada' || situacao === 'adiada') {
+            return (
+              <View key={r.id} className="rounded-xl bg-error-container p-4" style={shadow.md}>
+                <View className="flex-row items-start justify-between gap-2">
+                  <View className="flex-1 flex-row items-start gap-3">
+                    <TimeBlock time={r.horario} className="bg-error" textClass="text-on-error" />
+                    <View className="flex-1">
+                      <Txt v="title-md" w="bold" className="text-on-error-container">
+                        {r.nome}
+                      </Txt>
+                      <View className="mt-1 flex-row items-center gap-1.5">
+                        <Icon name={situacao === 'adiada' ? 'snooze' : 'timer_off'} size={18} color="error" />
+                        <Txt v="body-sm" w="semibold" className="text-error">
+                          {situacao === 'adiada' ? 'Adiado por 15 min' : `Atrasado ${textoMinutos(minutos)}`}
+                        </Txt>
+                      </View>
+                      {r.instrucao ? (
+                        <Txt v="label-sm" w="medium" className="mt-0.5 text-on-surface-variant">
+                          {r.instrucao}
+                        </Txt>
+                      ) : null}
+                    </View>
+                  </View>
+                  {r.prioridade && <Pill label="Alta prioridade" tone="danger" upper />}
+                </View>
+                <View className="mt-4 flex-row gap-2">
+                  <Button label="Confirmar que tomei" icon="check" variant="success" className="flex-1" onPress={() => registrarDose(r.id)} />
+                  <Button label="+15m" icon="snooze" variant="white" onPress={() => adiarDose(r.id)} />
+                </View>
               </View>
-              <View className="mt-1 flex-row items-center gap-1">
-                <Icon name="restaurant" size={16} color="on-surface-variant" />
-                <Txt v="body-sm" className="text-on-surface-variant">
-                  Depois do jantar
-                </Txt>
+            );
+          }
+          const tomada = situacao === 'tomada';
+          return (
+            <Card key={r.id} className="flex-row items-start justify-between">
+              <View className="flex-1 flex-row items-start gap-3">
+                <TimeBlock
+                  time={r.horario}
+                  className={tomada ? 'bg-secondary-container' : 'bg-surface-container'}
+                  textClass={tomada ? 'text-on-secondary-container' : 'text-primary'}
+                />
+                <View className="flex-1">
+                  <View className="flex-row items-center gap-1.5">
+                    <Txt v="title-md" className="shrink text-primary" numberOfLines={1}>
+                      {r.nome}
+                    </Txt>
+                    {r.dose ? <Pill label={r.dose} /> : null}
+                  </View>
+                  <View className="mt-1 flex-row items-center gap-1.5">
+                    <Icon name={tomada ? 'check_circle' : 'schedule'} size={16} color={tomada ? 'secondary' : 'on-surface-variant'} />
+                    <Txt v="body-sm" w="medium" className={tomada ? 'text-secondary' : 'text-on-surface-variant'}>
+                      {tomada ? `Tomado às ${doses[r.id]?.hora}` : textoMinutos(minutos)}
+                    </Txt>
+                  </View>
+                </View>
               </View>
-            </View>
-          </View>
-          <Pill label="Aguardando" />
-        </Card>
-
-        {/* 4. Insulina */}
-        <Card className="flex-row items-start justify-between">
-          <View className="flex-1 flex-row items-start gap-3">
-            <TimeBlock time="22:00" className="bg-surface-container-high" textClass="text-primary" />
-            <View className="flex-1">
-              <View className="flex-row items-center gap-1.5">
-                <Txt v="title-md" className="shrink text-primary" numberOfLines={1}>
-                  Insulina Humana NPH
-                </Txt>
-                <Pill label="18 UI" tone="info" />
-              </View>
-              <View className="mt-1 flex-row items-center gap-1">
-                <Icon name="volume_up" size={16} color="on-tertiary-container" />
-                <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={1}>
-                  Lembrete sonoro ativo
-                </Txt>
-              </View>
-            </View>
-          </View>
-          <Pill label="Noturno" />
-        </Card>
+              <Pill label={tomada ? 'Registrado' : 'Aguardando'} tone={tomada ? 'success' : 'neutral'} upper />
+            </Card>
+          );
+        })}
       </View>
 
       {/* Agenda clínica */}
@@ -324,61 +277,60 @@ export default function Inicio() {
           icon="event_upcoming"
           title="Agenda Clínica & Exames"
           right={
-            <Pressable onPress={() => toast('A agenda completa chega na próxima versão.', 'event')} hitSlop={8}>
+            <Pressable onPress={() => router.push('/nova-consulta')} hitSlop={8}>
               <Txt v="label-md" className="text-primary">
-                Ver todos
+                + Adicionar
               </Txt>
             </Pressable>
           }
         />
-        {agenda.map((item) => {
-          const exame = item.tipo === 'exame';
+        {carregado && agenda.length === 0 && (
+          <Vazio icon="event" titulo="Nada marcado" texto="Quando marcar consulta ou exame na UBS, guarde aqui. Avisamos na véspera." />
+        )}
+        {agenda.map(({ c, data }) => {
+          const exame = c.tipo === 'exame';
+          const p = partesDaData(data);
+          const detalhe = [c.local, c.observacao].filter(Boolean).join(' • ');
           return (
-            <Card key={item.id} className="flex-row items-center">
-              <View
-                className={`mr-3 h-14 w-12 items-center justify-center rounded-xl ${
-                  exame ? 'bg-tertiary-container' : 'bg-primary'
-                }`}>
+            <Card key={c.id} className="flex-row items-center">
+              <View className={`mr-3 h-14 w-12 items-center justify-center rounded-xl ${exame ? 'bg-tertiary-container' : 'bg-primary'}`}>
                 <Txt v="label-sm" className={exame ? 'text-tertiary-fixed' : 'text-primary-fixed-dim'}>
-                  {item.diaSemana}
+                  {p.diaSemana}
                 </Txt>
                 <Txt v="title-lg" w="bold" className={`leading-none ${exame ? 'text-on-tertiary-container' : 'text-on-primary'}`}>
-                  {item.dia}
+                  {p.dia}
                 </Txt>
                 <Txt v="label-sm" className={exame ? 'text-tertiary-fixed' : 'text-primary-fixed-dim'}>
-                  {item.mes}
+                  {p.mes}
                 </Txt>
               </View>
               <View className="flex-1">
                 <View className="flex-row items-center justify-between">
-                  <Pill label={item.especialidade} tone={exame ? 'gold' : 'info'} upper />
+                  <Pill label={c.especialidade || (exame ? 'Exame' : 'Consulta')} tone={exame ? 'gold' : 'info'} upper />
                   <Txt v="label-md" className={exame ? 'text-tertiary' : 'text-primary'}>
-                    {item.hora}
+                    {c.hora}
                   </Txt>
                 </View>
                 <Txt v="title-md" className="mt-0.5 text-primary" numberOfLines={1}>
-                  {item.titulo}
+                  {c.titulo}
                 </Txt>
-                <View className="flex-row items-center gap-1">
-                  <Icon name={exame ? 'warning' : 'apartment'} size={14} color={exame ? 'error' : 'secondary'} />
-                  <Txt
-                    v="body-sm"
-                    w={exame ? 'medium' : 'regular'}
-                    className={exame ? 'text-error' : 'text-on-surface-variant'}
-                    numberOfLines={1}>
-                    {item.local}
-                  </Txt>
-                </View>
+                {detalhe ? (
+                  <View className="flex-row items-center gap-1">
+                    <Icon name={exame ? 'info' : 'apartment'} size={14} color="secondary" />
+                    <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={1}>
+                      {detalhe}
+                    </Txt>
+                  </View>
+                ) : null}
               </View>
               <IconButton
-                icon={exame ? 'info' : 'calendar_add_on'}
-                label={exame ? 'Detalhes do exame' : 'Adicionar ao calendário'}
+                icon="delete_outline"
+                label="Tirar da agenda"
                 size={32}
                 iconSize={18}
+                color="on-surface-variant"
                 className="ml-2 bg-surface-container"
-                onPress={() =>
-                  toast(exame ? 'Lembre-se: jejum de 8 horas antes da coleta.' : 'Consulta adicionada ao seu calendário.', exame ? 'info' : 'event_available')
-                }
+                onPress={() => confirmarRemocao(c)}
               />
             </Card>
           );
@@ -400,7 +352,7 @@ export default function Inicio() {
             </Txt>
           </View>
         </View>
-        <Button label="Rastrear" size="sm" onPress={() => toast('Sua entrega chega até sexta-feira.', 'local_shipping')} />
+        <Button label="Saiba mais" size="sm" onPress={() => toast('O acompanhamento de entregas chega numa próxima versão.', 'local_shipping')} />
       </View>
     </Screen>
   );

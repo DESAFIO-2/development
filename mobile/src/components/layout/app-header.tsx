@@ -4,6 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/ui/icon';
 import { Txt } from '@/components/ui/txt';
+import { useApp } from '@/state/app-state';
+import { avisosDoUsuario } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
 
 export function Logo({ size = 40 }: { size?: number }) {
@@ -24,6 +26,8 @@ export function Logo({ size = 40 }: { size?: number }) {
  */
 export function AppHeader({ subtitle = 'Ministério da Saúde' }: { subtitle?: string }) {
   const insets = useSafeAreaInsets();
+  const { dados, usuario } = useApp();
+  const temAviso = avisosDoUsuario(dados, usuario?.ubs ?? '').length > 0;
   return (
     <View className="z-10 bg-surface-container-lowest/95" style={[{ paddingTop: insets.top }, shadow.header]}>
       <View className="h-16 flex-row items-center justify-between gap-3 px-4">
@@ -44,11 +48,13 @@ export function AppHeader({ subtitle = 'Ministério da Saúde' }: { subtitle?: s
         <View className="flex-row items-center gap-2">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Notificações"
+            accessibilityLabel={temAviso ? 'Notificações, há avisos novos' : 'Notificações'}
             onPress={() => router.push('/notificacoes')}
             className="h-11 w-11 items-center justify-center rounded-full bg-surface-container active:opacity-70">
             <Icon name="notifications" size={22} />
-            <View className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-on-tertiary-container" />
+            {temAviso && (
+              <View className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-on-tertiary-container" />
+            )}
           </Pressable>
           <Pressable
             accessibilityRole="button"

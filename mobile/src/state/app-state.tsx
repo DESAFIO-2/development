@@ -1,14 +1,27 @@
 import * as Haptics from 'expo-haptics';
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 
 import { Icon } from '@/components/ui/icon';
 import { Txt } from '@/components/ui/txt';
+import { cofre } from '@/services/sessao';
 import { type Resultado, useAutenticacao, type Usuario } from '@/state/auth';
+import {
+  type Consulta,
+  dadosVazios,
+  type DadosUsuario,
+  normalizarDados,
+  novoId,
+  type Receita,
+  type RegistroDose,
+  type Remedio,
+} from '@/state/dados';
 import { shadow } from '@/theme/shadows';
+import { cancelarAlarmesDiarios, dispararAlertaDose, sincronizarAlarmesDiarios } from '@/utils/alarms';
+import { chaveDoDia, horaAgora } from '@/utils/datas';
 
-type DoseState = 'tomada' | 'adiada' | undefined;
+const ADIAR_MIN = 15;
 
 type AppState = {
   usuario: Usuario | null;
@@ -19,19 +32,28 @@ type AppState = {
   cadastrar: (dados: Partial<Usuario> & { cpf: string }, senha: string) => Promise<Resultado>;
   desbloquearComBiometria: () => Promise<Resultado>;
   sair: () => Promise<void>;
-  doses: Record<string, DoseState>;
-  horaTomada: Record<string, string>;
+
+  /** Dados do usuário já carregados do cofre (antes disso as telas mostram "carregando"). */
+  carregado: boolean;
+  remedios: Remedio[];
+  receitas: Receita[];
+  consultas: Consulta[];
+  doses: Record<string, RegistroDose>;
+  dados: DadosUsuario;
+  adicionarRemedio: (r: Omit<Remedio, 'id'>) => void;
+  removerRemedio: (id: string) => void;
+  adicionarReceita: (r: Omit<Receita, 'id'>) => void;
+  removerReceita: (id: string) => void;
+  adicionarConsulta: (c: Omit<Consulta, 'id'>) => void;
+  removerConsulta: (id: string) => void;
   registrarDose: (medId: string, nome?: string) => void;
   adiarDose: (medId: string) => void;
+  /** Apaga remédios, receitas, consultas e alarmes deste CPF no aparelho. */
+  apagarMeusDados: () => Promise<void>;
   toast: (mensagem: string, icone?: string) => void;
 };
 
 const Ctx = createContext<AppState | null>(null);
-
-function agora() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
 
 function vibrar() {
   if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -39,9 +61,15 @@ function vibrar() {
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const auth = useAutenticacao();
-  // A Losartana já vem tomada às 08:05, como na tela de referência.
-  const [doses, setDoses] = useState<Record<string, DoseState>>({ losartana: 'tomada' });
-  const [horaTomada, setHoraTomada] = useState<Record<string, string>>({ losartana: '08:05' });
+  const cpf = auth.usuario?.cpf ?? null;
+  // Os dados em memória andam junto com o CPF dono deles: se o usuário logado muda,
+  // nada da pessoa anterior aparece nem é gravado no cofre da nova.
+  const [estado, setEstado] = useState<{ dono: string | null; dados: DadosUsuario }>(() => ({
+    dono: null,
+    dados: dadosVazios(),
+  }));
+  const carregado = cpf !== null && estado.dono === cpf;
+  const dados = useMemo(() => (carregado ? estado.dados : dadosVazios()), [carregado, estado.dados]);
   const [toastMsg, setToastMsg] = useState<{ id: number; texto: string; icone: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -51,25 +79,99 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     timer.current = setTimeout(() => setToastMsg(null), 2800);
   }, []);
 
-  const value = useMemo<AppState>(
-    () => ({
+  // Usuário logado: carrega o cofre do CPF dele.
+  useEffect(() => {
+    if (!cpf) return;
+    let ativo = true;
+    cofre.ler<unknown>(cpf).then((bruto) => {
+      if (ativo) setEstado({ dono: cpf, dados: normalizarDados(bruto) });
+    });
+    return () => {
+      ativo = false;
+    };
+  }, [cpf]);
+
+  /** Aplica a mudança nos dados do usuário logado e grava no cofre dele. */
+  const alterar = useCallback(
+    (f: (d: DadosUsuario) => DadosUsuario) => {
+      setEstado((atual) => {
+        // Ainda carregando ou de outro CPF: não mexe (evita gravar por cima do cofre).
+        if (!cpf || atual.dono !== cpf) return atual;
+        const d = atual.dados;
+        const base = d.doses.dia === chaveDoDia() ? d : { ...d, doses: { dia: chaveDoDia(), registros: {} } };
+        const novo = f(base);
+        cofre.salvar(cpf, novo).catch((e) => console.warn('[dados] não foi possível salvar.', e));
+        return { dono: cpf, dados: novo };
+      });
+    },
+    [cpf],
+  );
+
+  // Alarmes diários acompanham a lista de remédios.
+  const assinaturaRemedios = dados.remedios.map((r) => `${r.id}|${r.horario}|${r.nome}|${r.dose}`).join(';');
+  useEffect(() => {
+    if (!carregado) return;
+    sincronizarAlarmesDiarios(dados.remedios.map((r) => ({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregado, assinaturaRemedios]);
+
+  const value = useMemo<AppState>(() => {
+    const nomeDe = (id: string) => {
+      const r = dados.remedios.find((x) => x.id === id);
+      return r ? `${r.nome} ${r.dose}`.trim() : undefined;
+    };
+    return {
       ...auth,
-      doses,
-      horaTomada,
+      carregado,
+      dados,
+      remedios: dados.remedios,
+      receitas: dados.receitas,
+      consultas: dados.consultas,
+      doses: dados.doses.registros,
+      adicionarRemedio: (r) => alterar((d) => ({ ...d, remedios: [...d.remedios, { ...r, id: novoId('rem') }] })),
+      removerRemedio: (id) =>
+        alterar((d) => {
+          const { [id]: _removida, ...registros } = d.doses.registros;
+          return { ...d, remedios: d.remedios.filter((x) => x.id !== id), doses: { ...d.doses, registros } };
+        }),
+      adicionarReceita: (r) => alterar((d) => ({ ...d, receitas: [...d.receitas, { ...r, id: novoId('rec') }] })),
+      removerReceita: (id) => alterar((d) => ({ ...d, receitas: d.receitas.filter((x) => x.id !== id) })),
+      adicionarConsulta: (c) => alterar((d) => ({ ...d, consultas: [...d.consultas, { ...c, id: novoId('con') }] })),
+      removerConsulta: (id) => alterar((d) => ({ ...d, consultas: d.consultas.filter((x) => x.id !== id) })),
       registrarDose: (medId, nome) => {
-        setDoses((d) => ({ ...d, [medId]: 'tomada' }));
-        setHoraTomada((h) => ({ ...h, [medId]: agora() }));
+        if (!dados.remedios.some((r) => r.id === medId)) return;
+        alterar((d) => ({
+          ...d,
+          // Tomou: desconta uma unidade do estoque em casa, se ele foi informado.
+          remedios: d.remedios.map((r) =>
+            r.id === medId && r.estoque !== undefined ? { ...r, estoque: Math.max(0, r.estoque - 1) } : r,
+          ),
+          doses: { ...d.doses, registros: { ...d.doses.registros, [medId]: { estado: 'tomada', hora: horaAgora() } } },
+        }));
         vibrar();
-        toast(`Dose de ${nome ?? medId} registrada no seu prontuário.`);
+        toast(`Dose de ${nome ?? nomeDe(medId) ?? 'remédio'} registrada.`);
       },
       adiarDose: (medId) => {
-        setDoses((d) => ({ ...d, [medId]: 'adiada' }));
-        toast('Lembrete adiado por 15 minutos.', 'snooze');
+        const r = dados.remedios.find((x) => x.id === medId);
+        if (!r) return;
+        alterar((d) => ({
+          ...d,
+          doses: { ...d.doses, registros: { ...d.doses.registros, [medId]: { estado: 'adiada', hora: horaAgora() } } },
+        }));
+        // Lembra de novo daqui a 15 min (o diário de amanhã continua agendado).
+        dispararAlertaDose({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario }, ADIAR_MIN * 60);
+        toast(`Lembrete adiado por ${ADIAR_MIN} minutos.`, 'snooze');
+      },
+      apagarMeusDados: async () => {
+        if (!cpf) return;
+        await cofre.apagar(cpf);
+        await cancelarAlarmesDiarios();
+        setEstado({ dono: cpf, dados: dadosVazios() });
+        toast('Seus dados foram apagados deste aparelho.', 'delete');
       },
       toast,
-    }),
-    [auth, doses, horaTomada, toast],
-  );
+    };
+  }, [auth, alterar, carregado, cpf, dados, toast]);
 
   return (
     <Ctx.Provider value={value}>

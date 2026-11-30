@@ -1,23 +1,29 @@
-import { useState } from 'react';
-import { Linking, Pressable, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Linking, Pressable, TextInput, View } from 'react-native';
 
 import { Screen } from '@/components/layout/screen';
 import { Icon } from '@/components/ui/icon';
-import { Button, Image, LinearGradient, Pill, PulseDot } from '@/components/ui/primitives';
+import { Vazio } from '@/components/layout/form-screen';
+import { Button, Pill } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
-import { farmacias, type Farmacia } from '@/data/mock';
+import { ErroApi, fetchNearbyPharmacies, type PharmacyLocationDTO } from '@/services/api';
+import { useApp } from '@/state/app-state';
 import { accentBorder, shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
 import { abrirRota } from '@/utils/maps';
 
-const MAPA_URL =
-  'https://lh3.googleusercontent.com/aida/AEtjO1ULJJwzv2tpPZQ0TOKrsIwn1oa_dpomJ6wFKuu9HSALzRn5-1DrQhj322P3oDs1WQ8U3G_12st2T5OQ_ahIdvbMjuFaMTv3pC6PHTjzE7gE264rz40cM_w1pgx51T2YrpCOV-dlIWLY_bvFLi35uAX9n-dyiJC60QxiY_UCgi8UuJmeXTNvZZK_McndGVKYOR-vHsFMrnqogEabcT3gJyC-DyImXbDnsMqA6euNml_i';
+/** "UBS 1 - Asa Sul" -> "Asa Sul": a região que a API entende. */
+function regiaoDaUbs(ubs: string): string {
+  return ubs.split(' - ').slice(1).join(' - ').trim();
+}
 
-const LOCAIS = [
-  { id: 'gps', label: 'Localização Atual', icon: 'my_location' },
-  { id: 'casa', label: 'Minha Casa', icon: 'home' },
-  { id: 'trabalho', label: 'Trabalho', icon: 'business' },
-];
+/** Encurta o tipo do cadastro oficial para caber na pílula. */
+function tipoCurto(tipo: string): string {
+  if (/alto custo|especializado/i.test(tipo)) return 'Alto Custo';
+  if (/básica|ubs/i.test(tipo)) return 'Farmácia de UBS';
+  if (/secundária/i.test(tipo)) return 'Atenção Secundária';
+  return tipo;
+}
 
 const DOCUMENTOS = [
   { icon: 'assignment_turned_in', titulo: 'Receita médica válida (SUS ou particular)', texto: 'Emitida há no máximo 180 dias' },
@@ -25,125 +31,125 @@ const DOCUMENTOS = [
   { icon: 'credit_card', titulo: 'Cartão Nacional de Saúde (CNS)', texto: 'Disponível também no app SUS Digital' },
 ];
 
-function FarmaciaCard({ f, destaque }: { f: Farmacia; destaque?: boolean }) {
+function FarmaciaCard({ f, destaque }: { f: PharmacyLocationDTO; destaque?: boolean }) {
   return (
     <View
       className="gap-3 overflow-hidden rounded-xl bg-surface-container-lowest p-4"
       style={[destaque ? shadow.lg : shadow.sm, accentBorder(destaque ? 0.3 : 0.22)]}>
       <View className="flex-row items-start justify-between gap-2">
-        <View className="flex-1">
-          <View className="flex-row flex-wrap items-center gap-2">
-            <Txt v="title-md" w="bold" className="text-primary">
-              {f.nome}
-            </Txt>
-            <Pill label={f.selo} tone={f.seloTone} />
-          </View>
-          <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={1}>
-            {f.endereco}
+        <View className="flex-1 gap-1">
+          <Pill label={tipoCurto(f.pharmacy_type)} tone={/alto custo|especializado/i.test(f.pharmacy_type) ? 'gold' : 'success'} />
+          <Txt v="title-md" w="bold" className="text-primary">
+            {f.name}
+          </Txt>
+          <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={2}>
+            {f.address}
           </Txt>
         </View>
-        <View className="items-end">
+        {f.distance_km != null && (
           <Txt v="title-md" className="text-primary">
-            {f.distancia}
+            {f.distance_km < 1 ? `${Math.round(f.distance_km * 1000)} m` : `${f.distance_km.toFixed(1)} km`}
           </Txt>
-          <Txt v="label-sm" w="medium" className={destaque ? 'text-secondary' : 'text-on-surface-variant'}>
-            {f.tempo}
-          </Txt>
-        </View>
+        )}
       </View>
-
-      <View
-        className={`flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 ${
-          f.estoque.alerta ? 'bg-error-container/40' : 'bg-surface-container-low'
-        }`}>
-        <Icon name={f.estoque.icone} size={18} color={f.estoque.alerta ? 'error' : 'secondary'} />
-        <Txt v="label-sm" w="medium" className="flex-1 text-on-surface" numberOfLines={2}>
-          {f.estoque.texto}
-          {f.estoque.destaque && (
-            <Txt v="label-sm" w="bold" className={f.estoque.alerta ? 'text-error' : 'text-secondary'}>
-              {f.estoque.destaque}
-            </Txt>
-          )}
-          {f.estoque.alerta ? ' no lote' : ''}
-        </Txt>
-      </View>
-
-      <View className="flex-row gap-2">
-        <Button label="Como Chegar" icon="directions" className="flex-1" onPress={() => abrirRota(f.endereco)} />
-        <Button
-          label="Ligar"
-          icon="call"
-          variant="surface"
-          className="flex-1"
-          onPress={() => Linking.openURL(`tel:${f.telefone}`)}
-        />
-      </View>
+      <Button
+        label="Como chegar"
+        icon="directions"
+        onPress={() =>
+          f.google_maps_url ? Linking.openURL(f.google_maps_url).catch(() => abrirRota(f.address)) : abrirRota(f.address)
+        }
+      />
     </View>
   );
 }
 
+type Escopo = 'regiao' | 'df';
+
 export default function Farmacias() {
-  const [busca, setBusca] = useState('Losartana Potássica 50mg');
-  const [local, setLocal] = useState('gps');
+  const { usuario } = useApp();
+  const regiao = regiaoDaUbs(usuario?.ubs ?? '');
+  const [busca, setBusca] = useState('');
+  const [escopo, setEscopo] = useState<Escopo>(regiao ? 'regiao' : 'df');
+  const [lista, setLista] = useState<PharmacyLocationDTO[]>([]);
+  const [atualizacao, setAtualizacao] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+
+  // Busca na API (cadastro oficial de farmácias do SUS-DF), com espera entre teclas.
+  useEffect(() => {
+    let ativo = true;
+    const t = setTimeout(async () => {
+      setCarregando(true);
+      setErro(null);
+      try {
+        const r = await fetchNearbyPharmacies({
+          ra: escopo === 'regiao' ? regiao : undefined,
+          q: busca.trim() || undefined,
+          limite: 15,
+        });
+        if (!ativo) return;
+        setLista(r.items);
+        setAtualizacao(r.update_schedule);
+      } catch (e) {
+        if (!ativo) return;
+        setLista([]);
+        setErro(e instanceof ErroApi && e.status === 429 ? 'Muitas buscas seguidas. Espere um minuto.' : 'Não foi possível buscar agora. Confira a internet e tente de novo.');
+      } finally {
+        if (ativo) setCarregando(false);
+      }
+    }, 350);
+    return () => {
+      ativo = false;
+      clearTimeout(t);
+    };
+  }, [busca, escopo, regiao]);
+
+  const ESCOPOS: { id: Escopo; label: string; icon: string }[] = [
+    ...(regiao ? [{ id: 'regiao' as const, label: regiao, icon: 'location_on' }] : []),
+    { id: 'df', label: 'Todo o DF', icon: 'map' },
+  ];
 
   return (
     <Screen>
-      {/* Status de sincronização */}
-      <View className="flex-row items-center justify-between rounded-xl bg-surface-container-high/80 p-3" style={shadow.sm}>
-        <View className="flex-1 flex-row items-center gap-2.5">
-          <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary-container">
-            <Icon name="verified_user" size={18} color="primary-fixed" />
-          </View>
-          <View className="flex-1">
-            <Txt v="label-sm" className="text-primary" numberOfLines={1}>
-              Programa Farmácia Popular do Brasil
-            </Txt>
-            <View className="flex-row items-center gap-1">
-              <PulseDot />
-              <Txt v="label-sm" w="medium" className="text-secondary">
-                Estoque oficial sincronizado
-              </Txt>
-            </View>
-          </View>
-        </View>
-        <View className="rounded-full bg-surface-container-lowest px-2 py-0.5">
-          <Txt v="label-sm" w="medium" className="text-on-surface-variant">
-            Hoje 10:42
-          </Txt>
-        </View>
+      {/* Título */}
+      <View className="gap-2">
+        <Pill label="Farmácias do SUS-DF" upper className="bg-surface-container-high" />
+        <Txt v="headline-lg-mobile" className="text-primary">
+          Onde retirar
+        </Txt>
+        <Txt v="body-sm" className="text-on-surface-variant">
+          Farmácias das UBS e de Alto Custo do cadastro oficial da Secretaria de Saúde do DF.
+        </Txt>
       </View>
 
-      {/* Busca + local */}
+      {/* Busca + região */}
       <View className="gap-2.5">
         <View className="h-14 flex-row items-center rounded-xl bg-surface-container-lowest pl-3.5 pr-2.5" style={shadow.sm}>
           <Icon name="search" size={20} color="on-tertiary-container" />
           <TextInput
-            accessibilityLabel="Buscar medicamento"
+            accessibilityLabel="Buscar farmácia"
             value={busca}
             onChangeText={setBusca}
-            placeholder="Buscar remédio na Farmácia Popular"
+            placeholder="Nome, bairro ou tipo de farmácia"
             placeholderTextColor={colors['on-surface-variant']}
             className="h-full flex-1 px-2.5 font-sans text-body-md text-primary"
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Buscar por voz"
-            className="h-9 w-9 items-center justify-center rounded-lg bg-surface-container active:opacity-70">
-            <Icon name="mic" size={19} />
-          </Pressable>
+          {busca ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Limpar busca" hitSlop={8} onPress={() => setBusca('')}>
+              <Icon name="close" size={20} color="on-surface-variant" />
+            </Pressable>
+          ) : null}
         </View>
         <View className="flex-row gap-1 rounded-xl bg-surface-container-low p-1">
-          {LOCAIS.map((l) => {
-            const ativo = l.id === local;
+          {ESCOPOS.map((l) => {
+            const ativo = l.id === escopo;
             return (
               <Pressable
                 key={l.id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: ativo }}
-                onPress={() => setLocal(l.id)}
-                className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-lg px-2 py-2 ${
-                  ativo ? 'bg-surface-container-lowest' : ''
-                }`}
+                onPress={() => setEscopo(l.id)}
+                className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-lg px-2 py-2 ${ativo ? 'bg-surface-container-lowest' : ''}`}
                 style={ativo ? shadow.sm : undefined}>
                 <Icon name={l.icon} size={16} color={ativo ? 'secondary' : 'on-surface-variant'} />
                 <Txt v="label-sm" className={ativo ? 'text-primary' : 'text-on-surface-variant'} numberOfLines={1}>
@@ -155,47 +161,23 @@ export default function Farmacias() {
         </View>
       </View>
 
-      {/* Mapa */}
-      <View className="h-44 overflow-hidden rounded-xl bg-surface-container" style={[shadow.md, accentBorder(0.3)]}>
-        <Image
-          source={{ uri: MAPA_URL }}
-          contentFit="cover"
-          accessibilityLabel="Mapa de Brasília, Asa Sul"
-          className="absolute inset-0"
-        />
-        <LinearGradient
-          colors={['transparent', 'rgba(0, 37, 77, 0.2)', 'rgba(0, 37, 77, 0.8)']}
-          className="absolute inset-0"
-        />
-        <View className="absolute inset-x-3 bottom-3 flex-row items-center justify-between rounded-lg bg-surface-container-lowest/90 p-2.5">
-          <View className="flex-1 flex-row items-center gap-2">
-            <PulseDot size={10} />
-            <Txt v="label-sm" w="medium" className="flex-1 text-primary" numberOfLines={1}>
-              Asa Sul • Plano Piloto
-            </Txt>
-          </View>
-          <Txt v="label-sm" w="medium" className="text-secondary">
-            3 farmácias a menos de 10 min
-          </Txt>
-        </View>
-      </View>
-
       {/* Lista */}
-      <View className="flex-row items-center justify-between">
-        <View className="flex-1">
-          <Txt v="headline-sm" className="text-primary">
-            Farmácias Credenciadas
-          </Txt>
-          <Txt v="label-sm" w="medium" className="text-on-surface-variant">
-            Farmácia Popular & SUS gratuito
-          </Txt>
-        </View>
-        <Pill label="100% Gratuito" tone="success" upper />
-      </View>
       <View className="gap-3.5">
-        {farmacias.map((f, i) => (
-          <FarmaciaCard key={f.id} f={f} destaque={i === 0} />
-        ))}
+        {carregando && <ActivityIndicator color={colors.primary} />}
+        {!carregando && erro && <Vazio icon="cloud_off" titulo="Sem conexão com a RemedIA" texto={erro} />}
+        {!carregando && !erro && lista.length === 0 && (
+          <Vazio
+            icon="store"
+            titulo="Nenhuma farmácia encontrada"
+            texto={escopo === 'regiao' ? 'Tente buscar em todo o DF.' : 'Tente outra palavra na busca.'}
+          />
+        )}
+        {!carregando && lista.map((f, i) => <FarmaciaCard key={f.cnes || `${f.name}-${i}`} f={f} destaque={i === 0} />)}
+        {!carregando && atualizacao && (
+          <Txt v="label-sm" w="medium" className="text-center text-on-surface-variant">
+            Atualização da fonte: {atualizacao}
+          </Txt>
+        )}
       </View>
 
       {/* O que levar */}

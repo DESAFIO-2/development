@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackHeader } from '@/components/layout/app-header';
@@ -47,7 +47,18 @@ function Preferencia({ icon, label, value, onChange }: { icon: string; label: st
 
 export default function Perfil() {
   const insets = useSafeAreaInsets();
-  const { usuario, sair } = useApp();
+  const { usuario, sair, apagarMeusDados } = useApp();
+
+  function confirmarApagar() {
+    Alert.alert(
+      'Apagar seus dados deste aparelho?',
+      'Remédios, receitas, consultas e alarmes cadastrados aqui serão apagados. Isso não pode ser desfeito.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Apagar', style: 'destructive', onPress: () => apagarMeusDados() },
+      ],
+    );
+  }
   const [prefs, setPrefs] = useState({ alarmes: true, pulseira: true, textoGrande: false, voz: true });
   const toggle = (k: keyof typeof prefs) => (v: boolean) => setPrefs((p) => ({ ...p, [k]: v }));
 
@@ -63,7 +74,7 @@ export default function Perfil() {
           style={shadow.xl}>
           <View className="h-16 w-16 items-center justify-center rounded-full bg-primary-fixed">
             <Txt v="headline-md" className="text-primary">
-              {usuario?.nome.charAt(0)}
+              {usuario?.nome?.charAt(0) || '?'}
             </Txt>
           </View>
           <View className="flex-1">
@@ -71,7 +82,7 @@ export default function Perfil() {
               {usuario?.nomeCompleto}
             </Txt>
             <Txt v="body-sm" className="text-primary-fixed">
-              CNS {usuario?.cns}
+              {usuario?.cns ? `CNS ${usuario.cns}` : 'Cartão SUS não informado'}
             </Txt>
             <View className="mt-1 flex-row items-center gap-1">
               <Icon name="location_on" size={14} color="secondary-fixed" />
@@ -110,6 +121,15 @@ export default function Perfil() {
         </Pressable>
 
         <Button label="Sair da conta" icon="logout" variant="white" iconColor="error" style={shadow.sm} onPress={sair} />
+        <Pressable accessibilityRole="button" onPress={confirmarApagar} className="items-center py-2">
+          <Txt v="label-lg" className="text-error underline">
+            Apagar meus dados deste aparelho
+          </Txt>
+        </Pressable>
+        <Txt v="body-sm" className="text-center text-on-surface-variant">
+          Remédios, receitas e consultas ficam só neste celular, cifrados. Sair da conta não apaga: ao entrar de novo
+          com o mesmo CPF, eles voltam.
+        </Txt>
         <Txt v="label-sm" w="medium" className="text-center text-on-surface-variant">
           RemedIA • versão 1.0.0
         </Txt>

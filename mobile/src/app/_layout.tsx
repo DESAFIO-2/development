@@ -51,6 +51,9 @@ function RootNavigator() {
         <Stack.Screen name="notificacoes" />
         <Stack.Screen name="perfil" />
         <Stack.Screen name="alerta-pulseira" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="novo-remedio" />
+        <Stack.Screen name="nova-receita" />
+        <Stack.Screen name="nova-consulta" />
       </Stack.Protected>
     </Stack>
   );
