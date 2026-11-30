@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import pytest
-from evals.runners.ragas_runner import metricas_de_ranking
+from evals.runners.benchmark_recuperacao import metricas_de_ranking
 
 
 def test_um_relevante_na_posicao_2() -> None:

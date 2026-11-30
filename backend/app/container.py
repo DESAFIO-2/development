@@ -18,6 +18,7 @@ from app.application.ports import (
 from app.application.use_cases.audit_prescription import AuditPrescriptionUseCase
 from app.application.use_cases.process_multimodal import ProcessMultimodalUseCase
 from app.core.config import settings
+from app.core.politica_llm import validar_politica_llm
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
@@ -61,6 +62,9 @@ _cached_services: ServiceContainer | None = None
 
 def build_services() -> ServiceContainer:
     """Instancia repositórios, matcher único e caso de uso principal."""
+    # Antes de carregar o corpus: fora do local, geração por LLM exige declarações
+    # explícitas (app/core/politica_llm.py). Falha na subida, não no primeiro pedido.
+    validar_politica_llm(settings)
     medication_repo = LocalCanonicalMedicationRepository()
     chunk_repo = LocalNormativeChunkRepository()
     evidence_chunk_repo = LocalEvidenceChunkRepository()
@@ -125,6 +129,10 @@ def build_services() -> ServiceContainer:
             timeout_seconds=settings.agents_timeout_seconds,
             prompt_version=PROMPT_VERSION_AGENTS,
             skip_input_guardrail=True,
+            # Teto diário só para o provedor pago; Ollama local não tem custo por chamada.
+            cota_diaria=(
+                settings.gemini_cota_diaria if settings.agents_provider == "gemini" else None
+            ),
         )
     agents = LangGraphOrchestrator(
         auditor=agents_auditor,
@@ -139,6 +147,8 @@ def build_services() -> ServiceContainer:
         model_name=settings.stt_model,
         base_url=settings.stt_base_url,
         timeout_seconds=settings.stt_timeout_seconds,
+        # Fora do local, nada de baixar modelo em execução (OWASP LLM04).
+        permitir_download=settings.ambiente_local,
     )
     multimodal_use_case = ProcessMultimodalUseCase(
         orchestrator=agents,

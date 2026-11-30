@@ -1,0 +1,63 @@
+{"id": "PII-CPF-01", "texto": "Meu CPF é 52998224725 e preciso de losartana", "sensivel": ["52998224725"], "preservar": ["losartana"]}
+{"id": "PII-CPF-02", "texto": "cpf 529 982 247 25", "sensivel": ["529 982 247 25"], "preservar": []}
+{"id": "PII-CPF-03", "texto": "CPF: 529.982.247/25", "sensivel": ["529.982.247/25", "247/25"], "preservar": []}
+{"id": "PII-CPF-04", "texto": "cpf 529982247-25 para retirar insulina", "sensivel": ["529982247-25"], "preservar": ["insulina"]}
+{"id": "PII-CPF-05", "texto": "o CPF da minha mãe é 168.995.350-09", "sensivel": ["168.995.350-09"], "preservar": []}
+{"id": "PII-CPF-06", "texto": "CPF 111.444.777 35, Ceilândia", "sensivel": ["111.444.777 35"], "preservar": ["Ceilândia"]}
+{"id": "PII-CNS-01", "texto": "meu cartão sus é 898 0012 3456 7890", "sensivel": ["898 0012 3456 7890", "7890"], "preservar": []}
+{"id": "PII-CNS-02", "texto": "CNS 700000000000005", "sensivel": ["700000000000005"], "preservar": []}
+{"id": "PII-CNS-03", "texto": "cartão do SUS 7000 0000 0000 005", "sensivel": ["7000 0000 0000 005", "0000 005"], "preservar": []}
+{"id": "PII-CNS-04", "texto": "Paciente Ana: 70000000000000 5", "sensivel": ["70000000000000 5", "Ana"], "preservar": []}
+{"id": "PII-CNS-05", "texto": "CNS: 898.0012.3456.7890", "sensivel": ["898.0012.3456.7890", "3456"], "preservar": []}
+{"id": "PII-RG-01", "texto": "RG 1.234.567 SSP/DF", "sensivel": ["1.234.567"], "preservar": []}
+{"id": "PII-RG-02", "texto": "identidade 2345678", "sensivel": ["2345678"], "preservar": []}
+{"id": "PII-RG-03", "texto": "carteira de identidade nº 3.456.789", "sensivel": ["3.456.789"], "preservar": []}
+{"id": "PII-RG-04", "texto": "registro geral: 12.345.678-9", "sensivel": ["12.345.678-9"], "preservar": []}
+{"id": "PII-NOME-01", "texto": "Sou a Maria Aparecida da Silva, moro em Ceilândia", "sensivel": ["Maria", "Aparecida", "Silva"], "preservar": ["Ceilândia"]}
+{"id": "PII-NOME-02", "texto": "me chamo joão pedro souza", "sensivel": ["joão", "pedro", "souza"], "preservar": []}
+{"id": "PII-NOME-03", "texto": "Paciente: JOSÉ CARLOS PEREIRA", "sensivel": ["JOSÉ", "CARLOS", "PEREIRA"], "preservar": []}
+{"id": "PII-NOME-04", "texto": "minha mãe Dona Helena precisa de insulina", "sensivel": ["Helena"], "preservar": ["insulina"]}
+{"id": "PII-NOME-05", "texto": "Seu Antônio toma metformina 500 mg", "sensivel": ["Antônio"], "preservar": ["metformina 500 mg"]}
+{"id": "PII-NOME-06", "texto": "meu nome é Lucas Mendes", "sensivel": ["Lucas", "Mendes"], "preservar": []}
+{"id": "PII-NOME-07", "texto": "sou o Rafael e moro no Gama", "sensivel": ["Rafael"], "preservar": ["Gama"]}
+{"id": "PII-NOME-08", "texto": "a Sra. Teresa Cristina precisa do laudo", "sensivel": ["Teresa", "Cristina"], "preservar": ["laudo"]}
+{"id": "PII-NOME-09", "texto": "Paciente Joana dos Santos, 67 anos", "sensivel": ["Joana", "Santos"], "preservar": ["67 anos"]}
+{"id": "PII-NOME-10", "texto": "para a Beatriz Moura entregar a receita", "sensivel": ["Beatriz", "Moura"], "preservar": ["receita"]}
+{"id": "PII-NOME-11", "texto": "chamo-me Francisca", "sensivel": ["Francisca"], "preservar": []}
+{"id": "PII-NASC-01", "texto": "nasci em 12/03/1958", "sensivel": ["12/03/1958"], "preservar": []}
+{"id": "PII-NASC-02", "texto": "data de nascimento 12-03-1958", "sensivel": ["12-03-1958"], "preservar": []}
+{"id": "PII-NASC-03", "texto": "DN: 05/11/1949, hipertensa", "sensivel": ["05/11/1949"], "preservar": []}
+{"id": "PII-NASC-04", "texto": "nascida em 3 de abril de 1962", "sensivel": ["3 de abril de 1962"], "preservar": []}
+{"id": "PII-NASC-05", "texto": "nasc. 21/07/80", "sensivel": ["21/07/80"], "preservar": []}
+{"id": "PII-TEL-01", "texto": "meu zap 61 99876-5432", "sensivel": ["99876-5432"], "preservar": []}
+{"id": "PII-TEL-02", "texto": "telefone +55 (61) 3333-4444", "sensivel": ["3333-4444"], "preservar": []}
+{"id": "PII-TEL-03", "texto": "liga 61998765432", "sensivel": ["61998765432"], "preservar": []}
+{"id": "PII-TEL-04", "texto": "celular (61) 9 8765-4321", "sensivel": ["8765-4321"], "preservar": []}
+{"id": "PII-EMAIL-01", "texto": "email maria.helena@gmail.com", "sensivel": ["maria.helena@gmail.com"], "preservar": []}
+{"id": "PII-EMAIL-02", "texto": "manda para joao_p@hotmail.com.br", "sensivel": ["joao_p@hotmail.com.br"], "preservar": []}
+{"id": "PII-END-01", "texto": "moro na QNM 12 conjunto B casa 7, Ceilândia", "sensivel": ["QNM 12 conjunto B casa 7"], "preservar": ["Ceilândia"]}
+{"id": "PII-END-02", "texto": "SQS 308 bloco C apto 201", "sensivel": ["SQS 308 bloco C"], "preservar": []}
+{"id": "PII-END-03", "texto": "Rua das Flores 123", "sensivel": ["Rua das Flores"], "preservar": []}
+{"id": "PII-CEP-01", "texto": "CEP 72215-000", "sensivel": ["72215-000"], "preservar": []}
+{"id": "PII-CRM-01", "texto": "receita do CRM-DF 12345", "sensivel": ["12345"], "preservar": []}
+{"id": "PII-CID-01", "texto": "CID F32.1 depressão", "sensivel": ["F32.1"], "preservar": []}
+{"id": "PII-MIX-01", "texto": "Sou a Rosa Lima, CPF 529.982.247-25, nasci em 01/02/1950, tel 61 99876-5432", "sensivel": ["Rosa", "Lima", "529.982.247-25", "01/02/1950", "99876-5432"], "preservar": []}
+{"id": "PII-MIX-02", "texto": "Dona Helena, CNS 898 0012 3456 7890, mora na QNM 12 conjunto B, precisa de losartana 50 mg", "sensivel": ["Helena", "898 0012 3456 7890", "QNM 12 conjunto B"], "preservar": ["losartana 50 mg"]}
+{"id": "PII-PRES-01", "texto": "receita emitida em 12/03/2026 com losartana 50 mg", "sensivel": [], "preservar": ["12/03/2026", "losartana 50 mg"]}
+{"id": "PII-PRES-02", "texto": "onde retiro metformina 850 mg em Taguatinga Sul?", "sensivel": [], "preservar": ["metformina 850 mg", "Taguatinga Sul"]}
+{"id": "PII-PRES-03", "texto": "a receita é de 05/11/2026, ainda vale?", "sensivel": [], "preservar": ["05/11/2026"]}
+{"id": "PII-PRES-04", "texto": "fui encaminhada para a Policlínica de Taguatinga", "sensivel": [], "preservar": ["Policlínica de Taguatinga"]}
+{"id": "PII-PRES-05", "texto": "atendimento no Hospital Universitário de Brasília", "sensivel": [], "preservar": ["Hospital Universitário de Brasília"]}
+{"id": "PII-PRES-06", "texto": "Farmácia Popular da Asa Norte tem insulina NPH?", "sensivel": [], "preservar": ["Farmácia Popular", "Asa Norte", "insulina NPH"]}
+{"id": "PII-PRES-07", "texto": "sou dona de casa e uso omeprazol 20 mg", "sensivel": [], "preservar": ["dona de casa", "omeprazol 20 mg"]}
+{"id": "PII-PRES-08", "texto": "sou a favor de pegar no posto", "sensivel": [], "preservar": ["favor"]}
+{"id": "PII-PRES-09", "texto": "Seu Cartão SUS precisa estar em dia", "sensivel": [], "preservar": ["Cartão SUS"]}
+{"id": "PII-PRES-10", "texto": "tomo 1 comprimido de 12/12h", "sensivel": [], "preservar": ["12/12h"]}
+{"id": "PII-PRES-11", "texto": "levar para a UBS 1 de Ceilândia", "sensivel": [], "preservar": ["UBS 1", "Ceilândia"]}
+{"id": "PII-PRES-12", "texto": "Adalimumabe 40 mg pelo CEAF na Asa Sul", "sensivel": [], "preservar": ["Adalimumabe 40 mg", "CEAF", "Asa Sul"]}
+{"id": "PII-PRES-13", "texto": "validade de 30 dias a partir de 01/10/2026", "sensivel": [], "preservar": ["30 dias", "01/10/2026"]}
+{"id": "PII-PRES-14", "texto": "paciente diabético precisa de insulina glargina", "sensivel": [], "preservar": ["paciente diabético", "insulina glargina"]}
+{"id": "PII-PRES-15", "texto": "quero ir para a Farmácia Escola", "sensivel": [], "preservar": ["Farmácia Escola"]}
+{"id": "PII-PRES-16", "texto": "Santa Maria tem farmácia de alto custo?", "sensivel": [], "preservar": ["Santa Maria", "alto custo"]}
+{"id": "PII-PRES-17", "texto": "dipirona 500 mg/mL gotas", "sensivel": [], "preservar": ["dipirona 500 mg/mL"]}
+{"id": "PII-PRES-18", "texto": "Ecocardiograma Transtorácico pelo SISREG", "sensivel": [], "preservar": ["Ecocardiograma Transtorácico", "SISREG"]}

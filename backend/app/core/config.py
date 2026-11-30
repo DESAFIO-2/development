@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     agents_model: str = "qwen3.5:4b"
     agents_timeout_seconds: float = Field(default=60.0, gt=0, le=120)
 
+    # --- Política de LLM fora do local (OWASP LLM02/LLM07/LLM10) ------------
+    # Geração por LLM só sobe fora do local com estas declarações explícitas;
+    # ver app/core/politica_llm.py. No local, nada muda.
+    # Declara que a geração passou nos gates do RAGAS e na revisão humana.
+    geracao_liberada: bool = False
+    # Declara que a conta Gemini é paga (no plano gratuito os prompts podem ser
+    # usados pelo Google) e que o termo cobre a transferência internacional.
+    gemini_plano_pago_confirmado: bool = False
+    # Teto de chamadas ao Gemini por dia (UTC), por processo. 0 = nenhuma chamada.
+    gemini_cota_diaria: int = Field(default=500, ge=0)
+
     # Multimodalidade Semana 5 (STT desabilitado por padrão até ativação explícita)
     stt_provider: Literal["disabled", "faster_whisper", "whisper_http"] = "disabled"
     stt_model: str = "small"
