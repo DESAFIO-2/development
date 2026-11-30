@@ -22,3 +22,25 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # As actions estão fixadas por SHA (com a versão no comentário); o Dependabot
+    # atualiza o SHA e o comentário juntos.
+  - package-ecosystem: "npm"
+    directory: "/mobile"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Expo e React Native mudam de versão maior junto com o SDK (`npx expo install`),
+    # nunca pacote a pacote. Correções e versões menores continuam chegando.
+    ignore:
+      - dependency-name: "expo*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"

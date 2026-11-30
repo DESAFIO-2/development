@@ -81,8 +81,11 @@ class FasterWhisperTranscriberAdapter(AudioTranscriberPort):
         compute_type: str = "int8",
         beam_size: int = 1,
         language: str = "pt",
+        permitir_download: bool = True,
     ) -> None:
         self.model_name = model_name
+        # Fora do local é False: o modelo precisa já estar na máquina (OWASP LLM04).
+        self.permitir_download = permitir_download
         self.device = device
         self.compute_type = compute_type
         self.beam_size = beam_size
@@ -105,6 +108,10 @@ class FasterWhisperTranscriberAdapter(AudioTranscriberPort):
                         local_files_only=True,
                     )
                 except Exception:
+                    if not self.permitir_download:
+                        # Sem cópia local fora do desenvolvimento: falha explícita
+                        # (STT_INDISPONIVEL), nunca download de modelo sem versão fixa.
+                        raise
                     self._modelo = whisper_cls(
                         self.model_name,
                         device=self.device,
@@ -346,12 +353,19 @@ def build_audio_transcriber(
     model_name: str,
     base_url: str,
     timeout_seconds: float,
+    permitir_download: bool = True,
 ) -> AudioTranscriberPort | None:
-    """Constrói adaptador STT explícito; padrão `disabled` retorna None sem downloads."""
+    """Constrói adaptador STT explícito; padrão `disabled` retorna None sem downloads.
+
+    `permitir_download=False` (API fora do local) exige o modelo do faster-whisper já
+    presente na máquina: baixe com `make stt-modelo` no build ou no provisionamento.
+    """
     if provider == "disabled":
         return None
     if provider == "faster_whisper":
-        return FasterWhisperTranscriberAdapter(model_name=model_name)
+        return FasterWhisperTranscriberAdapter(
+            model_name=model_name, permitir_download=permitir_download
+        )
     if provider == "whisper_http":
         return WhisperHTTPTranscriberAdapter(
             base_url=base_url,

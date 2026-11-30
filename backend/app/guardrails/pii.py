@@ -1,8 +1,11 @@
 """Mascaramento de Dados Pessoais Sensíveis de Saúde (LGPD Art. 11).
 
 Sanitiza CPF, Cartão Nacional de Saúde (CNS), RG, CRM, CID-10, CEP, endereço,
-telefone, e-mail e identificação do paciente antes de qualquer etapa de
-recuperação ou processamento por IA generativa.
+telefone, e-mail, data de nascimento e identificação do paciente antes de
+qualquer etapa de recuperação ou processamento por IA generativa.
+
+É a única barreira antes de um provedor externo (OWASP LLM02). A cobertura é
+medida em evals/datasets/pii_v1.jsonl pelo evals/runners/pii_runner.py.
 """
 
 from __future__ import annotations
@@ -55,9 +58,22 @@ _TERMOS_NAO_PESSOA: frozenset[str] = frozenset(
 class PIIMasker:
     """Aplica desidentificação determinística preservando fármacos e localidades."""
 
-    _CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\b\d{3}\s\d{3}\s\d{3}\s\d{2}\b")
-    _CNS_PATTERN = re.compile(r"\b[12789]\d{2}[\s.-]?\d{4}[\s.-]?\d{4}[\s.-]?\d{4}\b")
-    _RG_PATTERN = re.compile(r"(?i)\bRG[:\s#-]*\d{1,2}\.?\d{3}\.?\d{3}(?:-[\dX])?\b")
+    # CPF com ponto, espaço, hífen ou barra antes do dígito verificador.
+    _CPF_PATTERN = re.compile(r"\b\d{3}[.\s]?\d{3}[.\s]?\d{3}\s?[-/.\s]?\s?\d{2}\b")
+    # CNS: 15 dígitos em qualquer agrupamento (3-4-4-4, 4-4-4-3, corrido). Roda antes
+    # do CPF e do telefone, senão eles mascaram só um pedaço e sobra número.
+    _CNS_PATTERN = re.compile(r"\b[12789](?:[\s.-]?\d){14}\b")
+    _RG_PATTERN = re.compile(
+        r"(?i)\b(?:RG|identidade|carteira\s+de\s+identidade|registro\s+geral)"
+        r"\s*(?:n[º°o.]\s*)?[:#-]?\s*\d{1,2}\.?\d{3}\.?\d{3}(?:-?[\dX])?\b"
+    )
+    # Só data PERTO de "nascimento": a data de emissão da receita é usada no cálculo
+    # de validade e não pode ser mascarada.
+    _NASCIMENTO_PATTERN = re.compile(
+        r"(?i)\b(?P<rotulo>(?:data\s+de\s+)?nascimento|nascid[oa]\s+em|nasci\s+em|nasc\.?|dn)"
+        r"(?P<sep>\s*[:\-]?\s*)"
+        r"(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4})"
+    )
     _CRM_PATTERN = re.compile(r"(?i)\bCRM(?:[-/\s]*[A-Z]{2})?[:\s#-]*\d{4,7}\b")
     _CID10_PATTERN = re.compile(r"(?i)\bCID(?:-?10)?[:\s#-]*[A-TV-Z]\d{2}(?:\.\d{1,2})?\b")
     _CEP_PATTERN = re.compile(r"(?i)(?:\bCEP[:\s#-]*)?\b\d{2}\.?\d{3}-\d{3}\b")
@@ -77,22 +93,38 @@ class PIIMasker:
         r"([A-ZÀ-Úa-zà-ú]+(?:\s+[A-ZÀ-Úa-zà-ú]+){1,4})"
     )
     _FREE_NAME_PATTERN = re.compile(
+        # Identificação explícita: um nome já basta, em qualquer caixa.
         r"\b(?P<prefixo>(?i:meu nome [eé]|me chamo|chamo-me)\s+)"
         r"(?P<nome>[A-Za-zÀ-Úà-ú]{2,21}"
-        r"(?:\s+(?:da|de|do|dos|das|[A-Za-zÀ-Úà-ú]{2,21})){1,3})\b"
-        r"|\b(?P<prefixo_cap>(?i:para [oa]|dona|sr\.?|sra\.?)\s+)"
-        r"(?P<nome_cap>[A-ZÀ-Ú][a-zà-ú]{1,20}"
+        r"(?:\s+(?:da|de|do|dos|das|[A-Za-zÀ-Úà-ú]{2,21})){0,3})\b"
+        # "Para o/a" é ambíguo (serviços): exige dois nomes com inicial maiúscula.
+        r"|\b(?P<prefixo_para>(?i:para [oa])\s+)"
+        r"(?P<nome_para>[A-ZÀ-Ú][a-zà-ú]{1,20}"
         r"(?:\s+(?:da|de|do|dos|das|[A-ZÀ-Ú][a-zà-ú]{1,20})){1,3})\b"
+        # Tratamento ou apresentação: um nome com inicial maiúscula já é pessoa.
+        r"|\b(?P<prefixo_cap>(?i:sou [oa]|dona|seu|sr\.?|sra\.?|paciente)\s+)"
+        r"(?P<nome_cap>[A-ZÀ-Ú][a-zà-ú]{1,20}"
+        r"(?:\s+(?:da|de|do|dos|das|e|[A-ZÀ-Ú][a-zà-ú]{1,20})){0,3})\b"
+    )
+    # Palavras com inicial maiúscula que seguem "Seu"/"Sou a" sem ser nome de pessoa.
+    _NAO_NOME_APOS_TRATAMENTO: frozenset[str] = frozenset(
+        {"cartao", "remedio", "medicamento", "exame", "pedido", "cadastro", "acesso", "favor"}
     )
 
     def _substituir_nome_livre(self, match: re.Match[str], cont: list[int]) -> str:
-        prefixo_bruto = match.group("prefixo") or match.group("prefixo_cap") or ""
-        nome = match.group("nome") or match.group("nome_cap") or ""
+        prefixo_bruto = (
+            match.group("prefixo")
+            or match.group("prefixo_para")
+            or match.group("prefixo_cap")
+            or ""
+        )
+        nome = match.group("nome") or match.group("nome_para") or match.group("nome_cap") or ""
         nome_ascii = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()
-        # Apenas a preposição ambígua recebe exceções de serviços. Identificação
+        # Só a preposição ambígua recebe exceções de serviços. Identificação
         # explícita ("me chamo", "paciente:") continua sensível mesmo com esse nome.
-        prefixo = prefixo_bruto.strip().lower()
-        if prefixo in {"para o", "para a"} and nome_ascii in _TERMOS_NAO_PESSOA:
+        if match.group("prefixo_para") and nome_ascii in _TERMOS_NAO_PESSOA:
+            return match.group(0)
+        if match.group("prefixo_cap") and nome_ascii.split()[0] in self._NAO_NOME_APOS_TRATAMENTO:
             return match.group(0)
         cont[0] += 1
         return f"{prefixo_bruto}[PACIENTE_DESIDENTIFICADO_LGPD]"
@@ -119,6 +151,13 @@ class PIIMasker:
             total += livres[0]
             if "PATIENT_NAME" not in tipos_detectados:
                 tipos_detectados.append("PATIENT_NAME")
+
+        if self._NASCIMENTO_PATTERN.search(sanitizado):
+            sanitizado, count = self._NASCIMENTO_PATTERN.subn(
+                r"\g<rotulo>\g<sep>[NASCIMENTO_MASCARADO_LGPD]", sanitizado
+            )
+            total += count
+            tipos_detectados.append("DATA_NASCIMENTO")
 
         padroes: tuple[tuple[re.Pattern[str], str, str], ...] = (
             (self._CNS_PATTERN, "[CNS_MASCARADO_LGPD]", "CNS_CARTAO_SUS"),

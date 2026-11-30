@@ -1,0 +1,112 @@
+"""Política de LLM fora do local e cota diária do Gemini (OWASP LLM02, LLM07, LLM10)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from app.core.config import Settings
+from app.core.politica_llm import PoliticaLLMViolada, validar_politica_llm
+from app.infrastructure.llm.generator import (
+    CotaDiaria,
+    GeminiRESTGeneratorAdapter,
+    OllamaRESTGeneratorAdapter,
+    build_generator,
+)
+
+# --- Política ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("provedor", ["deterministic", "ollama", "gemini"])
+def test_local_libera_qualquer_provedor(provedor: str) -> None:
+    validar_politica_llm(Settings(environment="local", agents_provider=provedor))
+
+
+def test_producao_deterministica_nao_exige_nada() -> None:
+    validar_politica_llm(Settings(environment="producao", agents_provider="deterministic"))
+
+
+def test_producao_com_ollama_exige_geracao_liberada() -> None:
+    with pytest.raises(PoliticaLLMViolada, match="APP_GERACAO_LIBERADA") as erro:
+        validar_politica_llm(Settings(environment="producao", agents_provider="ollama"))
+    assert "GEMINI" not in str(erro.value)
+    validar_politica_llm(
+        Settings(environment="producao", agents_provider="ollama", geracao_liberada=True)
+    )
+
+
+def test_producao_com_gemini_exige_as_duas_declaracoes() -> None:
+    with pytest.raises(PoliticaLLMViolada) as erro:
+        validar_politica_llm(Settings(environment="producao", agents_provider="gemini"))
+    assert "APP_GERACAO_LIBERADA" in str(erro.value)
+    assert "APP_GEMINI_PLANO_PAGO_CONFIRMADO" in str(erro.value)
+    with pytest.raises(PoliticaLLMViolada, match="PLANO_PAGO"):
+        validar_politica_llm(
+            Settings(environment="producao", agents_provider="gemini", geracao_liberada=True)
+        )
+    validar_politica_llm(
+        Settings(
+            environment="producao",
+            agents_provider="gemini",
+            geracao_liberada=True,
+            gemini_plano_pago_confirmado=True,
+        )
+    )
+
+
+def test_mensagem_aponta_a_saida_segura() -> None:
+    with pytest.raises(PoliticaLLMViolada, match="APP_AGENTS_PROVIDER=deterministic"):
+        validar_politica_llm(Settings(environment="homolog", agents_provider="ollama"))
+
+
+# --- Cota diária ---------------------------------------------------------------------
+
+
+class Relogio:
+    def __init__(self) -> None:
+        self.dia = date(2026, 11, 29)
+
+    def __call__(self) -> date:
+        return self.dia
+
+
+def test_cota_consome_ate_o_limite_e_reinicia_no_dia_seguinte() -> None:
+    relogio = Relogio()
+    cota = CotaDiaria(2, hoje=relogio)
+    assert [cota.consumir() for _ in range(3)] == [True, True, False]
+    relogio.dia = date(2026, 11, 30)
+    assert cota.consumir() is True
+    assert cota.usadas == 1
+
+
+def test_cota_zero_bloqueia_tudo() -> None:
+    assert CotaDiaria(0).consumir() is False
+
+
+def test_cota_negativa_e_recusada() -> None:
+    with pytest.raises(ValueError):
+        CotaDiaria(-1)
+
+
+def test_cota_esgotada_nao_chama_a_rede(monkeypatch: pytest.MonkeyPatch) -> None:
+    def proibido(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("com a cota esgotada nenhuma chamada pode sair")
+
+    monkeypatch.setattr("urllib.request.urlopen", proibido)
+    gerador = build_generator("gemini", model_name="gemini-teste", cota_diaria=0)
+    resultado = gerador.generate("Onde retiro losartana?", rag_mode=False)
+    assert resultado.error_code == "COTA_DIARIA_ESGOTADA"
+    assert resultado.text == ""
+
+
+def test_cota_so_vale_para_o_gemini() -> None:
+    gemini = build_generator("gemini", model_name="m", cota_diaria=10)
+    ollama = build_generator("ollama", model_name="m", cota_diaria=10)
+    assert isinstance(gemini, GeminiRESTGeneratorAdapter) and gemini.cota is not None
+    assert isinstance(ollama, OllamaRESTGeneratorAdapter) and ollama.cota is None
+
+
+def test_sem_cota_os_experimentos_seguem_iguais() -> None:
+    # Runners de avaliação chamam build_generator sem cota: nenhum teto aplicado.
+    assert build_generator("gemini", model_name="m").cota is None  # type: ignore[attr-defined]

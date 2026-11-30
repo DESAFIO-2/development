@@ -20,7 +20,7 @@ jobs:
   segredos:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # histórico inteiro, senão o gitleaks não vê os commits
       - name: Instalar gitleaks
@@ -44,8 +44,8 @@ jobs:
   dependencias:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Exportar dependências travadas do backend (runtime)
         working-directory: backend
         run: uv export --frozen --no-hashes --no-emit-project -o /tmp/requirements-backend.txt
@@ -75,8 +75,8 @@ jobs:
       run:
         working-directory: mobile
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -91,8 +91,8 @@ jobs:
   sast:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Análise estática de segurança (média e alta)
         run: uvx bandit -r backend/app evals -x "evals/.venv,backend/.venv" -ll
 
@@ -102,8 +102,8 @@ jobs:
     env:
       SEMGREP_VERSION: "1.187.0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Semgrep (regras públicas; só severidade ERROR bloqueia)
         run: >
           uvx "semgrep==${SEMGREP_VERSION}" scan
@@ -118,7 +118,7 @@ jobs:
     env:
       TRIVY_VERSION: "0.76.2"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build da imagem
         run: docker build -t remedia-backend:scan -f backend/Dockerfile .
       - name: Trivy (alta e crítica com correção disponível bloqueiam)
@@ -131,8 +131,8 @@ jobs:
   anti-injection:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Instalar dependências
         run: uv sync --locked --project backend
       - name: Red team de prompt injection (texto, PDF e voz)
@@ -143,12 +143,20 @@ jobs:
           --alvo app.seguranca.injecao:deve_bloquear
           --dataset evals/datasets/injecao_v1.jsonl
           --min-recall 1.0 --max-falso-bloqueio 0.0
+      - name: Mascaramento de dados pessoais (OWASP LLM02)
+        # Meta 100% no conjunto de desenvolvimento, sem apagar remédio, região
+        # nem data da receita. Generalização se mede no holdout cego.
+        run: >
+          uv run --project backend python evals/runners/pii_runner.py
+          --min-recall 1.0 --min-preservacao 1.0
       - name: Guardar relatório
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relatorio-anti-injection
-          path: evals/reports/guardrail_ultimo.json
+          path: |
+            evals/reports/guardrail_ultimo.json
+            evals/reports/pii_ultimo.json
 
   dast:
     # ZAP (API scan) + Schemathesis contra a API num container efêmero.
@@ -158,13 +166,13 @@ jobs:
     # Bloqueia o merge desde a primeira triagem (25/11/2026). Exceções do
     # Schemathesis, com motivo, em scripts/seguranca/schemathesis.toml.
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: ZAP e Schemathesis
         run: bash scripts/seguranca/dast.sh
       - name: Guardar relatórios
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relatorio-dast
           path: output/dast/

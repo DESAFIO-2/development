@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from evals.runners.benchmark_recuperacao import RAIZ, executar_benchmark, resumo_latencia
 from evals.runners.consolidar_quatro_bracos import gerar_markdown, montar_bracos
-from evals.runners.ragas_runner import RAIZ, executar_benchmark, resumo_latencia
 
 
 def test_mediana_e_p95_por_posto_mais_proximo() -> None:

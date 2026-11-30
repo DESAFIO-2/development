@@ -17,6 +17,7 @@ from app.api.protecao import (
     GRUPO_PESADO,
     LimiteCorpoMiddleware,
     RateLimitMiddleware,
+    avisar_proxy_nao_configurado,
 )
 from app.api.routes.agents import router as agents_router
 from app.api.routes.multimodal import router as multimodal_router
@@ -26,6 +27,7 @@ from app.api.schemas.erro import ErroDTO, erros_validacao_seguros
 from app.container import build_services, set_services
 from app.core.config import settings
 from app.core.logs import configurar_logs
+from app.core.telemetry import instalar_redacao_de_query
 from app.infrastructure.persistence.repositories.usuario_repository import (
     PostgresUsuarioRepository,
 )
@@ -36,6 +38,12 @@ configurar_logs(settings.log_level)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Carrega o catálogo e o índice lexical uma única vez na subida da API."""
+    # O FastAPI configura o provider de traces antes deste lifespan; o filtro entra
+    # já na primeira requisição e tira localização e busca de remédio dos traces.
+    instalar_redacao_de_query()
+    avisar_proxy_nao_configurado(
+        ambiente_local=settings.ambiente_local, rate_limit_ligado=settings.rate_limit_ligado
+    )
     services = build_services()
     app.state.services = services
     set_services(services)

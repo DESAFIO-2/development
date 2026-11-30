@@ -1,0 +1,41 @@
+"""Política de uso de LLM fora do ambiente local (OWASP LLM02, LLM07 e LLM10).
+
+No local nada muda: desenvolvimento, testes e evals usam qualquer provedor.
+Fora do local, a API se recusa a subir com geração ligada sem duas declarações
+explícitas, porque o padrão determinístico é o único avaliado de ponta a ponta:
+
+- APP_GERACAO_LIBERADA=true: a geração passou nos gates do RAGAS (ADR 0003/0004)
+  e na revisão humana. Sem isso, o texto gerado é experimento (diretrizes de
+  integridade, regras 1 e 5) e não vai para o cidadão (LLM07, desinformação).
+- APP_GEMINI_PLANO_PAGO_CONFIRMADO=true (só com Gemini): a conta é paga e o
+  termo de consentimento cobre o envio do texto (já mascarado) a um provedor
+  fora do país (LGPD art. 33). Plano gratuito pode usar os prompts (LLM02).
+"""
+
+from __future__ import annotations
+
+from app.core.config import Settings
+
+
+class PoliticaLLMViolada(RuntimeError):
+    """Configuração de geração incompatível com o ambiente."""
+
+
+def validar_politica_llm(cfg: Settings) -> None:
+    if cfg.ambiente_local or cfg.agents_provider == "deterministic":
+        return
+    faltando: list[str] = []
+    if not cfg.geracao_liberada:
+        faltando.append(
+            "APP_GERACAO_LIBERADA=true (geração aprovada nos gates do RAGAS e na revisão humana)"
+        )
+    if cfg.agents_provider == "gemini" and not cfg.gemini_plano_pago_confirmado:
+        faltando.append(
+            "APP_GEMINI_PLANO_PAGO_CONFIRMADO=true (conta paga e termo cobrindo o envio ao Gemini)"
+        )
+    if faltando:
+        raise PoliticaLLMViolada(
+            f"APP_AGENTS_PROVIDER={cfg.agents_provider} fora do local exige: "
+            + "; ".join(faltando)
+            + ". Para servir só o cartão determinístico, use APP_AGENTS_PROVIDER=deterministic."
+        )

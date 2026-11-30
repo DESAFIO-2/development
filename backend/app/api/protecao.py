@@ -17,15 +17,43 @@ ao parser de PDF ou ao STT.
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.seguranca.arquivos import MAX_BYTES_AUDIO, MAX_BYTES_PDF
+
+logger = logging.getLogger("app.deploy")
+
+# Padrão da imagem (Dockerfile): só o loopback é tratado como proxy confiável.
+_PROXY_PADRAO = {"", "127.0.0.1"}
+
+
+def avisar_proxy_nao_configurado(
+    *, ambiente_local: bool, rate_limit_ligado: bool, env: Mapping[str, str] = os.environ
+) -> bool:
+    """Avisa na subida quando o rate limit pode virar global atrás de proxy (auditoria A26).
+
+    Sem FORWARDED_ALLOW_IPS apontando para o proxy do deploy, todo cliente chega
+    com o IP do proxy e o limite de login (5/min) passa a valer para o app inteiro.
+    Devolve True quando avisou. Sem proxy na frente, o aviso pode ser ignorado.
+    """
+    if ambiente_local or not rate_limit_ligado:
+        return False
+    if env.get("FORWARDED_ALLOW_IPS", "").strip() not in _PROXY_PADRAO:
+        return False
+    logger.warning(
+        "FORWARDED_ALLOW_IPS no padrao (127.0.0.1): atras de proxy, todos os clientes "
+        "terao o IP do proxy e o rate limit vira global. Configure com o IP do proxy."
+    )
+    return True
+
 
 ROTA_MULTIMODAL = "/api/v1/agents/multimodal"
 # PDF + áudio + campos de texto + folga para as fronteiras do multipart.

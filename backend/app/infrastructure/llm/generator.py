@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from typing import Any
 
 from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
@@ -16,6 +20,46 @@ from app.guardrails.clinical import ClinicalGuardrail
 from app.guardrails.pii import PIIMasker
 from app.seguranca.citacoes import expandir_citacoes
 from app.seguranca.esteira import Canal, delimitar_nao_confiavel
+
+logger = logging.getLogger("app.llm")
+
+
+def _hoje_utc() -> date:
+    return datetime.now(UTC).date()
+
+
+class CotaDiaria:
+    """Teto de chamadas pagas por dia (UTC), por processo (OWASP LLM10).
+
+    Esgotada, a chamada não sai e o gerador devolve `COTA_DIARIA_ESGOTADA`
+    explicitamente: a resposta registra a falha (FALHA_PROVEDOR), sem fingir
+    que gerou. Com várias réplicas o teto total é limite x réplicas: para um
+    teto global, use também a cota do próprio projeto no Google Cloud.
+    """
+
+    def __init__(self, limite: int, hoje: Callable[[], date] = _hoje_utc) -> None:
+        if limite < 0:
+            raise ValueError("limite da cota não pode ser negativo")
+        self.limite = limite
+        self._hoje = hoje
+        self._lock = threading.Lock()
+        self._dia = hoje()
+        self._usadas = 0
+
+    def consumir(self) -> bool:
+        with self._lock:
+            dia = self._hoje()
+            if dia != self._dia:
+                self._dia, self._usadas = dia, 0
+            if self._usadas >= self.limite:
+                return False
+            self._usadas += 1
+            return True
+
+    @property
+    def usadas(self) -> int:
+        return self._usadas
+
 
 PROMPT_VERSION = "semana3-v2"
 SYSTEM_PROMPT = (
@@ -134,6 +178,7 @@ class RESTGenerator(GeneratorPort):
     timeout_seconds: float
     prompt_version: str = PROMPT_VERSION
     skip_input_guardrail: bool = False
+    cota: CotaDiaria | None = None
 
     @property
     def system_prompt(self) -> str:
@@ -177,6 +222,12 @@ class RESTGenerator(GeneratorPort):
             )
         if not self.model_name:
             return result(error="MODELO_NAO_CONFIGURADO")
+        if self.cota is not None and not self.cota.consumir():
+            logger.warning(
+                "cota diaria do provedor esgotada",
+                extra={"operacao": f"llm:{self.provider}"},
+            )
+            return result(error="COTA_DIARIA_ESGOTADA")
         try:
             contexto = evidences if is_rag else ()
             request = self._request(montar_prompt(question, contexto, self.prompt_version))
@@ -365,15 +416,20 @@ def build_generator(
     timeout_seconds: float | None = None,
     prompt_version: str = PROMPT_VERSION,
     skip_input_guardrail: bool = False,
+    cota_diaria: int | None = None,
 ) -> GeneratorPort:
+    """`cota_diaria` só vale para o Gemini (pago); None = sem teto (evals e experimentos)."""
     escolhido = (provider or settings.llm_provider).strip().lower()
     if escolhido == "gemini":
-        return GeminiRESTGeneratorAdapter(
+        gemini = GeminiRESTGeneratorAdapter(
             model_name=model_name,
             timeout_seconds=timeout_seconds if timeout_seconds is not None else 15.0,
             prompt_version=prompt_version,
             skip_input_guardrail=skip_input_guardrail,
         )
+        if cota_diaria is not None:
+            gemini.cota = CotaDiaria(cota_diaria)
+        return gemini
     if escolhido == "ollama":
         return OllamaRESTGeneratorAdapter(
             base_url=base_url,

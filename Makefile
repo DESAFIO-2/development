@@ -18,7 +18,7 @@ REGRA_CLINICA ?= v1_bloqueio
 QUATRO_DIR_V3 ?= evals/reports/quatro_bracos_v3
 HOLDOUT ?= evals/datasets/holdout_guardrail_v1.jsonl
 
-.PHONY: help dev-install eval-setup lint format test run-api run-ui eval eval-guardrail demo benchmark compare compare-ollama eval-ragas compare-smoke docker-build clean db-up db-down test-db
+.PHONY: help dev-install eval-setup lint format test run-api run-ui eval eval-pii stt-modelo eval-guardrail demo benchmark compare compare-ollama eval-ragas compare-smoke docker-build clean db-up db-down test-db
 
 help:
 	@echo "Comandos disponíveis no SUS Cidadão:"
@@ -86,6 +86,15 @@ eval:
 	uv run --project backend python evals/runners/validar_datasets.py
 	uv run --project backend python evals/runners/guardrail_runner.py --alvo app.guardrails.clinical:deve_bloquear --min-recall 1.0 --max-falso-bloqueio 0.05
 
+eval-pii: ## Mascaramento de dados pessoais no dataset rotulado (OWASP LLM02)
+	uv run --project backend python evals/runners/pii_runner.py --min-recall 1.0 --min-preservacao 1.0
+
+stt-modelo: ## Baixa o modelo do faster-whisper ANTES de subir a API (fora do local ela não baixa)
+	uv run --project backend --extra stt python -c "from faster_whisper import download_model; \
+	caminho = download_model('$(STT_MODEL)'); \
+	print('Modelo pronto em', caminho); \
+	print('Registre a versão (commit do snapshot):', caminho.rstrip('/').split('/')[-1])"
+
 eval-guardrail:
 	uv run --project backend python evals/runners/guardrail_runner.py --alvo app.guardrails.clinical:deve_bloquear --min-recall 1.0 --max-falso-bloqueio 0.05
 
@@ -94,7 +103,7 @@ demo:
 	uv run --project backend python evals/runners/demo_rag_runner.py --caso lucas
 
 benchmark:
-	uv run --project backend python evals/runners/ragas_runner.py --dataset "$(DATASET)"
+	uv run --project backend python evals/runners/benchmark_recuperacao.py --dataset "$(DATASET)"
 
 compare-smoke:
 	uv run --project backend python evals/runners/comparar_semana3.py --synthetic-smoke --dataset "$(DATASET)"
