@@ -7,27 +7,58 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
-def requisitar(base_url: str, rota: str, payload: dict[str, Any] | None = None) -> Any:
+class SemRedirecionamento(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        # Nunca encaminhar Bearer para um destino diferente do alvo escolhido.
+        return None
+
+
+def abrir(request: urllib.request.Request) -> Any:
+    return urllib.request.build_opener(SemRedirecionamento()).open(request, timeout=5)
+
+
+def validar_alvo(base_url: str) -> None:
+    url = urlsplit(base_url)
+    if url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
+        raise ValueError("Informe somente a origem da API, sem credenciais, caminho ou query")
+    if not url.hostname or (
+        url.scheme != "https"
+        and not (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"})
+    ):
+        raise ValueError("Alvo remoto exige HTTPS; HTTP somente no loopback")
+
+
+def _requisitar(
+    base_url: str, rota: str, payload: dict[str, Any] | None = None, *, token: str | None = None
+) -> Any:
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
         base_url.rstrip("/") + rota,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            **({"Authorization": f"Bearer {token}"} if token else {}),
+        },
     )
-    with urllib.request.urlopen(request, timeout=5) as response:
+    with abrir(request) as response:
         assert response.status == 200, response.status
         return json.load(response)
 
 
-def requisitar_multipart(
+def _requisitar_multipart(
     base_url: str,
     rota: str,
     *,
@@ -35,6 +66,7 @@ def requisitar_multipart(
     arquivo_nome: str,
     arquivo_bytes: bytes,
     campos: dict[str, str],
+    token: str | None = None,
 ) -> Any:
     boundary = f"----SmokeBoundary{uuid.uuid4().hex}"
     partes: list[bytes] = []
@@ -54,15 +86,21 @@ def requisitar_multipart(
     request = urllib.request.Request(
         base_url.rstrip("/") + rota,
         data=b"".join(partes),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            **({"Authorization": f"Bearer {token}"} if token else {}),
+        },
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=5) as response:
+    with abrir(request) as response:
         assert response.status == 200, response.status
         return json.load(response)
 
 
-def executar(base_url: str) -> None:
+def executar(base_url: str, *, token: str | None = None) -> None:
+    validar_alvo(base_url)
+    requisitar = partial(_requisitar, token=token)
+    requisitar_multipart = partial(_requisitar_multipart, token=token)
     prazo = time.monotonic() + 30
     while True:
         try:
@@ -156,4 +194,13 @@ def executar(base_url: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    executar(parser.parse_args().base_url)
+    parser.add_argument(
+        "--authenticated",
+        action="store_true",
+        help="Lê SMOKE_BEARER_TOKEN do ambiente; nunca passe token na linha de comando",
+    )
+    args = parser.parse_args()
+    bearer = os.environ.get("SMOKE_BEARER_TOKEN") if args.authenticated else None
+    if args.authenticated and not bearer:
+        parser.error("Modo autenticado exige SMOKE_BEARER_TOKEN no ambiente")
+    executar(args.base_url, token=bearer)
