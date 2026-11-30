@@ -1,0 +1,110 @@
+# Airflow 3 local da RemedIA (LocalExecutor + Postgres próprio do Airflow).
+# Uso: veja orquestracao/README.md  (make airflow-up / airflow-down)
+#
+# Segurança:
+# - Interface só em 127.0.0.1:8080; o banco do Airflow não tem porta exposta.
+# - Senhas e chaves vêm do orquestracao/.env (fora do git).
+# - Repositório montado só leitura; escrita só em evals/reports e output/airflow.
+# - restart "no": nada sobe sozinho quando o PC liga; só com `make airflow-up`.
+# - Contêineres rodam com o seu UID: o que as tarefas gravam nessas pastas
+#   continua sendo seu.
+name: remedia-airflow
+
+x-airflow-comum: &airflow-comum
+  build:
+    context: ..
+    dockerfile: orquestracao/Dockerfile
+  image: remedia-airflow:3.4.0
+  user: "${AIRFLOW_UID:?defina AIRFLOW_UID no orquestracao/.env (rode: id -u)}:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # DAG nova entra pausada: nada dispara sem você ligar na interface.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/remedia/orquestracao/dags
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?defina AIRFLOW_FERNET_KEY}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?defina AIRFLOW_JWT_SECRET}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?defina AIRFLOW_DB_PASSWORD}@airflow-postgres/airflow
+    # Login simples com um usuário admin; a senha é gerada na primeira subida
+    # (make airflow-senha mostra).
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/estado/senhas.json
+    REMEDIA_ROOT: /opt/remedia
+    REMEDIA_PYTHON: /opt/remedia-venv/bin/python
+    REMEDIA_PYTHON_MLFLOW: /opt/mlflow-venv/bin/python
+  volumes:
+    # Repositório só leitura: uma tarefa com defeito não altera código nem dado
+    # versionado (auditoria A24). Escrita apenas onde as tarefas gravam relatórios.
+    - ..:/opt/remedia:ro
+    - ../evals/reports:/opt/remedia/evals/reports:rw
+    - ../output/airflow:/opt/remedia/output/airflow:rw
+    - airflow-logs:/opt/airflow/logs
+    - airflow-estado:/opt/airflow/estado
+  depends_on: &airflow-depende
+    airflow-postgres:
+      condition: service_healthy
+  # Sem `no-new-privileges` aqui: o entrypoint da imagem oficial (dumb-init)
+  # não sobe com ele ("exec /usr/bin/dumb-init: operation not permitted").
+
+services:
+  airflow-postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?defina AIRFLOW_DB_PASSWORD}
+    volumes:
+      - airflow-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: "no"
+
+  airflow-init:
+    <<: *airflow-comum
+    # Cria/atualiza o schema do Airflow e sai.
+    command: ["airflow", "db", "migrate"]
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-comum
+    command: ["airflow", "api-server"]
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORTA:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      <<: *airflow-depende
+      airflow-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *airflow-comum
+    command: ["airflow", "scheduler"]
+    depends_on:
+      <<: *airflow-depende
+      airflow-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  airflow-dag-processor:
+    <<: *airflow-comum
+    command: ["airflow", "dag-processor"]
+    depends_on:
+      <<: *airflow-depende
+      airflow-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+volumes:
+  airflow-pgdata:
+  airflow-logs:
+  airflow-estado:

@@ -242,3 +242,38 @@ registrar-avaliacoes:
 
 mlflow-ui:
 	uv run --project backend --with "mlflow==$(MLFLOW_VERSAO)" mlflow ui --backend-store-uri sqlite:///evals/reports/mlflow.db --host 127.0.0.1 --port 5050
+
+# --- Orquestração (Airflow 3, orquestracao/) ---------------------------------
+AIRFLOW_COMPOSE = docker compose -f orquestracao/docker-compose.yml --env-file orquestracao/.env
+AIRFLOW_VERSAO ?= 3.4.0
+
+.PHONY: airflow-up airflow-down airflow-senha airflow-logs airflow-test airflow-rodar
+
+airflow-up: ## Sobe o Airflow em http://127.0.0.1:8080 (exige orquestracao/.env)
+	@test -f orquestracao/.env || { echo "Crie orquestracao/.env a partir de orquestracao/.env.example"; exit 1; }
+	@# Pastas graváveis criadas por você: se o Docker criar, ficam do root.
+	@mkdir -p evals/reports output/airflow
+	$(AIRFLOW_COMPOSE) up -d --build --wait
+
+airflow-down: ## Para o Airflow (histórico fica no volume; use -v no compose para apagar)
+	$(AIRFLOW_COMPOSE) down
+
+airflow-senha: ## Mostra a senha do usuário admin gerada na primeira subida
+	@$(AIRFLOW_COMPOSE) exec airflow-apiserver cat /opt/airflow/estado/senhas.json; echo
+
+airflow-logs: ## Acompanha os logs do scheduler
+	$(AIRFLOW_COMPOSE) logs -f airflow-scheduler
+
+airflow-rodar: ## Dispara a DAG agora (precisa do Airflow no ar)
+	$(AIRFLOW_COMPOSE) exec airflow-apiserver airflow dags unpause remedia_dados_avaliacao
+	$(AIRFLOW_COMPOSE) exec airflow-apiserver airflow dags trigger remedia_dados_avaliacao
+
+AIRFLOW_VENV ?= orquestracao/.venv
+
+airflow-test: ## Carrega a DAG no Airflow de verdade e confere a estrutura (sem Docker)
+	@test -x $(AIRFLOW_VENV)/bin/airflow || { \
+	  uv venv -q --python 3.12 $(AIRFLOW_VENV) && \
+	  VIRTUAL_ENV=$(AIRFLOW_VENV) uv pip install -q "apache-airflow==$(AIRFLOW_VERSAO)" pytest \
+	    --constraint https://raw.githubusercontent.com/apache/airflow/constraints-$(AIRFLOW_VERSAO)/constraints-3.12.txt; }
+	AIRFLOW_HOME=$(CURDIR)/$(AIRFLOW_VENV)/home AIRFLOW__CORE__LOAD_EXAMPLES=false \
+	  $(AIRFLOW_VENV)/bin/python -m pytest -q orquestracao/tests -p no:cacheprovider

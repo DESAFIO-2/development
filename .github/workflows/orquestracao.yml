@@ -1,0 +1,75 @@
+name: orquestracao
+
+on:
+  pull_request:
+    paths:
+      - "orquestracao/**"
+      - "backend/**"
+      - "evals/**"
+      - "observability/**"
+      - "data/processed/**"
+      - ".github/workflows/orquestracao.yml"
+  push:
+    branches: [main]
+    paths:
+      - "orquestracao/**"
+      - "backend/**"
+      - "evals/**"
+      - "observability/**"
+      - "data/processed/**"
+      - ".github/workflows/orquestracao.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AIRFLOW_VERSAO: "3.4.0"
+  MLFLOW_VERSAO: "3.18.0"
+
+jobs:
+  airflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow-home
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/orquestracao/dags
+      REMEDIA_ROOT: ${{ github.workspace }}
+      REMEDIA_PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+      REMEDIA_PYTHON_MLFLOW: ${{ github.workspace }}/.mlflow-venv/bin/python
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Venv do backend (igual ao uv.lock)
+        run: uv sync --locked --no-dev --project backend
+      - name: Venv do MLflow
+        run: |
+          uv venv -q --python 3.12 .mlflow-venv
+          VIRTUAL_ENV=.mlflow-venv uv pip install -q "mlflow==${MLFLOW_VERSAO}"
+      - name: Airflow com as constraints oficiais
+        run: |
+          uv venv -q --python 3.12 .airflow-venv
+          VIRTUAL_ENV=.airflow-venv uv pip install -q "apache-airflow==${AIRFLOW_VERSAO}" pytest \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSAO}/constraints-3.12.txt"
+      - name: A DAG carrega no Airflow e tem a estrutura esperada
+        run: .airflow-venv/bin/python -m pytest -q orquestracao/tests -p no:cacheprovider
+      - name: Execução real de todas as tarefas (airflow dags test)
+        # Roda cada tarefa de verdade, inclusive a consulta à API pública do
+        # InfoSaúde. Nenhuma chama LLM. Falha se qualquer tarefa falhar.
+        run: |
+          .airflow-venv/bin/airflow db migrate > /dev/null
+          .airflow-venv/bin/airflow dags test remedia_dados_avaliacao | tee dags_test.log
+          # O código de saída do `dags test` não basta: confere o estado final do DagRun.
+          sed -E 's/\x1b\[[0-9;]*m//g' dags_test.log \
+            | grep -q "DagRun Finished: dag_id=remedia_dados_avaliacao.*state=success"
+      - name: Guardar log e relatórios da execução
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: airflow-dags-test
+          path: |
+            dags_test.log
+            evals/reports/guardrail_airflow_*.json
+            evals/reports/rag_benchmark_golden_set_v2_consolidado.json
+          retention-days: 14
