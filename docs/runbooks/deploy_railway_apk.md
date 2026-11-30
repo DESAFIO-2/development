@@ -1,0 +1,82 @@
+# Deploy da API na Railway (trial) e APK do app
+
+Responsável: MLOps. Pré-requisitos: conta na Railway e conta no Expo (expo.dev).
+
+## Custo e limites do trial
+
+- US$ 5 de crédito, uma vez só, válido por 30 dias. Acabou o crédito ou o prazo, os serviços param.
+- Até 1 GB de RAM por serviço e 5 serviços por projeto. Os serviços **não dormem**: consomem o tempo todo.
+- Medido em 30/11/2026: a API usa cerca de 120 MB de RAM depois de aquecida. API + Postgres cabem com folga; acompanhe o painel de uso.
+- Volumes de conta trial são apagados 30 dias depois de o crédito acabar. Para dado de teste, tudo bem.
+
+## 1. Projeto e Postgres
+
+1. Na Railway: **New project → Database → PostgreSQL**. O serviço se chama `Postgres` por padrão.
+2. No mesmo projeto: **+ New → GitHub Repository → `DESAFIO-2/development`**.
+   - Se a organização não aparecer, o app da Railway precisa ser autorizado na organização do GitHub, o que só um admin da org consegue fazer. A alternativa é publicar da máquina com a CLI: `npm i -g @railway/cli`, `railway login`, `railway link` e, da raiz do repositório, `railway up`.
+3. No serviço da API, em **Settings**:
+   - **Source → Branch**: a branch a publicar (`main` depois do merge).
+   - **Root Directory**: vazio (raiz do repositório). O Dockerfile copia arquivos de `backend/` e `data/`.
+   - **Healthcheck Path**: `/health`.
+   - **Networking → Generate Domain**: gera o endereço `https://<nome>.up.railway.app`.
+
+## 2. Variáveis da API
+
+Em **Variables** do serviço da API:
+
+| Variável | Valor | Por quê |
+| --- | --- | --- |
+| `RAILWAY_DOCKERFILE_PATH` | `backend/Dockerfile` | O Dockerfile não fica na raiz |
+| `APP_ENVIRONMENT` | `producao` | Liga login obrigatório, rate limit, HSTS e esconde o `/docs` |
+| `APP_DATABASE_URL` | `${{Postgres.DATABASE_URL}}` | Referência ao Postgres pela rede privada |
+| `APP_AUTH_JWT_SECRET` | gerado (abaixo) | Assina os tokens |
+| `APP_AUTH_CPF_PEPPER` | gerado (abaixo) | HMAC do CPF. **Trocar invalida todos os cadastros**: guarde uma cópia |
+| `APP_CABECALHO_IP_CLIENTE` | `X-Real-IP` | A borda da Railway informa o IP do cliente nesse cabeçalho; sem ele, o limite de 5 logins/min vira global |
+| `APP_AGENTS_PROVIDER` | `deterministic` | Sem LLM em produção até a geração ser liberada (`docs/security/owasp_llm.md`) |
+| `APP_CORS_ORIGINS` | vazio | O app nativo não usa CORS; só o Expo Web usaria |
+| `FASTAPI_OTEL_AUTO_CONFIGURE` | `false` | Não há coletor de traces no deploy |
+
+Gere os dois segredos na sua máquina, um de cada vez, e cole direto no painel (não salve em arquivo nem mande em chat):
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+`APP_CABECALHO_IP_CLIENTE=X-Real-IP` só é seguro porque, na Railway, a API só é alcançável pela borda deles. Não copie essa variável para outro provedor sem verificar isso.
+
+## 3. Conferir a API no ar
+
+Troque `API` pelo domínio gerado:
+
+```bash
+API=https://<nome>.up.railway.app
+curl -s $API/health                                          # {"status":"ok",...,"environment":"producao"}
+curl -s -o /dev/null -w "%{http_code}\n" $API/docs           # 404: docs fechados
+curl -s -o /dev/null -w "%{http_code}\n" -X POST $API/api/v1/prescriptions/audit \
+  -H 'Content-Type: application/json' -d '{"itens":[{"nome_digitado":"losartana"}]}'   # 401: login obrigatório
+curl -sI $API/health | grep -i strict-transport              # HSTS presente
+```
+
+Nos logs do deploy, o aviso `FORWARDED_ALLOW_IPS no padrao` **não** deve aparecer (com `APP_CABECALHO_IP_CLIENTE` configurado ele some).
+
+## 4. APK (EAS Build)
+
+O plano gratuito do Expo tem até 15 builds Android, em fila de baixa prioridade (pode demorar). O resultado é um APK instalável direto no celular.
+
+```bash
+cd mobile
+npx eas-cli@latest login
+npx eas-cli@latest init                      # cria ou liga o projeto no Expo; depois rode `git diff app.json` e commite se mudou
+npx eas-cli@latest env:set --name EXPO_PUBLIC_API_URL \
+  --value https://<nome>.up.railway.app --environment preview --visibility plaintext
+npx eas-cli@latest build -p android --profile preview
+```
+
+- O perfil `preview` do `eas.json` gera APK (`android.buildType: apk`) e usa o ambiente `preview` das variáveis do EAS.
+- O endereço da API não fica no repositório. Se a variável faltar, o app em release recusa HTTP e mostra "Conexão insegura bloqueada".
+- O identificador do app é `com.desafio2.remedia` (`android.package` no `app.json`). Ele é permanente: se mudar, o Android trata como outro app.
+- Ao terminar, o EAS mostra um link. Abra no celular, baixe o APK e permita "instalar apps desconhecidos" para o navegador.
+
+## Antes de mostrar para usuários (Semana 7)
+
+Pendências da auditoria que valem para qualquer uso com pessoas reais: notificação com nome do remédio na tela bloqueada (A04) e consentimento LGPD sem registro (A05). Use só dados sintéticos até elas fecharem.

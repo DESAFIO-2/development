@@ -42,7 +42,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # já na primeira requisição e tira localização e busca de remédio dos traces.
     instalar_redacao_de_query()
     avisar_proxy_nao_configurado(
-        ambiente_local=settings.ambiente_local, rate_limit_ligado=settings.rate_limit_ligado
+        ambiente_local=settings.ambiente_local,
+        rate_limit_ligado=settings.rate_limit_ligado,
+        cabecalho_ip_configurado=bool(settings.cabecalho_ip_cliente),
     )
     services = build_services()
     app.state.services = services
@@ -92,6 +94,7 @@ if settings.rate_limit_ligado:
             GRUPO_PESADO: settings.rate_limit_pesado_por_minuto,
             GRUPO_AUTH: settings.rate_limit_auth_por_minuto,
         },
+        cabecalho_ip=settings.cabecalho_ip_cliente,
     )
 if settings.cors_origins_list:
     app.add_middleware(

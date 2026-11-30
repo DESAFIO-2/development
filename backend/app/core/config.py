@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     rate_limit_geral_por_minuto: int = Field(default=120, ge=1)
     rate_limit_pesado_por_minuto: int = Field(default=20, ge=1)
     rate_limit_auth_por_minuto: int = Field(default=5, ge=1)
+    # Cabeçalho com o IP real do cliente posto pela borda da plataforma. Vazio usa o
+    # IP da conexão. Railway: "X-Real-IP". Só use onde a API NÃO é acessível
+    # diretamente (só pela borda), senão o cliente forja o valor e escapa do limite.
+    cabecalho_ip_cliente: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9-]*$")
     # Teto do corpo das rotas JSON (o multimodal tem teto próprio, maior).
     max_corpo_json_bytes: int = Field(default=64 * 1024, ge=1024)
 

@@ -36,15 +36,19 @@ _PROXY_PADRAO = {"", "127.0.0.1"}
 
 
 def avisar_proxy_nao_configurado(
-    *, ambiente_local: bool, rate_limit_ligado: bool, env: Mapping[str, str] = os.environ
+    *,
+    ambiente_local: bool,
+    rate_limit_ligado: bool,
+    cabecalho_ip_configurado: bool = False,
+    env: Mapping[str, str] = os.environ,
 ) -> bool:
     """Avisa na subida quando o rate limit pode virar global atrás de proxy (auditoria A26).
 
-    Sem FORWARDED_ALLOW_IPS apontando para o proxy do deploy, todo cliente chega
-    com o IP do proxy e o limite de login (5/min) passa a valer para o app inteiro.
-    Devolve True quando avisou. Sem proxy na frente, o aviso pode ser ignorado.
+    Sem FORWARDED_ALLOW_IPS apontando para o proxy do deploy (nem APP_CABECALHO_IP_CLIENTE),
+    todo cliente chega com o IP do proxy e o limite de login (5/min) passa a valer
+    para o app inteiro. Devolve True quando avisou. Sem proxy na frente, pode ignorar.
     """
-    if ambiente_local or not rate_limit_ligado:
+    if ambiente_local or not rate_limit_ligado or cabecalho_ip_configurado:
         return False
     if env.get("FORWARDED_ALLOW_IPS", "").strip() not in _PROXY_PADRAO:
         return False
@@ -172,12 +176,27 @@ class RateLimitMiddleware:
         limites: dict[str, int],
         max_chaves: int = 10_000,
         relogio: Callable[[], float] = time.monotonic,
+        cabecalho_ip: str = "",
     ) -> None:
         self.app = app
         self.limites = limites
         self.max_chaves = max_chaves
         self.relogio = relogio
+        # Cabeçalho com o IP do cliente posto pela borda (ex.: Railway -> X-Real-IP).
+        # Só é seguro quando a API não é acessível diretamente, só pela borda:
+        # senão o cliente forja o cabeçalho e escapa do limite.
+        self.cabecalho_ip = cabecalho_ip.strip().lower().encode("latin-1")
         self._janelas: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
+
+    def _ip_do_cliente(self, scope: Scope) -> str:
+        if self.cabecalho_ip:
+            for nome, valor in scope.get("headers", []):
+                if nome == self.cabecalho_ip:
+                    ip: str = bytes(valor).decode("latin-1").split(",")[0].strip()[:64]
+                    if ip:
+                        return ip
+        cliente = scope.get("client")
+        return str(cliente[0]) if cliente else "desconhecido"
 
     def _consumir(self, chave: tuple[str, str], limite: int) -> float | None:
         """Registra a requisição; devolve os segundos de espera se passou do limite."""
@@ -206,9 +225,7 @@ class RateLimitMiddleware:
         if grupo is None:
             await self.app(scope, receive, send)
             return
-        cliente = scope.get("client")
-        ip = cliente[0] if cliente else "desconhecido"
-        espera = self._consumir((ip, grupo), self.limites[grupo])
+        espera = self._consumir((self._ip_do_cliente(scope), grupo), self.limites[grupo])
         if espera is not None:
             await _responder_json(
                 send,
