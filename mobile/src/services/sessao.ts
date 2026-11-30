@@ -104,9 +104,9 @@ async function lerCabecalho(base: string): Promise<{ geracao: 'a' | 'b'; total: 
 
 /** Uma gravação por vez: duas seguidas não se intercalam na mesma geração. */
 let fila: Promise<void> = Promise.resolve();
-function enfileirar(tarefa: () => Promise<void>): Promise<void> {
+function enfileirar<T>(tarefa: () => Promise<T>): Promise<T> {
   const proxima = fila.then(tarefa);
-  fila = proxima.catch(() => undefined);
+  fila = proxima.then(() => undefined, () => undefined);
   return proxima;
 }
 
@@ -120,7 +120,7 @@ export const cofre = {
   },
 
   ler<T>(cpf: string, espaco: Espaco = 'dados'): Promise<T | null> {
-    return lerAgora<T>(cpf, espaco);
+    return enfileirar(() => lerAgora<T>(cpf, espaco));
   },
 
   apagar(cpf: string, espaco: Espaco = 'dados'): Promise<void> {
@@ -135,9 +135,12 @@ async function salvarAgora(cpf: string, valor: unknown, espaco: Espaco): Promise
   for (let i = 0; i < json.length; i += PEDACO) pedacos.push(json.slice(i, i + PEDACO));
   const atual = await lerCabecalho(base);
   const nova = atual?.geracao === 'a' ? 'b' : 'a';
+  await limparGeracao(base, nova);
+  // Persistir antes dos pedaços permite apagar também uma escrita interrompida.
+  await gravar(`${base}.${nova}.total`, String(pedacos.length));
   for (let i = 0; i < pedacos.length; i++) await gravar(`${base}.${nova}.${i}`, pedacos[i]);
   await gravar(base, `${nova}:${pedacos.length}`);
-  if (atual) for (let i = 0; i < atual.total; i++) await apagar(`${base}.${atual.geracao}.${i}`);
+  if (atual) await limparGeracao(base, atual.geracao, atual.total);
 }
 
 async function lerAgora<T>(cpf: string, espaco: Espaco): Promise<T | null> {
@@ -160,6 +163,22 @@ async function lerAgora<T>(cpf: string, espaco: Espaco): Promise<T | null> {
 async function apagarAgora(cpf: string, espaco: Espaco): Promise<void> {
   const base = chaveDados(cpf, espaco);
   const cab = await lerCabecalho(base);
+  // Preserve contagem legada antes de remover o ponteiro; falhas podem ser retomadas.
+  if (cab) await gravar(`${base}.${cab.geracao}.total`, String(cab.total));
   await apagar(base);
-  if (cab) for (let i = 0; i < cab.total; i++) await apagar(`${base}.${cab.geracao}.${i}`);
+  await limparGeracao(base, 'a');
+  await limparGeracao(base, 'b');
+}
+
+async function limparGeracao(base: string, geracao: 'a' | 'b', conhecido = 0): Promise<void> {
+  const meta = `${base}.${geracao}.total`;
+  const gravado = Number(await ler(meta));
+  let total = Number.isSafeInteger(gravado) && gravado >= 0 ? Math.max(gravado, conhecido) : conhecido;
+  // Compatibilidade com versões sem metadado: escritas antigas eram sequenciais.
+  if (total === 0) {
+    while ((await ler(`${base}.${geracao}.${total}`)) !== null) total++;
+  }
+  if (total) await gravar(meta, String(total));
+  for (let i = 0; i < total; i++) await apagar(`${base}.${geracao}.${i}`);
+  await apagar(meta);
 }

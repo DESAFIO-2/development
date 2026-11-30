@@ -117,7 +117,7 @@ export default function Login() {
           <Pressable
             accessibilityRole="link"
             className="self-end py-1"
-            onPress={() => toast('Enviamos um código de recuperação para o seu celular.', 'sms')}>
+            onPress={() => toast('A recuperação de senha ainda não está disponível.', 'info')}>
             <Txt v="label-lg" className="text-primary underline">
               Esqueci minha senha
             </Txt>

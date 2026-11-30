@@ -30,3 +30,5 @@ jobs:
         run: npx tsc --noEmit
       - name: Verificar lint ESLint
         run: npx eslint src
+      - name: Regressões de privacidade e cofre (fronteiras nativas simuladas)
+        run: npm run test:security

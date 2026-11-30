@@ -110,7 +110,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Alarmes diários acompanham a lista de remédios.
   const assinaturaRemedios = dados.remedios.map((r) => `${r.id}|${r.horario}|${r.nome}|${r.dose}`).join(';');
   useEffect(() => {
-    if (!carregado) return;
+    if (!carregado) {
+      cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
+      return;
+    }
     sincronizarAlarmesDiarios(dados.remedios.map((r) => ({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carregado, assinaturaRemedios]);

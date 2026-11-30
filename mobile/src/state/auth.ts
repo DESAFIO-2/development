@@ -13,6 +13,7 @@
  */
 
 import * as LocalAuthentication from 'expo-local-authentication';
+import { cancelarAlarmesDiarios } from '@/utils/alarms';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
@@ -93,6 +94,7 @@ export function useAutenticacao() {
 
   const encerrarLocal = useCallback(async () => {
     access.current = null;
+    await cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
     await sessao.limpar();
     setSessaoSalva(false);
     setUsuario(null);
