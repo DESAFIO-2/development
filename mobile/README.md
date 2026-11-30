@@ -17,6 +17,25 @@ Base React Native (**Expo SDK 58 + NativeWind + TypeScript**) portado do reposit
 
 ## Mapa de Integração para o Especialista de Front-End
 
+### Candidata de revisão de 30/11
+
+`npm run test:security` executa regressões do cofre e dos alarmes com fronteiras
+nativas simuladas; não substitui teste no Android. O CI mobile roda essa bateria.
+O cofre agora serializa leitura/escrita/exclusão e registra contagem de ambas as
+gerações antes de gravar pedaços, permitindo limpar uma escrita interrompida.
+
+As garantias de persistência cifrada acima são do app **nativo**. No Expo Web,
+sessão e cofre ficam somente em RAM e desaparecem ao recarregar a página.
+
+Alarmes da candidata usam canal Android v2 privado e texto genérico (inclusive
+no payload), sem nome/dose. Inicialização limpa notificações antigas e a conta
+carregada reagenda seus diários; encerramento local cancela também testes e
+adiamentos. Atualização sobre APK anterior precisa de validação no aparelho.
+Não declarar A04 encerrado só porque a suíte simulada passou. Recuperação de senha
+agora informa indisponibilidade em vez de afirmar envio de SMS inexistente.
+
+Roteiro: [teste Android de Samuel](../docs/runbooks/teste_android_samuel.md).
+
 1. **`(tabs)/receitas.tsx`:**
    - Usar `autocompleteMedications` ao digitar itens da receita.
    - Para receita digital em PDF (`expo-document-picker` no nativo / `<input type="file">` na web), enviar via `orchestrateMultimodal`.
