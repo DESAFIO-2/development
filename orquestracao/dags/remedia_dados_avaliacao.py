@@ -108,7 +108,7 @@ with DAG(
             "Métricas de IR, não RAGAS: o RAGAS com LLM roda fora daqui."
         ),
         bash_command=comando(
-            f"{PYTHON} evals/runners/ragas_runner.py",
+            f"{PYTHON} evals/runners/benchmark_recuperacao.py",
             "--dataset evals/datasets/golden_set_v2_consolidado.jsonl",
         ),
     )

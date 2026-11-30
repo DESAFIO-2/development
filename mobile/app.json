@@ -15,6 +15,7 @@
       }
     },
     "android": {
+      "package": "com.desafio2.remedia",
       "adaptiveIcon": {
         "backgroundColor": "#00254d",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
