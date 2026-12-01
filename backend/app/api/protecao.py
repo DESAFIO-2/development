@@ -77,6 +77,9 @@ ROTAS_PESADAS = frozenset(
 )
 # Login e cadastro: limite curto contra força bruta e enumeração.
 PREFIXO_AUTH = "/api/v1/auth/"
+# Rotas sob /auth/ que exigem token válido: não servem para força bruta e não
+# podem gastar o balde do login (cada login já consulta o consentimento).
+ROTAS_AUTH_AUTENTICADAS = frozenset({"/api/v1/auth/consentimento"})
 # Sondas de saúde do Docker/orquestrador nunca são limitadas.
 ROTAS_LIVRES = frozenset({"/health"})
 
@@ -157,7 +160,7 @@ def grupo_da_rota(path: str) -> str | None:
     """Grupo de rate limit da rota, ou None quando a rota não é limitada."""
     if path in ROTAS_LIVRES:
         return None
-    if path.startswith(PREFIXO_AUTH):
+    if path.startswith(PREFIXO_AUTH) and path not in ROTAS_AUTH_AUTENTICADAS:
         return GRUPO_AUTH
     if path in ROTAS_PESADAS:
         return GRUPO_PESADO

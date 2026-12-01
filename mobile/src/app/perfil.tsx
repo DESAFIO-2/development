@@ -28,9 +28,21 @@ function Linha({ icon, label, valor }: { icon: string; label: string; valor?: st
   );
 }
 
-function Preferencia({ icon, label, value, onChange }: { icon: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
+function Preferencia({
+  icon,
+  label,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  icon: string;
+  label: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
   return (
-    <View className="flex-row items-center gap-3 py-2">
+    <View className={`flex-row items-center gap-3 py-2 ${disabled ? 'opacity-50' : ''}`}>
       <Icon name={icon} size={20} />
       <Txt v="label-lg" className="flex-1 text-on-surface">
         {label}
@@ -38,7 +50,9 @@ function Preferencia({ icon, label, value, onChange }: { icon: string; label: st
       <Switch
         value={value}
         onValueChange={onChange}
+        disabled={disabled}
         accessibilityLabel={label}
+        accessibilityState={{ disabled }}
         trackColor={{ false: colors['surface-container-highest'], true: colors.primary }}
         thumbColor={colors['surface-container-lowest']}
       />
@@ -52,7 +66,10 @@ export default function Perfil() {
   const [salvandoConsent, setSalvandoConsent] = useState(false);
 
   const consent = usuario?.consentimento;
-  const consentAtivo = Boolean(consent && !consent.revogadoEmUtc);
+  const consentVigente = Boolean(consent && !consent.revogadoEmUtc && consent.aceitoEmUtc);
+  // Aceite de uma versão anterior do termo não vale: a pessoa precisa aceitar a atual.
+  const termoDesatualizado = consentVigente && consent?.versaoTermo !== VERSAO_TERMO_LGPD;
+  const consentAtivo = consentVigente && !termoDesatualizado;
 
   function confirmarRevogar() {
     Alert.alert(
@@ -74,11 +91,30 @@ export default function Perfil() {
     );
   }
 
-  async function reativarConsentimento(escopoIa: boolean) {
+  async function salvarConsentimento(escopoIa: boolean) {
+    if (salvandoConsent) return;
     setSalvandoConsent(true);
     const res = await atualizarConsentimentoConta({ aceito: true, escopoIaExterna: escopoIa });
     setSalvandoConsent(false);
     toast(res.ok ? 'Consentimento atualizado.' : res.erro, res.ok ? 'verified_user' : 'error');
+  }
+
+  /** Só muda o escopo de IA de um consentimento que já está ativo na versão atual. */
+  function alterarEscopoIa(v: boolean) {
+    if (!consentAtivo) return;
+    salvarConsentimento(v);
+  }
+
+  /** Aceite (ou reaceite) do termo: sempre explícito, nunca por efeito colateral de outro botão. */
+  function confirmarAceite() {
+    Alert.alert(
+      'Aceitar o termo LGPD?',
+      `Você autoriza o tratamento dos seus dados de saúde neste aplicativo, conforme o termo versão ${VERSAO_TERMO_LGPD}. A IA externa continua desligada; você pode ligá-la depois.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Aceitar', onPress: () => salvarConsentimento(false) },
+      ],
+    );
   }
 
   function confirmarApagar() {
@@ -159,7 +195,9 @@ export default function Perfil() {
           <Txt v="body-sm" className="text-on-surface">
             {consentAtivo
               ? `Aceito na versão ${consent?.versaoTermo ?? VERSAO_TERMO_LGPD}${consent?.aceitoEmUtc ? ` (${consent.aceitoEmUtc.slice(0, 10)})` : ''}.`
-              : consent?.revogadoEmUtc
+              : termoDesatualizado
+                ? `O termo mudou: você aceitou a versão ${consent?.versaoTermo}. Aceite a versão ${VERSAO_TERMO_LGPD} para continuar.`
+                : consent?.revogadoEmUtc
                 ? `Revogado em ${consent.revogadoEmUtc.slice(0, 10)} (versão ${consent.versaoTermo}).`
                 : 'Sem registro de consentimento salvo para esta conta.'}
           </Txt>
@@ -167,7 +205,8 @@ export default function Perfil() {
             icon="auto_awesome"
             label="Autorizar IA externa opcional"
             value={Boolean(consentAtivo && consent?.escopoIaExterna)}
-            onChange={(v) => reativarConsentimento(v)}
+            onChange={alterarEscopoIa}
+            disabled={!consentAtivo || salvandoConsent}
           />
           {consentAtivo ? (
             <Pressable
@@ -183,7 +222,7 @@ export default function Perfil() {
             <Pressable
               accessibilityRole="button"
               disabled={salvandoConsent}
-              onPress={() => reativarConsentimento(false)}
+              onPress={confirmarAceite}
               className="items-start py-1">
               <Txt v="label-md" className="text-primary underline">
                 Registrar aceite LGPD ({VERSAO_TERMO_LGPD})

@@ -34,6 +34,7 @@ from app.domain.usuario import (
     SessaoRefresh,
     TermoDesatualizado,
     Usuario,
+    avaliar_consentimento,
     normalizar_cpf,
     validar_senha,
 )
@@ -217,20 +218,27 @@ class AutenticacaoService:
         if aceito:
             if versao_limpa != VERSAO_TERMO_LGPD:
                 raise TermoDesatualizado("Versão de termo LGPD não corresponde à versão vigente.")
+            # Mudar só o escopo de IA de um aceite ativo da mesma versão não é um
+            # novo aceite: a data original fica, para a trilha de auditoria (A05).
+            mesmo_aceite = avaliar_consentimento(atual).ativo
             atualizado = self.repo.registrar_consentimento(
                 usuario_id,
                 termo_versao=versao_limpa,
-                consentido_em=agora,
+                consentido_em=atual.consentido_em if mesmo_aceite else agora,
                 consentimento_ia=bool(escopo_ia_externa),
                 revogado_em=None,
             )
+        elif atual.consentido_em is None:
+            # Nada aceito, nada a revogar: não inventa versão nem data no registro.
+            return atual
         else:
             atualizado = self.repo.registrar_consentimento(
                 usuario_id,
                 termo_versao=atual.termo_versao or versao_limpa,
                 consentido_em=atual.consentido_em,
                 consentimento_ia=False,
-                revogado_em=agora,
+                # Revogar de novo não reescreve a data da primeira revogação.
+                revogado_em=atual.consentimento_revogado_em or agora,
             )
         if atualizado is None:
             raise TokenInvalido
