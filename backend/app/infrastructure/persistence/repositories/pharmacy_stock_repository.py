@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,73 @@ def _optional_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
-def _carregar_snapshot(caminho: Path, *, campo_lista: str, tipo: str) -> dict[str, Any]:
+def _texto_obrigatorio(row: dict[str, Any], chaves: tuple[str, ...], *, tipo: str) -> None:
+    for chave in chaves:
+        if chave in row and row[chave] is not None and not isinstance(row[chave], str):
+            raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+    if not any(isinstance(row.get(chave), str) and bool(row[chave].strip()) for chave in chaves):
+        raise SnapshotIndisponivelError(
+            f"Campo obrigatório '{chaves[0]}' ausente ou vazio no snapshot de {tipo}."
+        )
+
+
+def _texto_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+    if chave not in row or row[chave] is None:
+        return
+    if not isinstance(row[chave], str):
+        raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+
+
+def _numero_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+    if chave not in row or row[chave] is None:
+        return
+    valor = row[chave]
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, int | float)
+        or not math.isfinite(float(valor))
+    ):
+        raise SnapshotIndisponivelError(f"Campo numérico '{chave}' inválido no snapshot de {tipo}.")
+
+
+def _lista_str_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+    if chave not in row or row[chave] is None:
+        return
+    valor = row[chave]
+    if not isinstance(valor, list) or not all(isinstance(item, str) for item in valor):
+        raise SnapshotIndisponivelError(f"Lista '{chave}' inválida no snapshot de {tipo}.")
+
+
+def _validar_farmacia(row: dict[str, Any]) -> None:
+    for campo in ("cnes", "name", "address", "neighborhood_or_ra", "pharmacy_type"):
+        _texto_obrigatorio(row, (campo,), tipo="farmácias")
+    for campo in ("latitude", "longitude"):
+        _numero_opcional(row, campo, tipo="farmácias")
+    _lista_str_opcional(row, "covered_ras", tipo="farmácias")
+    for campo in ("google_maps_url", "google_maps_embed", "contact_email"):
+        _texto_opcional(row, campo, tipo="farmácias")
+
+
+def _validar_item_estoque(row: dict[str, Any]) -> None:
+    for chaves in (
+        ("cod_produto", "cod_produto2"),
+        ("desc_produto", "medicamento"),
+        ("unidade", "farmacia"),
+        ("disp_estoque",),
+    ):
+        _texto_obrigatorio(row, chaves, tipo="estoque CEAF")
+    for campo in ("ultima_atualizacao", "origem_abastecimento", "psicotropico"):
+        _texto_opcional(row, campo, tipo="estoque CEAF")
+
+
+def _carregar_snapshot(
+    caminho: Path,
+    *,
+    campo_lista: str,
+    tipo: str,
+    validador_item: Callable[[dict[str, Any]], None],
+    metadados_texto: tuple[str, ...] = (),
+) -> dict[str, Any]:
     if not caminho.exists():
         raise SnapshotIndisponivelError(f"Snapshot de {tipo} ausente.")
     try:
@@ -65,9 +132,13 @@ def _carregar_snapshot(caminho: Path, *, campo_lista: str, tipo: str) -> dict[st
         raise SnapshotIndisponivelError(f"Snapshot de {tipo} ilegível ou inválido.") from exc
     if not isinstance(bruto, dict):
         raise SnapshotIndisponivelError(f"Estrutura inválida no snapshot de {tipo}.")
+    for campo in metadados_texto:
+        _texto_opcional(bruto, campo, tipo=tipo)
     linhas = bruto.get(campo_lista)
     if not isinstance(linhas, list) or not all(isinstance(row, dict) for row in linhas):
         raise SnapshotIndisponivelError(f"Lista '{campo_lista}' inválida no snapshot de {tipo}.")
+    for row in linhas:
+        validador_item(row)
     return bruto
 
 
@@ -84,14 +155,22 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
     def _load_pharmacies(self) -> dict[str, Any]:
         if self._pharmacies_raw is None:
             self._pharmacies_raw = _carregar_snapshot(
-                self._pharmacies_path, campo_lista="pharmacies", tipo="farmácias"
+                self._pharmacies_path,
+                campo_lista="pharmacies",
+                tipo="farmácias",
+                validador_item=_validar_farmacia,
+                metadados_texto=("update_schedule",),
             )
         return self._pharmacies_raw
 
     def _load_stock(self) -> dict[str, Any]:
         if self._stock_raw is None:
             self._stock_raw = _carregar_snapshot(
-                self._stock_path, campo_lista="items", tipo="estoque CEAF"
+                self._stock_path,
+                campo_lista="items",
+                tipo="estoque CEAF",
+                validador_item=_validar_item_estoque,
+                metadados_texto=("synced_at_utc", "update_schedule"),
             )
         return self._stock_raw
 
