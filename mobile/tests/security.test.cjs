@@ -65,28 +65,53 @@ test('leitura espera escrita pendente e isolamento entre CPFs é preservado', as
   assert.equal((await cofre.ler('16899535009')).texto, 'outra conta');
 });
 
-test('notificações não transportam nome ou dose e migram o canal antigo', async () => {
+// Aparelho simulado: notificações agendadas e SecureStore sobrevivem entre "processos".
+function aparelhoDeAlarmes({ falharCanal = false } = {}) {
   const scheduled = [];
   const channels = [];
   const deleted = [];
+  const store = new Map();
   const notifications = {
     AndroidImportance: { MAX: 5 }, AndroidNotificationVisibility: { PRIVATE: 0, PUBLIC: 1 },
     AndroidNotificationPriority: { MAX: 2 },
     SchedulableTriggerInputTypes: { DAILY: 'daily', TIME_INTERVAL: 'timeInterval' },
     setNotificationHandler() {},
-    setNotificationChannelAsync: async (id, config) => channels.push({ id, ...config }),
+    setNotificationChannelAsync: async (id, config) => {
+      if (falharCanal) throw new Error('canal indisponível');
+      channels.push({ id, ...config });
+    },
     deleteNotificationChannelAsync: async (id) => deleted.push(id),
     setNotificationCategoryAsync: async () => {},
     getPermissionsAsync: async () => ({ granted: true }),
-    getAllScheduledNotificationsAsync: async () => [],
+    getAllScheduledNotificationsAsync: async () => scheduled.map((n, i) => ({ identifier: n.identifier ?? `t${i}` })),
     getPresentedNotificationsAsync: async () => [],
     dismissAllNotificationsAsync: async () => {},
     cancelAllScheduledNotificationsAsync: async () => { scheduled.length = 0; },
+    cancelScheduledNotificationAsync: async (id) => {
+      const i = scheduled.findIndex((n) => n.identifier === id);
+      if (i >= 0) scheduled.splice(i, 1);
+    },
     scheduleNotificationAsync: async (value) => { scheduled.push(value); return 'test'; },
   };
-  const alarms = load('utils/alarms.ts', {
-    'react-native': { Platform: { OS: 'android' } }, 'expo-notifications': notifications,
+  const secureStore = {
+    getItemAsync: async (key) => store.get(key) ?? null,
+    setItemAsync: async (key, value) => { store.set(key, value); },
+    deleteItemAsync: async (key) => { store.delete(key); },
+  };
+  // Cada chamada é um processo novo do app (módulo carregado do zero).
+  const abrirApp = () => load('utils/alarms.ts', {
+    'react-native': { Platform: { OS: 'android' } },
+    'expo-notifications': notifications,
+    'expo-secure-store': secureStore,
   });
+  return { scheduled, channels, deleted, abrirApp };
+}
+
+const REMEDIO = { id: 'id-opaco', nome: 'SENTINELA', dose: '99 mg', horario: '08:00' };
+
+test('notificações não transportam nome ou dose e migram o canal antigo', async () => {
+  const { scheduled, channels, deleted, abrirApp } = aparelhoDeAlarmes();
+  const alarms = abrirApp();
   assert.equal(await alarms.dispararAlertaDose({ id: 'id-opaco', nome: 'SENTINELA', dose: '99 mg', horario: '12:00' }), true);
   assert.ok(!JSON.stringify(scheduled).includes('SENTINELA'));
   assert.ok(!JSON.stringify(scheduled).includes('99 mg'));
@@ -102,4 +127,25 @@ test('notificações não transportam nome ou dose e migram o canal antigo', asy
     'utf8',
   );
   assert.ok(appStateSource.includes('deveCancelarAlarmesQuandoDescarregado'));
+});
+
+test('reabrir o app sem desbloquear não apaga os alarmes diários', async () => {
+  const { scheduled, deleted, abrirApp } = aparelhoDeAlarmes();
+  assert.equal(await abrirApp().sincronizarAlarmesDiarios([REMEDIO]), true);
+  assert.equal(scheduled.length, 1);
+  // Android matou o app; ele volta (tela de bloqueio ou ação "Tomei" da pulseira)
+  // e só configura os alarmes, sem ninguém reagendar.
+  await abrirApp().configurarAlarmes();
+  assert.equal(scheduled.length, 1, 'o alarme diário precisa continuar agendado');
+  assert.equal(deleted.filter((id) => id === 'alarmes-remedios').length, 1, 'migração roda uma vez só');
+});
+
+test('sem o canal privado os alarmes caem no canal padrão em vez de parar', async () => {
+  const { scheduled, abrirApp } = aparelhoDeAlarmes({ falharCanal: true });
+  const alarms = abrirApp();
+  assert.equal(await alarms.sincronizarAlarmesDiarios([REMEDIO]), true);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].trigger.channelId, undefined);
+  assert.equal(await alarms.dispararAlertaDose(REMEDIO), true);
+  assert.equal(scheduled.length, 2, 'repetir a configuração não pode apagar o que já estava agendado');
 });
