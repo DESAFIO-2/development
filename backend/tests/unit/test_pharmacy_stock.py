@@ -454,3 +454,62 @@ def test_repository_aceita_opcionais_ausentes_e_snapshots_reais(tmp_path: Path) 
     repo_real = LocalPharmacyStockRepository()
     assert repo_real.find_nearby(limite=1).total > 0
     assert repo_real.query_ceaf_stock(limite=1).total > 0
+
+
+def test_repository_usa_campo_alternativo_na_leitura_quando_principal_nulo_ou_vazio(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "pharmacies": [
+                    {
+                        "cnes": "CEAF-GAMA",
+                        "name": "CEAF Gama",
+                        "address": "Área Especial",
+                        "neighborhood_or_ra": "Gama",
+                        "pharmacy_type": "CEAF",
+                        "google_maps_url": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "cod_produto": None,
+                        "cod_produto2": "123",
+                        "desc_produto": "",
+                        "medicamento": "Teste",
+                        "unidade": None,
+                        "farmacia": "Gama",
+                        "disp_estoque": "COM ESTOQUE",
+                        "origem_abastecimento": None,
+                        "psicotropico": None,
+                        "ultima_atualizacao": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+
+    pharm = repo.find_nearby(ra="Gama")
+    assert pharm.total == 1
+    assert pharm.items[0].google_maps_url == ""
+
+    stock = repo.query_ceaf_stock(q="teste", unidade="gama")
+    assert stock.total == 1
+    item = stock.items[0]
+    assert item.cod_produto == "123"
+    assert item.desc_produto == "Teste"
+    assert item.unidade == "Gama"
+    assert item.disp_estoque == "COM ESTOQUE"
+    assert item.origem_abastecimento == ""
+    assert item.psicotropico == ""
+    assert item.ultima_atualizacao == ""

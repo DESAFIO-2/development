@@ -57,21 +57,28 @@ def _optional_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
-def _texto_obrigatorio(row: dict[str, Any], chaves: tuple[str, ...], *, tipo: str) -> None:
+def _texto_obrigatorio(row: dict[str, Any], chaves: tuple[str, ...], *, tipo: str) -> str:
+    selecionado: str | None = None
     for chave in chaves:
         if chave in row and row[chave] is not None and not isinstance(row[chave], str):
             raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
-    if not any(isinstance(row.get(chave), str) and bool(row[chave].strip()) for chave in chaves):
+        valor = row.get(chave)
+        if selecionado is None and isinstance(valor, str) and valor.strip():
+            selecionado = valor
+    if selecionado is None:
         raise SnapshotIndisponivelError(
             f"Campo obrigatório '{chaves[0]}' ausente ou vazio no snapshot de {tipo}."
         )
+    return selecionado
 
 
-def _texto_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+def _texto_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> str:
     if chave not in row or row[chave] is None:
-        return
-    if not isinstance(row[chave], str):
+        return ""
+    valor = row[chave]
+    if not isinstance(valor, str):
         raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+    return valor
 
 
 def _numero_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
@@ -199,6 +206,12 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
         scored: list[tuple[float, PharmacyLocationDTO]] = []
 
         for row in rows:
+            cnes = _texto_obrigatorio(row, ("cnes",), tipo="farmácias")
+            name = _texto_obrigatorio(row, ("name",), tipo="farmácias")
+            address = _texto_obrigatorio(row, ("address",), tipo="farmácias")
+            neighborhood = _texto_obrigatorio(row, ("neighborhood_or_ra",), tipo="farmácias")
+            pharmacy_type = _texto_obrigatorio(row, ("pharmacy_type",), tipo="farmácias")
+            google_maps_url = _texto_opcional(row, "google_maps_url", tipo="farmácias")
             covered_raw = row.get("covered_ras")
             covered = (
                 [str(x) for x in covered_raw if str(x).strip()]
@@ -208,10 +221,10 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             hay = normalizar_texto_pt(
                 " ".join(
                     [
-                        str(row.get("name", "")),
-                        str(row.get("address", "")),
-                        str(row.get("neighborhood_or_ra", "")),
-                        str(row.get("pharmacy_type") or ""),
+                        name,
+                        address,
+                        neighborhood,
+                        pharmacy_type,
                         " ".join(covered or []),
                     ]
                 )
@@ -225,7 +238,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 if clean_q not in hay:
                     continue
                 score += 4.0
-            if "alto custo" in str(row.get("pharmacy_type", "")).lower():
+            if "alto custo" in pharmacy_type.lower():
                 score += 1.0
 
             row_lat = _optional_float(row.get("latitude"))
@@ -239,14 +252,14 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 (
                     score,
                     PharmacyLocationDTO(
-                        cnes=str(row.get("cnes", "")),
-                        name=str(row.get("name", "")),
-                        address=str(row.get("address", "")),
-                        neighborhood_or_ra=str(row.get("neighborhood_or_ra", "")),
-                        pharmacy_type=str(row.get("pharmacy_type", "")),
+                        cnes=cnes,
+                        name=name,
+                        address=address,
+                        neighborhood_or_ra=neighborhood,
+                        pharmacy_type=pharmacy_type,
                         latitude=row_lat,
                         longitude=row_lng,
-                        google_maps_url=str(row.get("google_maps_url", "")),
+                        google_maps_url=google_maps_url,
                         covered_ras=covered,
                         distance_km=dist_km,
                     ),
@@ -297,25 +310,32 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
 
         matched: list[CeafStockItemDTO] = []
         for row in rows:
-            desc = str(row.get("desc_produto", row.get("medicamento", "")))
-            unit = str(row.get("unidade", row.get("farmacia", "")))
+            cod_produto = _texto_obrigatorio(
+                row, ("cod_produto", "cod_produto2"), tipo="estoque CEAF"
+            )
+            desc = _texto_obrigatorio(row, ("desc_produto", "medicamento"), tipo="estoque CEAF")
+            unit = _texto_obrigatorio(row, ("unidade", "farmacia"), tipo="estoque CEAF")
+            disp_estoque = _texto_obrigatorio(row, ("disp_estoque",), tipo="estoque CEAF")
+            ultima_atualizacao = _texto_opcional(row, "ultima_atualizacao", tipo="estoque CEAF")
             norm_desc = normalizar_texto_pt(desc)
             norm_unit = normalizar_texto_pt(unit)
             if tokens_q and not all(tok in norm_desc for tok in tokens_q):
                 continue
             if norm_u and norm_u not in norm_unit:
                 continue
-            source_date = parse_source_timestamp_utc(row.get("ultima_atualizacao"))
+            source_date = parse_source_timestamp_utc(ultima_atualizacao)
             item_updated_at = source_date.isoformat() if source_date else None
             matched.append(
                 CeafStockItemDTO(
-                    cod_produto=str(row.get("cod_produto", row.get("cod_produto2", ""))),
+                    cod_produto=cod_produto,
                     desc_produto=desc,
                     unidade=unit,
-                    disp_estoque=str(row.get("disp_estoque", "")),
-                    origem_abastecimento=str(row.get("origem_abastecimento", "")),
-                    psicotropico=str(row.get("psicotropico", "")),
-                    ultima_atualizacao=str(row.get("ultima_atualizacao") or ""),
+                    disp_estoque=disp_estoque,
+                    origem_abastecimento=_texto_opcional(
+                        row, "origem_abastecimento", tipo="estoque CEAF"
+                    ),
+                    psicotropico=_texto_opcional(row, "psicotropico", tipo="estoque CEAF"),
+                    ultima_atualizacao=ultima_atualizacao,
                     updated_at=item_updated_at,
                     stale_warning=_is_snapshot_stale(item_updated_at, now_utc=now_utc),
                 )
