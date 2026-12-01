@@ -12,5 +12,7 @@
     "2026-11-16 00:00:00-03": 2,
     "16/11/2026 15:32:44": 189
   },
-  "scope": "Snapshot público importado sem alteração; não confirma disponibilidade atual. Sem consumidor ativo."
+  "historical_record": true,
+  "superseded_by": "data/manifests/ceaf_snapshot_current.json",
+  "scope": "Registro histórico da importação inicial de data/gold/ceaf_live_stock.json. O snapshot atualmente servido pela API (GET /api/v1/ceaf-stock) está identificado em data/manifests/ceaf_snapshot_current.json."
 }

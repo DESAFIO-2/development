@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from opentelemetry import trace
 
 from app.core.config import settings
@@ -75,7 +76,21 @@ async def registrar_requisicao(
     trace.get_current_span().set_attribute("app.request_id", request_id)
     inicio = time.perf_counter()
     try:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            rota_erro = getattr(request.scope.get("route"), "path", "desconhecida")
+            logger.error(
+                "erro interno nao tratado",
+                extra={
+                    "metodo": request.method,
+                    "rota": rota_erro,
+                    "erro_tipo": type(exc).__name__,
+                },
+            )
+            response = JSONResponse(
+                status_code=500, content={"detail": "Erro interno do servidor."}
+            )
         response.headers[CABECALHO_REQUEST_ID] = request_id
         # Usa o molde da rota ("/receitas/{id}") e não a URL real: evita dado pessoal no log.
         rota = getattr(request.scope.get("route"), "path", "desconhecida")

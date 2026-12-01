@@ -81,7 +81,7 @@ PREFIXO_AUTH = "/api/v1/auth/"
 # podem gastar o balde do login (cada login já consulta o consentimento).
 ROTAS_AUTH_AUTENTICADAS = frozenset({"/api/v1/auth/consentimento"})
 # Sondas de saúde do Docker/orquestrador nunca são limitadas.
-ROTAS_LIVRES = frozenset({"/health"})
+ROTAS_LIVRES = frozenset({"/health", "/ready"})
 
 
 async def _responder_json(send: Send, status: int, detalhe: str, extras: dict[str, str]) -> None:

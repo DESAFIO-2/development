@@ -7,7 +7,12 @@ import math
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.autenticacao import ROTA_COM_LOGIN
-from app.api.schemas.erro import MUITAS_REQUISICOES, NAO_AUTENTICADO, ErroDTO
+from app.api.schemas.erro import (
+    MUITAS_REQUISICOES,
+    NAO_AUTENTICADO,
+    SERVICO_INDISPONIVEL,
+    ErroDTO,
+)
 from app.application.pharmacy_stock import (
     CeafStockResponseDTO,
     NearbyPharmaciesResponseDTO,
@@ -32,6 +37,7 @@ def _stock_repo() -> PharmacyStockRepositoryPort:
         422: {"model": ErroDTO, "description": "Coordenadas ou parâmetros inválidos"},
         **MUITAS_REQUISICOES,
         **NAO_AUTENTICADO,
+        **SERVICO_INDISPONIVEL,
     },
     dependencies=ROTA_COM_LOGIN,
 )
@@ -61,7 +67,7 @@ def nearby_pharmacies(
 @router.get(
     "/ceaf-stock",
     response_model=CeafStockResponseDTO,
-    responses={**MUITAS_REQUISICOES, **NAO_AUTENTICADO},
+    responses={**MUITAS_REQUISICOES, **NAO_AUTENTICADO, **SERVICO_INDISPONIVEL},
     dependencies=ROTA_COM_LOGIN,
 )
 def ceaf_stock(

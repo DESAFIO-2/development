@@ -15,6 +15,7 @@ from app.application.pharmacy_stock import (
     NearbyPharmaciesResponseDTO,
     PharmacyLocationDTO,
     PharmacyStockRepositoryPort,
+    SnapshotIndisponivelError,
 )
 from app.core.config import settings
 from app.domain.stock_dates import parse_source_timestamp_utc
@@ -55,6 +56,21 @@ def _optional_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
+def _carregar_snapshot(caminho: Path, *, campo_lista: str, tipo: str) -> dict[str, Any]:
+    if not caminho.exists():
+        raise SnapshotIndisponivelError(f"Snapshot de {tipo} ausente.")
+    try:
+        bruto = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SnapshotIndisponivelError(f"Snapshot de {tipo} ilegível ou inválido.") from exc
+    if not isinstance(bruto, dict):
+        raise SnapshotIndisponivelError(f"Estrutura inválida no snapshot de {tipo}.")
+    linhas = bruto.get(campo_lista)
+    if not isinstance(linhas, list) or not all(isinstance(row, dict) for row in linhas):
+        raise SnapshotIndisponivelError(f"Lista '{campo_lista}' inválida no snapshot de {tipo}.")
+    return bruto
+
+
 class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
     """Lê snapshots JSON de `df_pharmacies_geolocated.json` e `ceaf_live_stock.json`."""
 
@@ -67,18 +83,16 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
 
     def _load_pharmacies(self) -> dict[str, Any]:
         if self._pharmacies_raw is None:
-            if not self._pharmacies_path.exists():
-                self._pharmacies_raw = {"pharmacies": []}
-            else:
-                self._pharmacies_raw = json.loads(self._pharmacies_path.read_text(encoding="utf-8"))
+            self._pharmacies_raw = _carregar_snapshot(
+                self._pharmacies_path, campo_lista="pharmacies", tipo="farmácias"
+            )
         return self._pharmacies_raw
 
     def _load_stock(self) -> dict[str, Any]:
         if self._stock_raw is None:
-            if not self._stock_path.exists():
-                self._stock_raw = {"items": []}
-            else:
-                self._stock_raw = json.loads(self._stock_path.read_text(encoding="utf-8"))
+            self._stock_raw = _carregar_snapshot(
+                self._stock_path, campo_lista="items", tipo="estoque CEAF"
+            )
         return self._stock_raw
 
     def find_nearby(

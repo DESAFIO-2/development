@@ -6,7 +6,7 @@
 ## 1. Runtime (`backend/uv.lock`) — Zero Exceções
 
 - `dnspython` atualizado de `2.9.1` para `2.9.2` (`CVE-2026-128089`).
-- A imagem Docker (`backend/Dockerfile`) instala exclusivamente `backend/uv.lock --no-dev` e não contém `ragas`, `langchain*` nem `diskcache`.
+- A imagem Docker (`backend/Dockerfile`) instala exclusivamente `backend/uv.lock --no-dev` e **não** contém `ragas`, `diskcache`, `langchain`, `langchain-community`, `langchain-openai` nem `langchain-text-splitters`. O runtime contém apenas `langchain-core==1.8.2` (série `1.x`, exigida transitivamente pelo `langgraph`), fora da série vulnerável `0.3.x` isolada em `evals/uv.lock`.
 - O workflow [security.yml](../../.github/workflows/security.yml) audita `backend/uv.lock` sem nenhuma flag `--ignore-vuln`.
 
 ## 2. Ambiente Isolado de Avaliação (`evals/uv.lock`)

@@ -110,6 +110,9 @@ def executar(base_url: str, *, token: str | None = None) -> None:
             if time.monotonic() >= prazo:
                 raise
             time.sleep(0.5)
+    pronto = requisitar(base_url, "/ready")
+    assert pronto["status"] == "ok", pronto
+    assert pronto["checks"] == {"corpus": "ok", "autenticacao": "ok"}, pronto
     resultado = requisitar(base_url, "/api/v1/medications/autocomplete?q=losartana&limite=1")
     assert resultado["total_encontrados"] == 1
     assert resultado["resultados"][0]["via_retirada"] == "FARMACIA_POPULAR"

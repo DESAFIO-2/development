@@ -175,7 +175,7 @@ async def orchestrate_multimodal(
     request: Request,
     usuario_id: Annotated[UUID | None, Depends(exigir_usuario)],
 ) -> MultimodalResponse:
-    autorizado = consentimento_ia_externa_ativo(usuario_id)
+    autorizado = await run_in_threadpool(consentimento_ia_externa_ativo, usuario_id)
     content_type_raw = request.headers.get("Content-Type", "")
     content_type, _ = parse_options_header(content_type_raw)
     if content_type not in (b"multipart/form-data", b"application/x-www-form-urlencoded"):

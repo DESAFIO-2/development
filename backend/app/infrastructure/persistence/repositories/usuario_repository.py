@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
+from psycopg import Connection, InterfaceError, OperationalError
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout, TooManyRequests
 
-from app.application.autenticacao import UsuarioRepositoryPort
+from app.application.autenticacao import RepositorioIndisponivel, UsuarioRepositoryPort
 from app.domain.usuario import SessaoRefresh, Usuario
 
 # Idempotente: roda a cada subida. Mudanças de schema futuras entram como
@@ -88,20 +91,43 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
             kwargs={"row_factory": dict_row, "connect_timeout": 5},
         )
 
+    @contextmanager
+    def _conexao(self, *, timeout: float | None = None) -> Iterator[Connection[Any]]:
+        try:
+            with self.pool.connection(timeout=timeout) as conn:
+                yield conn
+        except (
+            OperationalError,
+            InterfaceError,
+            PoolTimeout,
+            PoolClosed,
+            TooManyRequests,
+            TimeoutError,
+            ConnectionError,
+        ) as exc:
+            raise RepositorioIndisponivel("Banco de autenticação indisponível.") from exc
+
     def criar_schema(self) -> None:
-        with self.pool.connection() as conn:
+        with self._conexao() as conn:
             conn.execute(SCHEMA_SQL)
 
     def fechar(self) -> None:
         self.pool.close()
 
+    def verificar_disponibilidade(self, *, timeout: float = 1.5) -> None:
+        timeout_ms = max(100, int(timeout * 1000))
+        with self._conexao(timeout=timeout) as conn:
+            with conn.transaction():
+                conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(timeout_ms),))
+                conn.execute("SELECT 1")
+
     def _um(self, sql: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
-        with self.pool.connection() as conn:
-            return conn.execute(sql, params).fetchone()  # type: ignore[return-value]
+        with self._conexao() as conn:
+            return cast(dict[str, Any] | None, conn.execute(sql, params).fetchone())
 
     def _executar(self, sql: str, params: tuple[Any, ...]) -> int:
-        with self.pool.connection() as conn:
-            return conn.execute(sql, params).rowcount
+        with self._conexao() as conn:
+            return int(conn.execute(sql, params).rowcount)
 
     def buscar_por_cpf_hmac(self, cpf_hmac: bytes) -> Usuario | None:
         return _usuario(self._um("SELECT * FROM usuarios WHERE cpf_hmac = %s", (cpf_hmac,)))
@@ -173,7 +199,7 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
         )
 
     def salvar_sessao(self, sessao: SessaoRefresh) -> None:
-        with self.pool.connection() as conn:
+        with self._conexao() as conn:
             # Faxina barata: sessões vencidas deste usuário saem junto.
             conn.execute(
                 "DELETE FROM sessoes_refresh WHERE usuario_id = %s AND expira_em < now()",
@@ -193,7 +219,7 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
     def trocar_sessao(self, anterior: bytes, nova: SessaoRefresh, agora: datetime) -> bool:
         # Mesmo lock transacional usado pelo logout. Nenhum sucessor pode ser
         # inserido entre a leitura e a revogação da família, inclusive entre processos.
-        with self.pool.connection() as conn:
+        with self._conexao() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (nova.familia.int % (2**63),))
             atual = _sessao(
                 cast(
@@ -242,7 +268,7 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
         )
 
     def revogar_familia(self, familia: UUID, agora: datetime) -> None:
-        with self.pool.connection() as conn:
+        with self._conexao() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (familia.int % (2**63),))
             conn.execute(
                 "UPDATE sessoes_refresh SET revogado_em = %s "
@@ -365,3 +391,6 @@ class MemoriaUsuarioRepository(UsuarioRepositoryPort):
             for sid, s in list(self._sessoes.items()):
                 if s.familia == familia and s.revogado_em is None:
                     self._sessoes[sid] = replace(s, revogado_em=agora)
+
+    def verificar_disponibilidade(self, *, timeout: float = 1.5) -> None:
+        return None

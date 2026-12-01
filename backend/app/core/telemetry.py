@@ -20,11 +20,19 @@ tracer = trace.get_tracer("app.telemetria")
 REDIGIDO = "REDACTED"
 # Atributos HTTP que podem carregar a query string (convenções novas e antigas).
 _ATRIBUTOS_URL_COMPLETA = ("url.full", "http.url", "http.target")
+# Apenas nomes reais de parâmetros aceitos pela API permanecem no trace; chaves
+# arbitrárias enviadas pelo cliente podem carregar dado pessoal (M3 / LGPD art. 11).
+PARAMETROS_QUERY_PERMITIDOS = frozenset({"q", "limite", "ra", "lat", "lng", "unidade"})
 
 
 def redigir_query(query: str) -> str:
-    """Mantém só os nomes dos parâmetros: `lat=-15.8&q=insulina` -> `lat=REDACTED&q=REDACTED`."""
-    return urlencode([(chave, REDIGIDO) for chave, _ in parse_qsl(query, keep_blank_values=True)])
+    """Mantém só nomes de parâmetros permitidos; valores e chaves arbitrárias viram REDACTED."""
+    return urlencode(
+        [
+            (chave if chave in PARAMETROS_QUERY_PERMITIDOS else REDIGIDO, REDIGIDO)
+            for chave, _ in parse_qsl(query, keep_blank_values=True)
+        ]
+    )
 
 
 class RedigirQueryString(SpanProcessor):

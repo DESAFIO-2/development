@@ -8,6 +8,11 @@ from pydantic import BaseModel, Field
 
 STALE_AFTER_HOURS = 48
 
+
+class SnapshotIndisponivelError(RuntimeError):
+    """Snapshot local de farmácias ou estoque CEAF ausente, ilegível ou inválido."""
+
+
 AVISO_ESTOQUE_CEAF = (
     "Consulta cobre exclusivamente o estoque das farmácias de Alto Custo (CEAF-DF: Asa Sul, "
     "Ceilândia e Gama) no último snapshot coletado do painel InfoSaúde-DF. "

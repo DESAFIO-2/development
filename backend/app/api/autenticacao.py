@@ -24,6 +24,7 @@ from app.api.schemas.erro import (
     CORPO_MALFORMADO,
     MUITAS_REQUISICOES,
     NAO_AUTENTICADO,
+    SERVICO_INDISPONIVEL,
     _resposta,
 )
 from app.application.autenticacao import (
@@ -238,6 +239,7 @@ class EuDTO(BaseModel):
 _ERROS_AUTH: dict[int | str, dict[str, Any]] = {
     **CORPO_MALFORMADO,
     **MUITAS_REQUISICOES,
+    **SERVICO_INDISPONIVEL,
     401: _resposta("CPF ou senha inválidos (mensagem única, sem dizer qual)"),
 }
 
@@ -249,6 +251,7 @@ _ERROS_AUTH: dict[int | str, dict[str, Any]] = {
     responses={
         **CORPO_MALFORMADO,
         **MUITAS_REQUISICOES,
+        **SERVICO_INDISPONIVEL,
         409: _resposta("Não foi possível concluir o cadastro com este CPF"),
         # Substitui o 422 padrão: além da lista de erros de validação, a política
         # de CPF/senha devolve uma mensagem em texto (achado ST108 do Schemathesis).
@@ -305,14 +308,18 @@ def renovar(payload: RefreshDTO) -> TokensDTO:
 @router.post(
     "/sair",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**CORPO_MALFORMADO, **MUITAS_REQUISICOES},
+    responses={**CORPO_MALFORMADO, **MUITAS_REQUISICOES, **SERVICO_INDISPONIVEL},
 )
 def sair(payload: RefreshDTO) -> None:
     """Encerra a sessão deste aparelho (idempotente)."""
     obter_servico().sair(payload.refresh_token)
 
 
-@router.get("/eu", response_model=EuDTO, responses={**NAO_AUTENTICADO, **MUITAS_REQUISICOES})
+@router.get(
+    "/eu",
+    response_model=EuDTO,
+    responses={**NAO_AUTENTICADO, **MUITAS_REQUISICOES, **SERVICO_INDISPONIVEL},
+)
 def eu(
     credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> EuDTO:
@@ -377,7 +384,7 @@ def _usuario_obrigatorio(
 @router.get(
     "/consentimento",
     response_model=ConsentimentoEstadoDTO,
-    responses={**CORPO_GRANDE, **NAO_AUTENTICADO, **MUITAS_REQUISICOES},
+    responses={**CORPO_GRANDE, **NAO_AUTENTICADO, **MUITAS_REQUISICOES, **SERVICO_INDISPONIVEL},
 )
 def consultar_consentimento(
     credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -400,6 +407,7 @@ def consultar_consentimento(
         **CORPO_GRANDE,
         **NAO_AUTENTICADO,
         **MUITAS_REQUISICOES,
+        **SERVICO_INDISPONIVEL,
         422: _resposta("Dados de consentimento inválidos"),
     },
 )
