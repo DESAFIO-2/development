@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/ui/icon';
@@ -142,7 +142,7 @@ export default function Cadastro() {
   }
 
   return (
-    <KeyboardAvoidingView className="flex-1 bg-canvas" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView className="flex-1 bg-canvas" behavior="padding">
       {/* Cabeçalho com progresso */}
       <View className="gap-4 bg-surface-container-lowest px-4 pb-4" style={{ paddingTop: insets.top + 12, boxShadow: '0 4px 24px rgba(0, 37, 77, 0.06)' }}>
         <View className="flex-row items-center gap-3">
