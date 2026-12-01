@@ -7,7 +7,7 @@ import { Icon } from '@/components/ui/icon';
 import { Button, Card } from '@/components/ui/primitives';
 import { maskCns, maskCpf, maskDate, maskPhone, TextField } from '@/components/ui/text-field';
 import { Txt } from '@/components/ui/txt';
-import { VERSAO_TERMO_LGPD } from '@/services/api';
+import { RESUMO_PRIVACIDADE_CADASTRO, VERSAO_TERMO_LGPD } from '@/legal/termoLgpd';
 import { useApp } from '@/state/app-state';
 import { cpfValido } from '@/utils/cpf';
 import { colors } from '@/theme/tokens';
@@ -73,7 +73,7 @@ export default function Cadastro() {
     senha: '',
     confirmar: '',
   });
-  const [prefs, setPrefs] = useState({ alarmes: true, pulseira: true, consentimentoIa: false, termos: false });
+  const [prefs, setPrefs] = useState({ lembretesAtivos: true, consentimentoIa: false, termos: false });
   const [erros, setErros] = useState<Record<string, string>>({});
 
   const set = (campo: keyof typeof form) => (valor: string) => setForm((f) => ({ ...f, [campo]: valor }));
@@ -107,21 +107,25 @@ export default function Cadastro() {
       return;
     }
     setCarregando(true);
-    const r = await cadastrar({
-      nomeCompleto: form.nomeCompleto,
-      cpf: form.cpf,
-      nascimento: form.nascimento,
-      celular: form.celular,
-      email: form.email,
-      ubs: form.ubs,
-      ...(form.cns ? { cns: form.cns } : {}),
-      consentimento: {
-        versaoTermo: VERSAO_TERMO_LGPD,
-        aceitoEmUtc: new Date().toISOString(),
-        escopoIaExterna: prefs.consentimentoIa,
-        revogadoEmUtc: null,
+    const r = await cadastrar(
+      {
+        nomeCompleto: form.nomeCompleto,
+        cpf: form.cpf,
+        nascimento: form.nascimento,
+        celular: form.celular,
+        email: form.email,
+        ubs: form.ubs,
+        ...(form.cns ? { cns: form.cns } : {}),
+        consentimento: {
+          versaoTermo: VERSAO_TERMO_LGPD,
+          aceitoEmUtc: new Date().toISOString(),
+          escopoIaExterna: prefs.consentimentoIa,
+          revogadoEmUtc: null,
+        },
       },
-    }, form.senha);
+      form.senha,
+      { lembretesAtivos: prefs.lembretesAtivos },
+    );
     setCarregando(false);
     if (r.ok) {
       router.replace('/inicio');
@@ -299,18 +303,11 @@ export default function Cadastro() {
                 Como quer ser avisado?
               </Txt>
               <PreferenceRow
-                icon="volume_up"
-                titulo="Alarme sonoro dos remédios"
-                texto="Toca até você confirmar que tomou."
-                value={prefs.alarmes}
-                onChange={(v) => setPrefs((p) => ({ ...p, alarmes: v }))}
-              />
-              <PreferenceRow
-                icon="watch"
-                titulo="Alertas na pulseira ou relógio"
-                texto="Vibra no pulso na hora de cada dose."
-                value={prefs.pulseira}
-                onChange={(v) => setPrefs((p) => ({ ...p, pulseira: v }))}
+                icon="notifications_active"
+                titulo="Lembretes de medicamentos"
+                texto="Envia notificações locais nos horários das doses e nos adiamentos; relógios pareados podem espelhá-las."
+                value={prefs.lembretesAtivos}
+                onChange={(v) => setPrefs((p) => ({ ...p, lembretesAtivos: v }))}
               />
               <PreferenceRow
                 icon="auto_awesome"
@@ -320,23 +317,31 @@ export default function Cadastro() {
                 onChange={(v) => setPrefs((p) => ({ ...p, consentimentoIa: v }))}
               />
             </Card>
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: prefs.termos }}
-              onPress={() => setPrefs((p) => ({ ...p, termos: !p.termos }))}
-              className="flex-row items-start gap-3 rounded-xl bg-surface-container p-3.5">
-              <Icon
-                name={prefs.termos ? 'check_box' : 'check_box_outline_blank'}
-                size={22}
-                color={erros.termos && !prefs.termos ? 'error' : 'primary'}
-              />
-              <Txt v="body-sm" className="flex-1 text-on-surface">
-                Li e aceito os <Txt v="body-sm" w="semibold" className="text-primary underline">Termos de Uso</Txt> e
-                a <Txt v="body-sm" w="semibold" className="text-primary underline">Política de Privacidade</Txt> (LGPD,
-                versão {VERSAO_TERMO_LGPD}): dados clínicos ficam cifrados só no aparelho e o servidor registra meu
-                consentimento de forma pseudonimizada.
-              </Txt>
-            </Pressable>
+            <View className="gap-2.5 rounded-xl bg-surface-container p-3.5">
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: prefs.termos }}
+                onPress={() => setPrefs((p) => ({ ...p, termos: !p.termos }))}
+                className="flex-row items-start gap-3 active:opacity-80">
+                <Icon
+                  name={prefs.termos ? 'check_box' : 'check_box_outline_blank'}
+                  size={22}
+                  color={erros.termos && !prefs.termos ? 'error' : 'primary'}
+                />
+                <Txt v="body-sm" className="flex-1 text-on-surface">
+                  {RESUMO_PRIVACIDADE_CADASTRO}
+                </Txt>
+              </Pressable>
+              <Pressable
+                accessibilityRole="link"
+                onPress={() => router.push('/termos-lgpd')}
+                className="ml-8 flex-row items-center gap-1.5 self-start py-0.5 active:opacity-70">
+                <Icon name="description" size={16} color="primary" />
+                <Txt v="label-md" className="text-primary underline">
+                  Ler Termos de Uso e Política de Privacidade ({VERSAO_TERMO_LGPD})
+                </Txt>
+              </Pressable>
+            </View>
             {erros.termos && (
               <Txt v="body-sm" className="-mt-2 text-error">
                 {erros.termos}

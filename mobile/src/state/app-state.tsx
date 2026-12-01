@@ -13,12 +13,14 @@ import {
   type DadosUsuario,
   normalizarDados,
   novoId,
+  type PreferenciasUsuario,
   type Receita,
   type RegistroDose,
   type Remedio,
 } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
 import {
+  cancelarAdiamentoDose,
   cancelarAlarmesDiarios,
   deveCancelarAlarmesQuandoDescarregado,
   dispararAlertaDose,
@@ -35,7 +37,11 @@ type AppState = {
   sessaoVerificada: boolean;
   biometriaDisponivel: boolean;
   entrar: (cpf: string, senha: string) => Promise<Resultado>;
-  cadastrar: (dados: Partial<Usuario> & { cpf: string }, senha: string) => Promise<Resultado>;
+  cadastrar: (
+    dados: Partial<Usuario> & { cpf: string },
+    senha: string,
+    preferenciasIniciais?: PreferenciasUsuario,
+  ) => Promise<Resultado>;
   desbloquearComBiometria: () => Promise<Resultado>;
   atualizarConsentimentoConta: (opcoes: { aceito: boolean; escopoIaExterna: boolean }) => Promise<Resultado>;
   sair: () => Promise<void>;
@@ -47,6 +53,8 @@ type AppState = {
   consultas: Consulta[];
   doses: Record<string, RegistroDose>;
   dados: DadosUsuario;
+  lembretesAtivos: boolean;
+  definirLembretesAtivos: (ativo: boolean) => void;
   adicionarRemedio: (r: Omit<Remedio, 'id'>) => void;
   removerRemedio: (id: string) => void;
   adicionarReceita: (r: Omit<Receita, 'id'>) => void;
@@ -114,7 +122,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [cpf],
   );
 
-  // Alarmes diários acompanham a lista de remédios.
+  // Alarmes diários acompanham a lista de remédios e a preferência ativa da conta.
+  const lembretesAtivos = dados.preferencias.lembretesAtivos;
   const assinaturaRemedios = dados.remedios.map((r) => `${r.id}|${r.horario}|${r.nome}|${r.dose}`).join(';');
   useEffect(() => {
     if (!carregado) {
@@ -123,9 +132,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
-    sincronizarAlarmesDiarios(dados.remedios.map((r) => ({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario })));
+    sincronizarAlarmesDiarios(
+      lembretesAtivos
+        ? dados.remedios.map((r) => ({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario }))
+        : [],
+      { ativo: lembretesAtivos },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [carregado, auth.sessaoVerificada, auth.sessaoSalva, assinaturaRemedios]);
+  }, [carregado, auth.sessaoVerificada, auth.sessaoSalva, assinaturaRemedios, lembretesAtivos]);
 
   const value = useMemo<AppState>(() => {
     const nomeDe = (id: string) => {
@@ -136,16 +150,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       ...auth,
       carregado,
       dados,
+      lembretesAtivos,
+      definirLembretesAtivos: (ativo) => {
+        alterar((d) => ({ ...d, preferencias: { ...d.preferencias, lembretesAtivos: ativo } }));
+        toast(
+          ativo ? 'Lembretes de medicamentos ativados.' : 'Lembretes de medicamentos desativados.',
+          ativo ? 'notifications_active' : 'notifications_off',
+        );
+      },
       remedios: dados.remedios,
       receitas: dados.receitas,
       consultas: dados.consultas,
       doses: dados.doses.registros,
       adicionarRemedio: (r) => alterar((d) => ({ ...d, remedios: [...d.remedios, { ...r, id: novoId('rem') }] })),
-      removerRemedio: (id) =>
+      removerRemedio: (id) => {
         alterar((d) => {
           const { [id]: _removida, ...registros } = d.doses.registros;
           return { ...d, remedios: d.remedios.filter((x) => x.id !== id), doses: { ...d.doses, registros } };
-        }),
+        });
+        cancelarAdiamentoDose(id).catch(() => undefined);
+      },
       adicionarReceita: (r) => alterar((d) => ({ ...d, receitas: [...d.receitas, { ...r, id: novoId('rec') }] })),
       removerReceita: (id) => alterar((d) => ({ ...d, receitas: d.receitas.filter((x) => x.id !== id) })),
       adicionarConsulta: (c) => alterar((d) => ({ ...d, consultas: [...d.consultas, { ...c, id: novoId('con') }] })),
@@ -160,6 +184,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           ),
           doses: { ...d.doses, registros: { ...d.doses.registros, [medId]: { estado: 'tomada', hora: horaAgora() } } },
         }));
+        cancelarAdiamentoDose(medId).catch(() => undefined);
         vibrar();
         toast(`Dose de ${nome ?? nomeDe(medId) ?? 'remédio'} registrada.`);
       },
@@ -170,6 +195,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           ...d,
           doses: { ...d.doses, registros: { ...d.doses.registros, [medId]: { estado: 'adiada', hora: horaAgora() } } },
         }));
+        if (!lembretesAtivos) {
+          toast('Dose adiada na lista. Os lembretes estão desativados em Perfil.', 'notifications_off');
+          return;
+        }
         // Lembra de novo daqui a 15 min (o diário de amanhã continua agendado).
         dispararAlertaDose({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario }, ADIAR_MIN * 60);
         toast(`Lembrete adiado por ${ADIAR_MIN} minutos.`, 'snooze');
@@ -183,7 +212,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       },
       toast,
     };
-  }, [auth, alterar, carregado, cpf, dados, toast]);
+  }, [auth, alterar, carregado, cpf, dados, lembretesAtivos, toast]);
 
   return (
     <Ctx.Provider value={value}>

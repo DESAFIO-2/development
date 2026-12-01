@@ -55,6 +55,8 @@ function RootNavigator() {
         <Stack.Screen name="nova-receita" />
         <Stack.Screen name="nova-consulta" />
       </Stack.Protected>
+      {/* Leitura integral do termo LGPD precisa abrir tanto antes do login/cadastro quanto no Perfil. */}
+      <Stack.Screen name="termos-lgpd" options={{ presentation: 'modal' }} />
     </Stack>
   );
 }

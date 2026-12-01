@@ -149,3 +149,177 @@ test('sem o canal privado os alarmes caem no canal padrão em vez de parar', asy
   assert.equal(await alarms.dispararAlertaDose(REMEDIO), true);
   assert.equal(scheduled.length, 2, 'repetir a configuração não pode apagar o que já estava agendado');
 });
+
+test('F02: preferências normalizam cofre legado, isolam contas e desativam diários e adiamentos', async () => {
+  const datas = load('utils/datas.ts', {});
+  const dadosMod = load('state/dados.ts', { '@/utils/datas': datas });
+
+  // Compatibilidade com cofre v1 sem campo `preferencias`.
+  const legado = dadosMod.normalizarDados({
+    versao: 1,
+    remedios: [REMEDIO],
+    receitas: [],
+    consultas: [],
+    doses: { dia: datas.chaveDoDia(), registros: {} },
+  });
+  assert.equal(legado.preferencias.lembretesAtivos, true);
+
+  const mesclado = dadosMod.mesclarPreferenciasCadastro(null, { lembretesAtivos: false });
+  assert.equal(mesclado.preferencias.lembretesAtivos, false);
+
+  // Isolamento por CPF no cofre simulado.
+  const store = new Map();
+  const c = vault(store);
+  await c.salvar('52998224725', mesclado);
+  await c.salvar('16899535009', dadosMod.dadosVazios());
+  const contaA = dadosMod.normalizarDados(await c.ler('52998224725'));
+  const contaB = dadosMod.normalizarDados(await c.ler('16899535009'));
+  assert.equal(contaA.preferencias.lembretesAtivos, false);
+  assert.equal(contaB.preferencias.lembretesAtivos, true);
+
+  // Alarmes: desativar cancela diários e adiamentos sem remover categorias alheias.
+  const { scheduled, abrirApp } = aparelhoDeAlarmes();
+  const alarms = abrirApp();
+  await alarms.configurarAlarmes();
+  scheduled.push({ identifier: 'externa-sistema', content: {}, trigger: {} });
+  assert.equal(await alarms.sincronizarAlarmesDiarios([REMEDIO], { ativo: true }), true);
+  assert.equal(await alarms.dispararAlertaDose(REMEDIO, 900), true);
+  assert.equal(scheduled.length, 3);
+
+  await alarms.cancelarAdiamentoDose(REMEDIO.id);
+  assert.deepEqual(
+    scheduled.map((s) => s.identifier),
+    ['externa-sistema', `${alarms.PREFIXO_DIARIO}${REMEDIO.id}`],
+  );
+
+  assert.equal(await alarms.dispararAlertaDose(REMEDIO, 900), true);
+  assert.equal(scheduled.length, 3);
+
+  // Trocas rápidas em série devem convergir para o último estado (desativado -> 0 alarmes do app).
+  await Promise.all([
+    alarms.sincronizarAlarmesDiarios([REMEDIO], { ativo: true }),
+    alarms.sincronizarAlarmesDiarios([REMEDIO], { ativo: false }),
+  ]);
+  assert.deepEqual(
+    scheduled.map((s) => s.identifier),
+    ['externa-sistema'],
+  );
+
+  // Reativar agenda exatamente 1 alarme diário por remédio (sem duplicar).
+  assert.equal(await alarms.sincronizarAlarmesDiarios([REMEDIO], { ativo: true }), true);
+  assert.equal(
+    scheduled.filter((s) => s.identifier.startsWith(alarms.PREFIXO_DIARIO)).length,
+    1,
+  );
+});
+
+test('F03: extrairFontes preserva evidências, cai para citações sem fabricar dados e zera em bloqueios', () => {
+  const { extrairFontes } = load('utils/fontes.ts', {});
+
+  const comEvidencias = extrairFontes({
+    evidencias: [
+      {
+        chunk_id: 'CHK-1',
+        score: 0.9,
+        source_id: 'SRC-1',
+        document_title: 'Manual REME-DF',
+        section: 'Dispensação UBS',
+        page_number: 4,
+        route_category: 'UBS_REME_DF',
+        text: 'Apresentar receita e documento oficial.',
+        retriever_name: 'bm25',
+      },
+      {
+        chunk_id: 'CHK-1',
+        score: 0.85,
+        source_id: 'SRC-1',
+        document_title: 'Manual REME-DF',
+        section: 'Dispensação UBS',
+        page_number: 4,
+        route_category: 'UBS_REME_DF',
+        text: 'Duplicado.',
+        retriever_name: 'bm25',
+      },
+      {
+        chunk_id: 'CHK-2',
+        score: 0.7,
+        source_id: 'SRC-2',
+        document_title: 'Cartilha Farmácia Popular',
+        section: '',
+        page_number: 0,
+        route_category: 'FARMACIA_POPULAR',
+        text: 'Trecho válido sem página.',
+        retriever_name: 'dense',
+      },
+    ],
+    citacoes: ['[Fonte: CHK-99 | Não usar quando evidencias existem, p. 9]'],
+  });
+  assert.equal(comEvidencias.length, 2);
+  assert.equal(comEvidencias[0].pagina, 4);
+  assert.equal(comEvidencias[0].secao, 'Dispensação UBS');
+  assert.equal(comEvidencias[1].pagina, undefined);
+  assert.equal(comEvidencias[1].secao, undefined);
+
+  const fallbackCitacoes = extrairFontes({
+    evidencias: [],
+    citacoes: [
+      '[Fonte: CHK-10 | Portaria GM/MS nº 1, de 2023, p. 12]',
+      '[Fonte: CHK-10 | Portaria GM/MS nº 1, de 2023, p. 12]',
+      '[Fonte: CHK-X | FORA_DO_CONTEXTO]',
+      'Nota oficial sem página',
+    ],
+  });
+  assert.equal(fallbackCitacoes.length, 2);
+  assert.equal(fallbackCitacoes[0].titulo, 'Portaria GM/MS nº 1, de 2023');
+  assert.equal(fallbackCitacoes[0].pagina, 12);
+  assert.equal(fallbackCitacoes[0].secao, undefined);
+  assert.equal(fallbackCitacoes[1].titulo, 'Nota oficial sem página');
+  assert.equal(fallbackCitacoes[1].pagina, undefined);
+
+  assert.equal(
+    extrairFontes({
+      primary_route: 'BLOQUEADO',
+      evidencias: [{ chunk_id: 'CHK-1', document_title: 'Algo', page_number: 1, text: 'x' }],
+      citacoes: ['[Fonte: CHK-1 | Algo, p. 1]'],
+    }).length,
+    0,
+  );
+  assert.equal(
+    extrairFontes({
+      generation: { status: 'CONTEXTO_REJEITADO' },
+      evidencias: [{ chunk_id: 'CHK-1', document_title: 'Algo', page_number: 1, text: 'x' }],
+      citacoes: [],
+    }).length,
+    0,
+  );
+});
+
+test('F05: termo LGPD versionado, acessível fora dos guards e sem promessas enganosas', () => {
+  const srcRoot = process.env.REMEDIA_TEST_SOURCE ?? path.join(__dirname, '../src');
+  const apiSource = fs.readFileSync(path.join(srcRoot, 'services/api.ts'), 'utf8');
+  const apiVersao = /export const VERSAO_TERMO_LGPD = ['"]([^'"]+)['"]/.exec(apiSource)?.[1];
+  assert.ok(apiVersao, 'VERSAO_TERMO_LGPD precisa estar definida em services/api.ts');
+
+  const termoMod = load('legal/termoLgpd.ts', { '@/services/api': { VERSAO_TERMO_LGPD: apiVersao } });
+  assert.equal(termoMod.VERSAO_TERMO_LGPD, apiVersao);
+  assert.ok(Array.isArray(termoMod.SECOES_TERMO_LGPD) && termoMod.SECOES_TERMO_LGPD.length >= 4);
+
+  const backendUsuarioPath = path.join(__dirname, '../../backend/app/domain/usuario.py');
+  if (fs.existsSync(backendUsuarioPath)) {
+    const backendSource = fs.readFileSync(backendUsuarioPath, 'utf8');
+    const backendVersao = /VERSAO_TERMO_LGPD\s*=\s*["']([^"']+)["']/.exec(backendSource)?.[1];
+    assert.equal(termoMod.VERSAO_TERMO_LGPD, backendVersao);
+  }
+
+  const layoutSource = fs.readFileSync(path.join(srcRoot, 'app/_layout.tsx'), 'utf8');
+  const ultimoProtected = layoutSource.lastIndexOf('</Stack.Protected>');
+  const rotaTermos = layoutSource.indexOf('name="termos-lgpd"');
+  assert.ok(ultimoProtected > 0 && rotaTermos > ultimoProtected, 'termos-lgpd deve ficar fora dos Stack.Protected');
+
+  const cadastroSource = fs.readFileSync(path.join(srcRoot, 'app/(auth)/cadastro.tsx'), 'utf8');
+  const perfilSource = fs.readFileSync(path.join(srcRoot, 'app/perfil.tsx'), 'utf8');
+  assert.ok(cadastroSource.includes("router.push('/termos-lgpd')"));
+  assert.ok(perfilSource.includes("router.push('/termos-lgpd')"));
+  assert.ok(!/só neste celular|só no aparelho/i.test(cadastroSource + perfilSource));
+  assert.ok(!/Alarme sonoro dos remédios|RemedIA responde por voz|Letras maiores/.test(cadastroSource + perfilSource));
+});

@@ -142,7 +142,7 @@ function RemedioCard({
 }
 
 export default function Remedios() {
-  const { remedios, doses, carregado, registrarDose, removerRemedio, toast } = useApp();
+  const { remedios, doses, carregado, lembretesAtivos, registrarDose, removerRemedio, toast } = useApp();
   const [filtro, setFiltro] = useState<Filtro>('all');
 
   const lista = porHorario(remedios).filter(
@@ -161,6 +161,10 @@ export default function Remedios() {
   ];
 
   async function testarAlarme(r: Remedio) {
+    if (!lembretesAtivos) {
+      toast('Lembretes estão desativados em Perfil. Ative-os lá para receber notificações.', 'notifications_off');
+      return;
+    }
     if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     const ok = await dispararAlertaDose({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario }, 5);
     toast(

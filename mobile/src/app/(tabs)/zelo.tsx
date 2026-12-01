@@ -11,6 +11,7 @@ import { useApp } from '@/state/app-state';
 import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
 import { horaAgora } from '@/utils/datas';
+import { extrairFontes, type FonteNormalizada } from '@/utils/fontes';
 
 const SUGESTOES = [
   { icon: 'local_pharmacy', texto: 'Onde retiro remédio de graça?' },
@@ -21,7 +22,16 @@ const SUGESTOES = [
 
 type Msg =
   | { id: string; de: 'eu'; texto: string; hora: string }
-  | { id: string; de: 'zelo'; texto: string; hora: string; aviso?: string; alerta?: boolean };
+  | {
+      id: string;
+      de: 'zelo';
+      texto: string;
+      hora: string;
+      aviso?: string;
+      alerta?: boolean;
+      deterministica?: boolean;
+      fontes?: FonteNormalizada[];
+    };
 
 /** "UBS 1 - Asa Sul" -> "Asa Sul" (região administrativa usada pela API). */
 const regiaoDaUbs = (ubs: string) => ubs.split(' - ').slice(1).join(' - ').trim();
@@ -40,6 +50,53 @@ function AvatarZelo({ icon = 'spa', bg = 'bg-primary' }: { icon?: string; bg?: s
   return (
     <View className={`mt-0.5 h-8 w-8 items-center justify-center rounded-full ${bg}`} style={shadow.sm}>
       <Icon name={icon} size={16} color="on-primary" />
+    </View>
+  );
+}
+
+function FontesConsultadas({ fontes }: { fontes: FonteNormalizada[] }) {
+  const [aberta, setAberta] = useState(false);
+
+  return (
+    <View className="mt-3 border-t border-outline-variant/40 pt-2.5">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: aberta }}
+        onPress={() => setAberta((v) => !v)}
+        className="flex-row items-center justify-between gap-2 rounded-lg bg-surface-container-low px-2.5 py-2 active:opacity-80">
+        <View className="flex-1 flex-row items-center gap-1.5">
+          <Icon name="menu_book" size={16} color="primary" />
+          <Txt v="label-sm" className="text-primary">
+            Fontes oficiais consultadas ({fontes.length})
+          </Txt>
+        </View>
+        <Icon name={aberta ? 'expand_less' : 'expand_more'} size={18} color="on-surface-variant" />
+      </Pressable>
+      {aberta && (
+        <View className="mt-2 gap-2">
+          {fontes.map((f) => (
+            <View key={f.id} className="rounded-lg bg-surface-container-low px-3 py-2">
+              <Txt v="label-sm" className="text-primary">
+                {f.titulo}
+                {f.pagina ? ` • p. ${f.pagina}` : ''}
+              </Txt>
+              {f.secao ? (
+                <Txt v="label-sm" w="medium" className="mt-0.5 text-on-surface-variant">
+                  Seção: {f.secao}
+                </Txt>
+              ) : null}
+              {f.trecho ? (
+                <Txt v="body-sm" className="mt-1 text-on-surface-variant" numberOfLines={4}>
+                  {f.trecho}
+                </Txt>
+              ) : null}
+            </View>
+          ))}
+          <Txt v="label-sm" w="medium" className="text-on-surface-variant">
+            Trechos oficiais consultados; não substituem avaliação clínica na UBS.
+          </Txt>
+        </View>
+      )}
     </View>
   );
 }
@@ -97,6 +154,10 @@ export default function Zelo() {
     try {
       const regiao = regiaoDaUbs(usuario?.ubs ?? '');
       const r = await orchestrateAgents({ pergunta_adicional: pergunta, ...(regiao ? { regiao_administrativa: regiao } : {}) });
+      const fontes = extrairFontes(r);
+      const deterministica =
+        r.primary_route !== 'BLOQUEADO' &&
+        (r.generation?.status === 'DETERMINISTICO' || Boolean(r.generation?.fallback_used));
       setMsgs((m) => [
         ...m,
         {
@@ -106,6 +167,8 @@ export default function Zelo() {
           hora: horaAgora(),
           aviso: r.card.aviso_preservacao_ato_medico,
           alerta: r.card.solicitou_automedicacao,
+          deterministica,
+          fontes,
         },
       ]);
     } catch (e) {
@@ -131,6 +194,12 @@ export default function Zelo() {
         <Txt v="body-md" className="text-on-surface">
           {m.texto}
         </Txt>
+        {m.deterministica && (
+          <Txt v="label-sm" w="medium" className="mt-2 text-secondary">
+            Resposta montada diretamente das normas locais do SUS (sem IA externa).
+          </Txt>
+        )}
+        {m.fontes && m.fontes.length > 0 ? <FontesConsultadas fontes={m.fontes} /> : null}
         {m.aviso ? (
           <Txt v="label-sm" w="medium" className="mt-2 text-on-surface-variant">
             {m.aviso}

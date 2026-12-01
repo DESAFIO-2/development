@@ -70,7 +70,7 @@ export function AppHeader({ subtitle = 'Ministério da Saúde' }: { subtitle?: s
 }
 
 /** Cabeçalho simples com botão de voltar (telas empilhadas). */
-export function BackHeader({ title }: { title: string }) {
+export function BackHeader({ title, onBack }: { title: string; onBack?: () => void }) {
   const insets = useSafeAreaInsets();
   return (
     <View className="bg-surface-container-lowest/95" style={[{ paddingTop: insets.top }, shadow.header]}>
@@ -78,7 +78,7 @@ export function BackHeader({ title }: { title: string }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Voltar"
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/inicio'))}
+          onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/inicio')))}
           className="h-11 w-11 items-center justify-center rounded-full bg-surface-container active:opacity-70">
           <Icon name="arrow_back" size={22} />
         </Pressable>
