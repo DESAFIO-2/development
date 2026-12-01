@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 /**
@@ -32,12 +33,34 @@ export async function configurarAlarmes() {
   await configuracao;
 }
 
-async function configurarAgora() {
-  if (configurado || Platform.OS === 'web') return;
-  // Remove também notificações antigas já exibidas e testes/adiamentos pendentes.
-  // A lista da conta autenticada será reagendada depois de carregar o cofre.
+/**
+ * Migração única do canal público antigo (mostrava o nome do remédio na tela
+ * bloqueada) para o canal privado v2. Roda uma vez por aparelho: apagar tudo a
+ * cada abertura do app sumiria com os alarmes diários até a pessoa desbloquear.
+ */
+const CHAVE_MIGRACAO = 'remedia.alarmes.migracao';
+const MIGRACAO_ATUAL = 'canal-privado-v2';
+
+async function migrarCanalAntigo() {
+  if ((await SecureStore.getItemAsync(CHAVE_MIGRACAO)) === MIGRACAO_ATUAL) return;
+  // Os agendados no canal antigo trazem o texto público; saem todos uma única vez
+  // e a conta reagenda os diários no canal novo assim que o cofre carregar.
   await Notifications.cancelAllScheduledNotificationsAsync();
   await Notifications.dismissAllNotificationsAsync();
+  if (Platform.OS === 'android') {
+    await Notifications.deleteNotificationChannelAsync('alarmes-remedios').catch(() => undefined);
+  }
+  await SecureStore.setItemAsync(CHAVE_MIGRACAO, MIGRACAO_ATUAL);
+}
+
+async function configurarAgora() {
+  if (configurado || Platform.OS === 'web') return;
+  try {
+    await migrarCanalAntigo();
+  } catch {
+    // Sem a marca, tenta de novo na próxima abertura; os alarmes atuais ficam.
+    console.warn('[alarmes] migração do canal antigo pendente.');
+  }
 
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -50,7 +73,6 @@ async function configurarAgora() {
 
   if (Platform.OS === 'android') {
     try {
-      await Notifications.deleteNotificationChannelAsync('alarmes-remedios');
       // Sem "sound": no Android ele espera um arquivo de som do app; omitido = som padrão.
       await Notifications.setNotificationChannelAsync(CANAL_ANDROID, {
         name: 'Alarmes de remédios',
@@ -59,9 +81,11 @@ async function configurarAgora() {
         lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
       });
       canalPronto = true;
-    } catch (e) {
-      console.warn('[alarmes] não foi possível configurar o canal privado.');
-      throw e;
+    } catch {
+      // Sem o canal privado, o Android usa o canal padrão: alarme que toca vale
+      // mais que alarme perdido. O conteúdo já é genérico (sem nome do remédio).
+      canalPronto = false;
+      console.warn('[alarmes] canal privado indisponível; usando o canal padrão.');
     }
   }
 

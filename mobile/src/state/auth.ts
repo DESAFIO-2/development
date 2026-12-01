@@ -199,10 +199,13 @@ export function useAutenticacao() {
         await guardarTokens(t);
         const base = (await perfilDoCpf(cpf)) ?? montarPerfil({ cpf });
         const remoto = await consultarConsentimento().catch(() => null);
-        const consentimento = consentimentoDoServidor(remoto) ?? base.consentimento;
-        const perfil = montarPerfil({ ...base, ...(consentimento ? { consentimento } : {}) });
+        // O servidor é a fonte da verdade: se respondeu "sem registro", o aceite
+        // local some. A cópia local só aparece quando a consulta falhou, e aí não
+        // é gravada no cofre como se tivesse sido confirmada.
+        const consentimento = remoto ? consentimentoDoServidor(remoto) : base.consentimento;
+        const perfil = montarPerfil({ ...base, consentimento });
         await sessao.salvarPerfil(perfil);
-        if (consentimento) await cofre.salvar(perfil.cpf, perfil, 'perfil');
+        if (remoto) await cofre.salvar(perfil.cpf, perfil, 'perfil');
         setUsuario(perfil);
         return { ok: true };
       } catch (err) {

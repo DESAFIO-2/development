@@ -67,8 +67,10 @@ Antes de deploy, Tayrine deve verificar:
   Não usar `*` sem demonstrar isolamento da entrada e saneamento pelo proxy.
 - Não imprimir query strings nos access logs da borda. O container desliga o
   access log do Uvicorn; o logger da aplicação mantém rota-modelo/status/duração.
-- Rate limit atual continua por processo e agrupa todo `/auth` em 5/min por padrão.
-  Validar fluxo legítimo, NAT e número de réplicas antes de escolher novos limites.
+- Rate limit atual continua por processo e agrupa `/auth` em 5/min por padrão, exceto
+  `/auth/consentimento`, que exige token e segue o limite geral (o app o consulta a
+  cada login). Validar fluxo legítimo, NAT e número de réplicas antes de escolher
+  novos limites.
 - Testar backup/restauração, preservar pepper e implantar o ADR 0010 sem versões mistas.
 
 O ID de requisição agora é gerado pelo servidor, mesmo se o cliente enviar um.

@@ -30,13 +30,29 @@ não é uma estratégia suficiente de migração a validar em aparelhos já inst
 - Em `01/12/2026`, implementado registro e revogação versionados de consentimento
   LGPD (`A05`: `VERSAO_TERMO_LGPD = "2026-12-01-v1"`, timestamps, escopo opcional de IA
   externa e tela `Perfil`) sem armazenar PII ou texto clínico no banco.
+- Em `01/12/2026`, após revisão do PR #59 (sobre `c079e46`; a vigência do termo
+  segue a ADR 0012):
+  - A limpeza total de agendados/apresentados vira **migração única** por aparelho
+    (marca `remedia.alarmes.migracao` no SecureStore). Limpar a cada inicialização
+    apagava os diários sempre que o app subia sem desbloqueio (tela de bloqueio
+    fechada, ação "Tomei"/"Adiar" acordando o processo), e nenhum alarme tocava até
+    o próximo desbloqueio.
+  - Falha ao criar o canal privado cai no canal padrão em vez de interromper os
+    alarmes; o conteúdo já é genérico, então o canal padrão não expõe nome ou dose.
+  - Trilha A05: mudar só o escopo de IA de um aceite ativo preserva `consentido_em`;
+    revogar de novo preserva a primeira `revogado_em`; revogar sem aceite não cria
+    registro. `/auth/consentimento` exige token e sai do balde de rate limit do login.
+  - App: o interruptor de IA só altera escopo de aceite ativo e trava ao salvar; o
+    reaceite pede confirmação explícita; no login, o estado do servidor prevalece
+    sobre a cópia local, que só é exibida (sem gravar no cofre) se a consulta falhar.
 
 ## Consequências e validação
 
 Novas APIs nativas não são consideradas validadas só pelo mock. Exigir novo APK,
 atualização sobre versão anterior, lockscreen, encerramento de sessão, falha de
-SecureStore e reinício. Alertas de teste/adiamento antigos não sobrevivem à
-reinicialização; diários são restaurados após carregar a conta. Cancelamento nativo
+SecureStore e reinício. Na primeira abertura após a atualização, alertas de
+teste/adiamento antigos são removidos e os diários voltam ao carregar a conta; nas
+aberturas seguintes nada agendado é apagado. Cancelamento nativo
 que falhar deve ser investigado no aparelho; logout não é impedido por essa falha.
 Consentimento A05 permanece um requisito independente.
 
