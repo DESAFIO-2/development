@@ -30,7 +30,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from app.domain.usuario import (
+    VERSAO_TERMO_LGPD,
     SessaoRefresh,
+    TermoDesatualizado,
     Usuario,
     normalizar_cpf,
     validar_senha,
@@ -179,6 +181,8 @@ class AutenticacaoService:
         validar_senha(senha, digitos)
         agora = self.relogio()
         versao_limpa = termo_versao.strip() if termo_versao and termo_versao.strip() else None
+        if versao_limpa is not None and versao_limpa != VERSAO_TERMO_LGPD:
+            raise TermoDesatualizado("Versão de termo LGPD não corresponde à versão vigente.")
         usuario = Usuario(
             id=uuid.uuid4(),
             cpf_hmac=self.cpf_hmac(digitos),
@@ -209,10 +213,13 @@ class AutenticacaoService:
     ) -> Usuario:
         atual = self.obter_consentimento(usuario_id)
         agora = self.relogio()
+        versao_limpa = termo_versao.strip()
         if aceito:
+            if versao_limpa != VERSAO_TERMO_LGPD:
+                raise TermoDesatualizado("Versão de termo LGPD não corresponde à versão vigente.")
             atualizado = self.repo.registrar_consentimento(
                 usuario_id,
-                termo_versao=termo_versao.strip(),
+                termo_versao=versao_limpa,
                 consentido_em=agora,
                 consentimento_ia=bool(escopo_ia_externa),
                 revogado_em=None,
@@ -220,7 +227,7 @@ class AutenticacaoService:
         else:
             atualizado = self.repo.registrar_consentimento(
                 usuario_id,
-                termo_versao=atual.termo_versao or termo_versao.strip(),
+                termo_versao=atual.termo_versao or versao_limpa,
                 consentido_em=atual.consentido_em,
                 consentimento_ia=False,
                 revogado_em=agora,

@@ -35,7 +35,14 @@ from app.application.autenticacao import (
     UsuarioRepositoryPort,
 )
 from app.core.config import Settings, settings
-from app.domain.usuario import SENHA_MAX, VERSAO_TERMO_LGPD, CpfInvalido, SenhaFraca
+from app.domain.usuario import (
+    SENHA_MAX,
+    VERSAO_TERMO_LGPD,
+    CpfInvalido,
+    SenhaFraca,
+    TermoDesatualizado,
+    avaliar_consentimento,
+)
 from app.infrastructure.persistence.repositories.usuario_repository import (
     MemoriaUsuarioRepository,
     PostgresUsuarioRepository,
@@ -205,6 +212,7 @@ class ConsentimentoAtualizacaoDTO(_Entrada):
 class ConsentimentoEstadoDTO(BaseModel):
     versao_ativa: str = VERSAO_TERMO_LGPD
     registrado: bool
+    termo_vigente: bool = False
     ativo: bool
     versao_termo: str | None = None
     consentido_em: datetime | None = None
@@ -258,7 +266,7 @@ def cadastrar(payload: CadastroDTO) -> TokensDTO:
                 payload.consentimento.escopo_ia_externa if payload.consentimento else False
             ),
         )
-    except (CpfInvalido, SenhaFraca) as exc:
+    except (CpfInvalido, SenhaFraca, TermoDesatualizado) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except CadastroIndisponivel:
         raise HTTPException(
@@ -314,20 +322,41 @@ def eu(
 
 def _estado_consentimento(usuario_id: UUID) -> ConsentimentoEstadoDTO:
     usuario = obter_servico().obter_consentimento(usuario_id)
-    registrado = usuario.consentido_em is not None or usuario.termo_versao is not None
-    ativo = (
-        usuario.consentido_em is not None
-        and usuario.consentimento_revogado_em is None
-        and bool(usuario.termo_versao)
-    )
+    avaliacao = avaliar_consentimento(usuario)
     return ConsentimentoEstadoDTO(
-        registrado=registrado,
-        ativo=ativo,
+        registrado=avaliacao.registrado,
+        termo_vigente=avaliacao.termo_vigente,
+        ativo=avaliacao.ativo,
         versao_termo=usuario.termo_versao,
         consentido_em=usuario.consentido_em,
-        escopo_ia_externa=usuario.consentimento_ia,
+        escopo_ia_externa=avaliacao.autoriza_ia_externa,
         revogado_em=usuario.consentimento_revogado_em,
     )
+
+
+def consentimento_ia_externa_ativo(usuario_id: UUID | None) -> bool:
+    """Autoriza IA externa apenas para conta autenticada com termo vigente e opt-in ativo.
+
+    Falha fechado: token ausente, conta removida (401), versão desatualizada, revogação,
+    opt-in falso ou indisponibilidade na leitura nunca liberam envio a terceiros.
+    """
+    if usuario_id is None:
+        return False
+    try:
+        usuario = obter_servico().obter_consentimento(usuario_id)
+    except TokenInvalido:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Token inválido ou expirado", headers=CABECALHO_BEARER
+        ) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "consentimento indisponivel; ia externa bloqueada",
+            extra={"erro_tipo": type(exc).__name__},
+        )
+        return False
+    return avaliar_consentimento(usuario).autoriza_ia_externa
 
 
 def _usuario_obrigatorio(
@@ -388,6 +417,8 @@ def atualizar_consentimento(
             escopo_ia_externa=payload.escopo_ia_externa,
         )
         return _estado_consentimento(usuario_id)
+    except TermoDesatualizado as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except TokenInvalido:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token inválido ou expirado", headers=CABECALHO_BEARER

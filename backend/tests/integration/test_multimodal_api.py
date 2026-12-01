@@ -89,10 +89,18 @@ def _construir_wav_pcm(duracao_segundos: float = 1.0, sample_rate: int = 16_000)
 
 
 class FakeAudioTranscriber(AudioTranscriberPort):
-    def __init__(self, texto: str, *, duracao: float = 2.5, error_code: str | None = None) -> None:
+    def __init__(
+        self,
+        texto: str,
+        *,
+        duracao: float = 2.5,
+        error_code: str | None = None,
+        provedor_externo: bool = False,
+    ) -> None:
         self.texto = texto
         self.duracao = duracao
         self.error_code = error_code
+        self.provedor_externo = provedor_externo
 
     def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
         return AudioTranscriptionDTO(

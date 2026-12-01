@@ -29,8 +29,8 @@ Autenticação (`/api/v1/auth`):
 | `POST /refresh` | `{refresh_token}` | 200 + par novo; o refresh usado deixa de valer |
 | `POST /sair` | `{refresh_token}` | 204 (idempotente) |
 | `GET /eu` | `Authorization: Bearer` | `{id}` |
-| `GET /consentimento` | `Authorization: Bearer` | `{versao_ativa, registrado, ativo, versao_termo, consentido_em, escopo_ia_externa, revogado_em}` |
-| `PUT /consentimento` | `{versao_termo, aceito, escopo_ia_externa}` | 200 + estado atualizado do consentimento LGPD (booleanos estritos; rejeita `0`/`1`/strings com 422) |
+| `GET /consentimento` | `Authorization: Bearer` | `{versao_ativa, registrado, ativo, termo_vigente, versao_termo, consentido_em, escopo_ia_externa, revogado_em}` |
+| `PUT /consentimento` | `{versao_termo, aceito, escopo_ia_externa}` | 200 + estado atualizado do consentimento LGPD (booleanos estritos; rejeita `0`/`1`/strings com 422; `aceito=true` exige `versao_termo == VERSAO_TERMO_LGPD`, senão 422; revogação com `aceito=false` aceita qualquer versão) |
 
 ## Decisões
 
@@ -107,7 +107,7 @@ O schema é criado na subida (`CREATE TABLE IF NOT EXISTS`). Para os testes de c
 Para os demais integrantes, consultar o [guia de integração](../runbooks/integracao_semana6.md).
 
 - **Revogação do access token:** depois de "sair", o access token emitido continua válido até expirar (no máximo 15 minutos), porque é validado sem consulta ao banco.
-- **Login em aparelho novo:** o perfil exibido é o de demonstração (`mobile/src/data/mock.ts`) com o CPF da pessoa, porque o perfil completo só existe no aparelho onde foi feito o cadastro. Definir com o time se o perfil passa a ser sincronizado, cifrado, pela API.
+- **Login em aparelho novo:** o perfil completo fica armazenado localmente de forma cifrada no aparelho do cadastro; em aparelho novo o acesso parte apenas dos metadados da conta e do CPF autenticado, sem usar perfil fictício de demonstração. Definir com o time se o perfil passa a ser sincronizado, cifrado, pela API.
 - **DAST:** o `make dast` sobe a API com `APP_AUTH_OBRIGATORIA=true`, cadastra um usuário sintético e passa o token ao ZAP (`ZAP_AUTH_HEADER_VALUE`) e ao Schemathesis (`-H`). Assim o ZAP e o Schemathesis exercitam a autenticação de verdade. O rate limit segue desligado no DAST, senão o fuzzing viraria uma sequência de 429. O Postgres fica de fora: a API do DAST usa o repositório em memória.
 - **Recuperação de senha:** "Esqueci minha senha" continua simulado. Depende de um canal verificado (SMS/e-mail/gov.br).
 - **Login gov.br:** continua planejado. Com ele, a senha local pode virar alternativa.
@@ -122,3 +122,4 @@ Para os demais integrantes, consultar o [guia de integração](../runbooks/integ
 
 - **Schemathesis ST205 (`OPTIONS /api/v1/auth/consentimento`):** `Starlette` respondia `Allow: GET` sem `PUT` em rotas com múltiplos métodos no mesmo caminho; `http_exception_com_allow_completo` em `backend/app/main.py` combina todos os métodos do recurso (`GET, PUT`), e `CORSMiddleware` inclui `"PUT"`.
 - **Schemathesis ST201 (`PUT /api/v1/auth/consentimento`):** coerção booleana implícita do Pydantic aceitava `0`/`1`; `ConsentimentoEntradaDTO` e `ConsentimentoAtualizacaoDTO` usam validação booleana estrita (`StrictBool` / `bool_type`).
+- **Autorização de IA externa por requisição (`F01`, ADR 0012):** `POST /api/v1/agents/orchestrate` e `POST /api/v1/agents/multimodal` consultam `consentimento_ia_externa_ativo(usuario_id)` (fail-closed) e bloqueiam provedores LLM/STT externos sem termo vigente (`VERSAO_TERMO_LGPD`) + `consentimento_ia=True`. Adaptadores externos ou não marcados seguem `provedor_externo=True` por padrão (loopback não autoriza automaticamente terceiros; usar `APP_AGENTS_LOCAL_VERIFICADO` / `APP_STT_LOCAL_VERIFICADO` apenas para instância local controlada). `PUT /api/v1/auth/consentimento` com `aceito=true` e termo diferente de `VERSAO_TERMO_LGPD` responde `422` (`TermoDesatualizado`).

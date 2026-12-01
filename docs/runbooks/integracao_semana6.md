@@ -88,3 +88,15 @@ arbitrária. Erros de negócio podem continuar com `detail` textual.
 - O relatório Strix anterior não foi fornecido. Não declarar todos os seus achados resolvidos.
 - Rede Railway, provedor real, Airflow, localização e avaliações de modelo exigem validação dos responsáveis.
 - Não foram identificados arquivos cuja exclusão esteja suficientemente comprovada nesta intervenção.
+
+## Atualização de fechamento M0–M2 (01/12/2026)
+
+Esta seção consolida os ajustes pós-revisão sobre a branch `fix/revisao-entregas-semana6` (ver [execucao_m0_m1_2026_12_01.md](../implementation/execucao_m0_m1_2026_12_01.md) e [ADR 0012](../adr/0012_autorizacao_ia_externa_f01.md)):
+
+- **Airflow já consolidado no repositório (`F05`):** o pipeline em `orquestracao/` já existe nesta árvore como fonte única de DAGs (`make airflow-test`, `make airflow-up`), reutilizando comandos do backend; não se trata mais de acordo futuro de estrutura. A execução programada e o ambiente operacional seguem com Marlon/Jhiovana e a verificação OpenTest pós-Airflow com Tayrine.
+- **Autorização de IA externa por requisição (`F01`):** `POST /api/v1/agents/orchestrate` e `POST /api/v1/agents/multimodal` passam a consultar `consentimento_ia_externa_ativo(usuario_id)` antes de acionar LLM ou STT externos. Adaptadores externos ou não marcados seguem conservadores (`provedor_externo = True`); para implantações locais comprovadamente controladas pela equipe, usar explicitamente `APP_AGENTS_LOCAL_VERIFICADO=true` (Ollama) e `APP_STT_LOCAL_VERIFICADO=true` (`whisper_http`), pois endereço loopback por si só não autoriza envio a terceiros.
+- **Critérios de aceite para fechamento mobile e infra (`M2` / `M5`, responsável: Tayrine):**
+  - **Consentimento LGPD e IA externa (`A05` / `F01` / `F05`):** vincular o aceite à constante vigente `VERSAO_TERMO_LGPD` e ao campo `termo_vigente` retornado por `GET /api/v1/auth/consentimento`, exibir orientação clara quando IA externa estiver desabilitada ou com termo desatualizado (fallback determinístico / bloqueio de áudio externo com código `CONSENTIMENTO_IA_EXTERNA_NECESSARIO` ou HTTP `422` em atualização), e manter revisão/revogação em `Perfil` sem perder acesso local.
+  - **Preferências e alarmes (`F02`) + ciclo de vida nativo (`F04`):** conectar preferências reais do app ao agendamento de notificações (`alarmes-remedios-v2`) ou remover controle sem efeito, e validar em testes separados os cenários de reinício do app, bloqueio de 5 min em segundo plano (`deveCancelarAlarmesQuandoDescarregado`) e atualização sobre APK anterior.
+  - **Chat por texto e exibição de fontes (`F03`):** preservar e renderizar `evidencias`/`citacoes` reais retornadas por `/api/v1/agents/orchestrate` na interface, sem omitir fontes nem fabricar referências.
+  - **Transparência de UI e validação ao vivo (`F05`):** manter telas sem dados fictícios (mocks removidos no M0), revisar textos de privacidade e perfil sem prometer recursos ausentes, restabelecer a URL pública `/health` no Railway e fornecer o relatório sanitizado Strix + SHA/evidências do novo APK para fechamento da release.

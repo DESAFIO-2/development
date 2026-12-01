@@ -28,6 +28,8 @@ DemoSTTProvider = Literal["disabled", "faster_whisper", "whisper_http", "synthet
 class SyntheticManifestTranscriber(AudioTranscriberPort):
     """Transcritor determinístico para smoke offline baseado no manifesto sintético."""
 
+    provedor_externo = False
+
     def __init__(self, manifesto: dict[str, Any]) -> None:
         self._por_sha: dict[str, str] = {}
         for meta in manifesto.get("files", {}).values():

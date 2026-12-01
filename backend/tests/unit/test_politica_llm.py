@@ -110,3 +110,36 @@ def test_cota_so_vale_para_o_gemini() -> None:
 def test_sem_cota_os_experimentos_seguem_iguais() -> None:
     # Runners de avaliação chamam build_generator sem cota: nenhum teto aplicado.
     assert build_generator("gemini", model_name="m").cota is None  # type: ignore[attr-defined]
+
+
+def test_classificacao_conservadora_adaptadores_llm_e_stt() -> None:
+    from app.application.ports import adaptador_usa_terceiro_externo
+    from app.infrastructure.multimodal.audio_transcriber import (
+        FasterWhisperTranscriberAdapter,
+        WhisperHTTPTranscriberAdapter,
+        build_audio_transcriber,
+    )
+
+    class _AdaptadorDesconhecido:
+        pass
+
+    assert adaptador_usa_terceiro_externo(None) is False
+    assert adaptador_usa_terceiro_externo(_AdaptadorDesconhecido()) is True
+    assert build_generator("gemini", model_name="m").provedor_externo is True
+    # Loopback sozinho não libera Ollama nem Whisper HTTP sem confirmação explícita.
+    assert OllamaRESTGeneratorAdapter(base_url="http://localhost:11434").provedor_externo is True
+    assert WhisperHTTPTranscriberAdapter(base_url="http://127.0.0.1:8001").provedor_externo is True
+    assert FasterWhisperTranscriberAdapter(permitir_download=False).provedor_externo is False
+
+    ollama_verificado = build_generator(
+        "ollama", base_url="http://localhost:11434", model_name="m", provedor_externo=False
+    )
+    stt_verificado = build_audio_transcriber(
+        "whisper_http",
+        model_name="whisper-1",
+        base_url="http://127.0.0.1:8001",
+        timeout_seconds=5,
+        provedor_externo=False,
+    )
+    assert ollama_verificado.provedor_externo is False
+    assert stt_verificado is not None and getattr(stt_verificado, "provedor_externo", True) is False

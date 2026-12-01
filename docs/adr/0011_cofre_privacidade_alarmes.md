@@ -40,7 +40,10 @@ reinicialização; diários são restaurados após carregar a conta. Cancelament
 que falhar deve ser investigado no aparelho; logout não é impedido por essa falha.
 Consentimento A05 permanece um requisito independente.
 
-Não há migração destrutiva de dados nem mudança de banco. Reversão técnica repõe
+Para o cofre local e notificações não há migração destrutiva de dados; no backend
+PostgreSQL, a trilha A05 acrescentou apenas colunas aditivas opcionais de
+consentimento (`termo_versao`, `consentido_em`, `consentimento_ia`,
+`consentimento_revogado_em`), mantendo retrocompatibilidade. Reversão técnica repõe
 os módulos do SHA base juntos, mas restaura exposição em notificações e os defeitos
 do cofre; versões antigas desconhecem os metadados novos. Não fazer downgrade com
 dados reais sem decisão de recuperação e validação de privacidade.

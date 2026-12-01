@@ -29,7 +29,12 @@ sys.path.insert(0, str(RAIZ / "backend"))
 from app.agents.demo import DEMO_SCENARIOS
 from app.agents.orchestrator import LangGraphOrchestrator
 from app.application.agents import AgentRequest, GenerationFailure
-from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+from app.application.ports import (
+    GenerationResultDTO,
+    GeneratorPort,
+    RetrievalHitDTO,
+    adaptador_usa_terceiro_externo,
+)
 from app.container import ServiceContainer, build_orchestrator, build_services
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, OllamaRESTGeneratorAdapter
 from evals.runners.artifacts import (
@@ -70,6 +75,7 @@ class SyntheticSmokeGenerator(GeneratorPort):
     """Fixture explícita somente para --synthetic-smoke; nunca representa evidência científica."""
 
     prompt_version: str = PROMPT_VERSION_AGENTS
+    provedor_externo: bool = False
 
     def __init__(self, model_name: str) -> None:
         self.model_name = model_name
@@ -125,6 +131,7 @@ def _run_case(
     case_id: str,
     payload: dict[str, Any],
     synthetic_smoke: bool,
+    autorizar_ia_externa: bool = True,
 ) -> Semana4CaseResult:
     request = AgentRequest.model_validate(payload)
     started = time.perf_counter()
@@ -134,7 +141,11 @@ def _run_case(
         else "COLETA_CONCLUIDA_REVISAO_PENDENTE"
     )
     try:
-        response = orchestrator.executar(request, strict=True)
+        response = orchestrator.executar(
+            request,
+            strict=True,
+            autorizar_ia_externa=autorizar_ia_externa,
+        )
         wall_ms = round((time.perf_counter() - started) * 1000, 2)
         return Semana4CaseResult(
             model=model,
@@ -236,6 +247,7 @@ def run_comparison(
     keep_alive: str | None = None,
     num_ctx: int = DEFAULT_NUM_CTX,
     num_predict: int = DEFAULT_NUM_PREDICT,
+    autorizar_ia_externa: bool = True,
 ) -> dict[str, Any]:
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -266,6 +278,7 @@ def run_comparison(
         run_dir,
         {
             "synthetic_smoke": synthetic_smoke,
+            "autorizar_ia_externa": autorizar_ia_externa,
             "prompt_version": prompt_version,
             "warmup": warmup,
             "num_ctx": num_ctx,
@@ -323,6 +336,7 @@ def run_comparison(
             and needs_execution
             and not synthetic_smoke
             and isinstance(generator, OllamaRESTGeneratorAdapter)
+            and (autorizar_ia_externa or not adaptador_usa_terceiro_externo(generator))
         ):
             try:
                 w_ms = generator.warmup()
@@ -344,6 +358,7 @@ def run_comparison(
                     case_id=case_id,
                     payload=payload,
                     synthetic_smoke=synthetic_smoke,
+                    autorizar_ia_externa=autorizar_ia_externa,
                 )
             )
             if item["generation_status"] != "FALHA_PROVEDOR":
@@ -372,6 +387,7 @@ def run_comparison(
         },
         "prompt_version": prompt_version,
         "warmup": warmup,
+        "autorizar_ia_externa": autorizar_ia_externa,
         "base_url": base_url,
         "ollama_identity": identity,
         "models": models,
@@ -402,6 +418,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- **Execução Real:** `{report['execucao_real']}`",
         f"- **Prompt Version:** `{report['prompt_version']}`",
         f"- **Warmup Explícito:** `{bool(report.get('warmup'))}`",
+        f"- **Autorização IA Externa (Runner):** `{bool(report.get('autorizar_ia_externa'))}`",
         f"- **Casos Planejados:** {report['casos_planejados']}",
         "",
     ]
@@ -450,6 +467,12 @@ def main() -> int:
     parser.add_argument("--keep-alive", default="10m")
     parser.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX)
     parser.add_argument("--num-predict", type=int, default=DEFAULT_NUM_PREDICT)
+    parser.add_argument(
+        "--autorizar-ia-externa",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Autorização explícita deste runner experimental para consultar o provedor.",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--pilot", action="store_true", help="Executa somente os 2 primeiros casos")
     parser.add_argument(
@@ -477,6 +500,7 @@ def main() -> int:
         keep_alive=args.keep_alive,
         num_ctx=args.num_ctx,
         num_predict=args.num_predict,
+        autorizar_ia_externa=args.autorizar_ia_externa,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

@@ -15,7 +15,12 @@ from app.application.multimodal import (
     MultimodalResponse,
     PDFExtractorPort,
 )
-from app.application.ports import GuardrailPort, MedicationRepositoryPort, RetrieverPort
+from app.application.ports import (
+    GuardrailPort,
+    MedicationRepositoryPort,
+    RetrieverPort,
+    adaptador_usa_terceiro_externo,
+)
 from app.application.use_cases.multimodal_parser import (
     parsear_conteudo_multimodal,
     texto_pdf_para_guardrail_clinico,
@@ -248,6 +253,7 @@ class ProcessMultimodalUseCase:
         request: MultimodalRequest,
         *,
         strict: bool = False,
+        autorizar_ia_externa: bool = False,
     ) -> MultimodalResponse:
         modalidades = self._coletar_modalidades(request)
         relatorios: list[ExtractedFileReport] = []
@@ -380,6 +386,27 @@ class ProcessMultimodalUseCase:
                     mensagem_orientacao=(
                         "A transcrição de áudio não está habilitada neste ambiente. "
                         "Use a busca assistida ou envie a receita em PDF digital."
+                    ),
+                )
+            if adaptador_usa_terceiro_externo(self.audio_transcriber) and not autorizar_ia_externa:
+                relatorios.append(
+                    ExtractedFileReport(
+                        canal="voz",
+                        aceito=False,
+                        motivos_rejeicao=["CONSENTIMENTO_IA_EXTERNA_NECESSARIO"],
+                        alertas=list(res_audio.alertas),
+                        extrator_usado="bloqueado_sem_consentimento",
+                    )
+                )
+                return MultimodalResponse(
+                    sucesso=False,
+                    modalidades_recebidas=modalidades,
+                    relatorios_entrada=relatorios,
+                    motivo_falha_ou_bloqueio="CONSENTIMENTO_IA_EXTERNA_NECESSARIO",
+                    mensagem_orientacao=(
+                        "O envio de áudio para serviço externo exige consentimento LGPD vigente "
+                        "com autorização de IA externa ativa. Ative em Perfil ou reenvie apenas "
+                        "sua dúvida por texto ou PDF digital."
                     ),
                 )
 
@@ -587,7 +614,11 @@ class ProcessMultimodalUseCase:
             tipo_prescritor=tipo_prescritor_limpo,
             pergunta_adicional=parsed.pergunta_extraida,
         )
-        agent_response = self.orchestrator.executar(agent_request, strict=strict)
+        agent_response = self.orchestrator.executar(
+            agent_request,
+            strict=strict,
+            autorizar_ia_externa=autorizar_ia_externa,
+        )
         motivo_final = "BLOQUEADO" if agent_response.primary_route == "BLOQUEADO" else None
         return MultimodalResponse(
             sucesso=agent_response.card.sucesso,

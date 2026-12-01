@@ -73,4 +73,10 @@ class GenerationFailure(RuntimeError):
 
 
 class OrchestratorPort(Protocol):
-    def executar(self, request: AgentRequest, *, strict: bool = False) -> AgentResponse: ...
+    def executar(
+        self,
+        request: AgentRequest,
+        *,
+        strict: bool = False,
+        autorizar_ia_externa: bool = False,
+    ) -> AgentResponse: ...

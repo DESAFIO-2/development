@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     agents_provider: Literal["deterministic", "ollama", "gemini"] = "deterministic"
     agents_model: str = "qwen3.5:4b"
     agents_timeout_seconds: float = Field(default=60.0, gt=0, le=120)
+    # Declaração explícita e conservadora de implantação auto-hospedada verificada:
+    # loopback sozinho não libera envio sem consentimento externo.
+    agents_local_verificado: bool = False
 
     # --- Política de LLM fora do local (OWASP LLM02/LLM07/LLM10) ------------
     # Geração por LLM só sobe fora do local com estas declarações explícitas;
@@ -50,6 +53,7 @@ class Settings(BaseSettings):
     stt_model: str = "small"
     stt_base_url: str = "http://localhost:8001"
     stt_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    stt_local_verificado: bool = False
 
     # Diretório de Dados Processados
     data_processed_dir: Path = DATA_DIR / "processed"

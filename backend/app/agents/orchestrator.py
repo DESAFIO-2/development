@@ -14,9 +14,16 @@ from app.application.agents import (
     AgentResponse,
     AgentTrace,
     AuditorPort,
+    GenerationFailure,
     GenerationMetadata,
 )
-from app.application.ports import GeneratorPort, GuardrailPort, RetrievalHitDTO, RetrieverPort
+from app.application.ports import (
+    GeneratorPort,
+    GuardrailPort,
+    RetrievalHitDTO,
+    RetrieverPort,
+    adaptador_usa_terceiro_externo,
+)
 from app.application.use_cases.consult_norms import consult_norms
 from app.application.use_cases.synthesize_guidance import synthesize
 from app.application.use_cases.triage import inspect_request, sanitize_request
@@ -29,6 +36,7 @@ from app.seguranca.saida import validar_saida
 class AgentState(TypedDict, total=False):
     request: AgentRequest
     strict: bool
+    autorizar_ia_externa: bool
     blocked: bool
     card: CitizenGuidanceCard
     audit_hits: list[RetrievalHitDTO]
@@ -72,12 +80,25 @@ class LangGraphOrchestrator:
         graph.add_edge("sintetizador_cidadao", END)
         self.graph = graph.compile()
 
-    def executar(self, request: AgentRequest, *, strict: bool = False) -> AgentResponse:
+    def executar(
+        self,
+        request: AgentRequest,
+        *,
+        strict: bool = False,
+        autorizar_ia_externa: bool = False,
+    ) -> AgentResponse:
         # O estado contém entrada bruta na triagem: nunca exportar para LangSmith,
         # inclusive quando houver variáveis de tracing no ambiente do operador.
         # OTel continua registrando somente nomes de operações e durações.
         with tracing_context(enabled=False):
-            state = self.graph.invoke(AgentState(request=request, strict=strict, agent_trace=[]))
+            state = self.graph.invoke(
+                AgentState(
+                    request=request,
+                    strict=strict,
+                    autorizar_ia_externa=autorizar_ia_externa,
+                    agent_trace=[],
+                )
+            )
         response: AgentResponse = state["response"]
         return response.model_copy(update={"agent_trace": state["agent_trace"]})
 
@@ -143,12 +164,28 @@ class LangGraphOrchestrator:
                     generation=GenerationMetadata(status="BLOQUEADO"),
                 )
             else:
+                gerador_efetivo = self.generator
+                if (
+                    gerador_efetivo is not None
+                    and adaptador_usa_terceiro_externo(gerador_efetivo)
+                    and not state.get("autorizar_ia_externa", False)
+                ):
+                    if state["strict"]:
+                        raise GenerationFailure(
+                            GenerationMetadata(
+                                status="FALHA_PROVEDOR",
+                                provider=getattr(gerador_efetivo, "provider", None),
+                                model=getattr(gerador_efetivo, "model_name", None),
+                                error_code="CONSENTIMENTO_IA_EXTERNA_NECESSARIO",
+                            )
+                        )
+                    gerador_efetivo = None
                 response = synthesize(
                     request=state["request"],
                     card=state["card"],
                     audit_hits=state.get("audit_hits", []),
                     normative_hits=state.get("normative_hits", []),
-                    generator=self.generator,
+                    generator=gerador_efetivo,
                     strict=state["strict"],
                     public_context=self.public_context,
                 )

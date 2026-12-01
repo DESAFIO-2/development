@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 from contextlib import aclosing
 from typing import Annotated, Any
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from python_multipart.multipart import parse_options_header
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
-from app.api.autenticacao import ROTA_COM_LOGIN
+from app.api.autenticacao import consentimento_ia_externa_ativo, exigir_usuario
 from app.api.schemas.erro import (
     ERROS_MULTIMODAL,
     MUITAS_REQUISICOES,
@@ -169,9 +170,12 @@ def _parsear_itens_json(itens_json: str | None) -> list[MedicationItemInput]:
     response_model=MultimodalResponse,
     responses={**ERROS_MULTIMODAL, **MUITAS_REQUISICOES, **NAO_AUTENTICADO},
     openapi_extra=_MULTIMODAL_OPENAPI_EXTRA,
-    dependencies=ROTA_COM_LOGIN,
 )
-async def orchestrate_multimodal(request: Request) -> MultimodalResponse:
+async def orchestrate_multimodal(
+    request: Request,
+    usuario_id: Annotated[UUID | None, Depends(exigir_usuario)],
+) -> MultimodalResponse:
+    autorizado = consentimento_ia_externa_ativo(usuario_id)
     content_type_raw = request.headers.get("Content-Type", "")
     content_type, _ = parse_options_header(content_type_raw)
     if content_type not in (b"multipart/form-data", b"application/x-www-form-urlencoded"):
@@ -276,7 +280,11 @@ async def orchestrate_multimodal(request: Request) -> MultimodalResponse:
             ) from exc
 
         services = get_services()
-        return await run_in_threadpool(services.multimodal_use_case.executar, req)
+        return await run_in_threadpool(
+            services.multimodal_use_case.executar,
+            req,
+            autorizar_ia_externa=autorizado,
+        )
     finally:
         pdf_bytes = None
         audio_bytes = None

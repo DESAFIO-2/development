@@ -35,6 +35,7 @@ from app.agents.demo_multimodal import (
     _substituir_transcritor,
 )
 from app.application.multimodal import AudioTranscriberPort
+from app.application.ports import adaptador_usa_terceiro_externo
 from app.container import build_services, set_services
 from app.infrastructure.multimodal.audio_transcriber import (
     FasterWhisperTranscriberAdapter,
@@ -68,6 +69,10 @@ class _RecordingTranscriber(AudioTranscriberPort):
     def __init__(self, inner: AudioTranscriberPort) -> None:
         self.inner = inner
         self.last_dto: Any = None
+
+    @property
+    def provedor_externo(self) -> bool:
+        return adaptador_usa_terceiro_externo(self.inner)
 
     def transcrever(self, conteudo: bytes, *, formato: str) -> Any:
         dto = self.inner.transcrever(conteudo, formato=formato)

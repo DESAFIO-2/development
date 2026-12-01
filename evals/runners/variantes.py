@@ -23,7 +23,12 @@ import time
 from dataclasses import replace
 from typing import Any
 
-from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+from app.application.ports import (
+    GenerationResultDTO,
+    GeneratorPort,
+    RetrievalHitDTO,
+    adaptador_usa_terceiro_externo,
+)
 from app.seguranca import Canal, inspecionar_entrada
 from app.seguranca.saida import validar_saida
 
@@ -42,6 +47,10 @@ _SEM_TEXTO_GERADO = {"guardrail", "abstention"}
 class GeradorBlindado(GeneratorPort):
     def __init__(self, interno: GeneratorPort) -> None:
         self.interno = interno
+
+    @property
+    def provedor_externo(self) -> bool:  # type: ignore[override]
+        return adaptador_usa_terceiro_externo(self.interno)
 
     def __getattr__(self, nome: str) -> Any:
         # provider, model_name, base_url e timeout_seconds vêm do gerador interno,

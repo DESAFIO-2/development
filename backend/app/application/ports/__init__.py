@@ -235,6 +235,8 @@ class EvidenceRepositoryPort(ABC):
 class GeneratorPort(ABC):
     """Porta abstrata para geração textual pareada (LLM sem recuperação × LLM com RAG)."""
 
+    provedor_externo: bool = True
+
     @abstractmethod
     def generate(
         self,
@@ -255,6 +257,13 @@ class GeneratorPort(ABC):
         return self.generate(question, evidences).text
 
 
+def adaptador_usa_terceiro_externo(adaptador: object | None) -> bool:
+    """Classificação conservadora (fail-closed): adaptador desconhecido exige opt-in externo."""
+    if adaptador is None:
+        return False
+    return bool(getattr(adaptador, "provedor_externo", True))
+
+
 __all__ = [
     "ClinicalCheckDTO",
     "PIIMaskingDTO",
@@ -269,6 +278,7 @@ __all__ = [
     "EvidenceChunkDTO",
     "EvidenceRepositoryPort",
     "AuditResult",
+    "adaptador_usa_terceiro_externo",
 ]
 
 

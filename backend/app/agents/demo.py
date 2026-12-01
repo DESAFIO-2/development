@@ -68,10 +68,20 @@ DEMO_SCENARIOS: tuple[tuple[str, dict[str, Any]], ...] = (
 )
 
 
-def _run_payload(client: TestClient, payload: dict[str, Any], *, strict: bool) -> dict[str, Any]:
+def _run_payload(
+    client: TestClient,
+    payload: dict[str, Any],
+    *,
+    strict: bool,
+    autorizar_ia_externa: bool = False,
+) -> dict[str, Any]:
     if strict:
         request = AgentRequest.model_validate(AgentRequestDTO.model_validate(payload).model_dump())
-        response = get_services().agents.executar(request, strict=True)
+        response = get_services().agents.executar(
+            request,
+            strict=True,
+            autorizar_ia_externa=autorizar_ia_externa,
+        )
         result: dict[str, Any] = json.loads(response.model_dump_json())
         return result
     http_response = client.post("/api/v1/agents/orchestrate", json=payload)
@@ -112,6 +122,11 @@ def main() -> int:
     )
     parser.add_argument("--strict", action="store_true", help="Falha de geração retorna código 2")
     parser.add_argument(
+        "--autorizar-ia-externa",
+        action="store_true",
+        help="Autoriza explicitamente chamada ao provedor externo no modo --strict",
+    )
+    parser.add_argument(
         "--summary",
         action="store_true",
         help="Imprime resumo legível da colaboração dos 4 agentes sem logs INFO",
@@ -127,13 +142,23 @@ def main() -> int:
             try:
                 if args.input:
                     payload = json.loads(args.input.read_text(encoding="utf-8"))
-                    output: Any = _run_payload(client, payload, strict=args.strict)
+                    output: Any = _run_payload(
+                        client,
+                        payload,
+                        strict=args.strict,
+                        autorizar_ia_externa=args.autorizar_ia_externa,
+                    )
                 else:
                     output = {
                         "cenarios": [
                             {
                                 "cenario": name,
-                                "resultado": _run_payload(client, payload, strict=args.strict),
+                                "resultado": _run_payload(
+                                    client,
+                                    payload,
+                                    strict=args.strict,
+                                    autorizar_ia_externa=args.autorizar_ia_externa,
+                                ),
                             }
                             for name, payload in DEMO_SCENARIOS
                         ]
