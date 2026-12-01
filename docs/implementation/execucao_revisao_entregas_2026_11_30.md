@@ -150,7 +150,7 @@ arquivos não rastreados; antes de promover, revisão humana do squad e gates na
   - `make test` (sem DSN): **785 aprovados, 14 skips** (`24,20 s`); os 14 skips são 13 casos `[postgres]` + 1 rollback exclusivo Postgres no parâmetro `memoria`.
   - `make db-up` + `APP_TESTE_DATABASE_URL=... make test-db` (Postgres 17.6): **25 aprovados, 1 skip** (`0,39 s`), sendo **13/13 `[postgres]` aprovados** e o único skip o teste de rollback específico de PostgreSQL executado no fixture `memoria`.
   - `make airflow-test`: **9 aprovados** (`0,85 s`).
-  - `mobile/`: `npm ci --ignore-scripts`, `npx tsc --noEmit`, `npx eslint src` e `npm run test:security` (**3 aprovados, 0 falhas**).
+  - `mobile/`: `npm ci --ignore-scripts`, `npx tsc --noEmit`, `npx eslint src`, `npm audit --omit=dev --audit-level=high` e `npm run test:security` (**3 aprovados, 0 falhas**). Atualizado `cross-spawn` (`7.0.6 -> 7.1.2` em `mobile/package-lock.json`) para sanar a CVE crítica `GHSA-ghv9-86vm-4v8m` que bloqueava o job `dependencias-mobile` sem rebaixar o Expo SDK.
   - `make dast`: OWASP ZAP **119 PASS / 0 FAIL / 0 WARN** (código `0`) e Schemathesis **1.323 casos aprovados em 14/14 operações** (código `0`).
   - `bandit` (`17.186` LoC, 0 achados médio/alto) e `semgrep` (`115` regras em `123` arquivos, 0 achados bloqueantes).
   - Container `backend/Dockerfile`: `smoke_http.py` aprovado tanto no modo local (`127.0.0.1:18000`) quanto no modo `APP_ENVIRONMENT=producao` conectado ao Postgres com `--authenticated` (`127.0.0.1:18001`), `/docs` e `/openapi.json` retornando `404`, HSTS ativo, `X-Request-ID` gerado pelo servidor, `GET`/`PUT /api/v1/auth/consentimento` validados e logs sem PII/query string.
