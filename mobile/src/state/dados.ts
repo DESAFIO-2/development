@@ -51,6 +51,10 @@ export type Consulta = {
 export type EstadoDose = 'tomada' | 'adiada';
 export type RegistroDose = { estado: EstadoDose; hora: string };
 
+export type PreferenciasUsuario = {
+  lembretesAtivos: boolean;
+};
+
 export type DadosUsuario = {
   versao: 1;
   remedios: Remedio[];
@@ -58,25 +62,49 @@ export type DadosUsuario = {
   consultas: Consulta[];
   /** Doses de um dia só: na virada do dia, recomeça. */
   doses: { dia: string; registros: Record<string, RegistroDose> };
+  preferencias: PreferenciasUsuario;
 };
 
 export function dadosVazios(): DadosUsuario {
-  return { versao: 1, remedios: [], receitas: [], consultas: [], doses: { dia: chaveDoDia(), registros: {} } };
+  return {
+    versao: 1,
+    remedios: [],
+    receitas: [],
+    consultas: [],
+    doses: { dia: chaveDoDia(), registros: {} },
+    preferencias: { lembretesAtivos: true },
+  };
 }
 
 /** Aceita o que veio do cofre só se tiver o formato esperado; senão, começa vazio. */
 export function normalizarDados(bruto: unknown): DadosUsuario {
   const vazio = dadosVazios();
   if (!bruto || typeof bruto !== 'object' || (bruto as DadosUsuario).versao !== 1) return vazio;
-  const d = bruto as DadosUsuario;
+  const d = bruto as Partial<DadosUsuario>;
   const lista = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []);
   const doses = d.doses && d.doses.dia === chaveDoDia() ? d.doses : vazio.doses;
+  const brutoPrefs = d.preferencias;
+  const lembretesAtivos =
+    brutoPrefs && typeof brutoPrefs === 'object' && typeof brutoPrefs.lembretesAtivos === 'boolean'
+      ? brutoPrefs.lembretesAtivos
+      : true;
   return {
     versao: 1,
     remedios: lista(d.remedios),
     receitas: lista(d.receitas),
     consultas: lista(d.consultas),
     doses: { dia: doses.dia, registros: doses.registros ?? {} },
+    preferencias: { lembretesAtivos },
+  };
+}
+
+/** Grava preferências iniciais escolhidas no cadastro sem descartar dados já existentes no cofre. */
+export function mesclarPreferenciasCadastro(bruto: unknown, iniciais?: PreferenciasUsuario): DadosUsuario {
+  const base = normalizarDados(bruto);
+  if (!iniciais) return base;
+  return {
+    ...base,
+    preferencias: { lembretesAtivos: Boolean(iniciais.lembretesAtivos) },
   };
 }
 

@@ -128,28 +128,47 @@ async function dispararAgora(dose: DoseAlerta, segundos: number): Promise<boolea
   }
 }
 
-const PREFIXO_DIARIO = 'remedia-diario-';
+export const PREFIXO_DIARIO = 'remedia-diario-';
+export const PREFIXO_ADIAMENTO = 'remedia-adiado-';
+
+export type OpcoesSincronizacaoAlarmes = { ativo?: boolean };
 
 /**
  * Um alarme diário por remédio cadastrado, no horário dele. Refaz tudo a cada
- * mudança na lista: cancela os diários anteriores e agenda os atuais. Lista vazia
- * só cancela (e não pede permissão).
+ * mudança na lista ou preferência: cancela os diários anteriores e, quando `ativo`
+ * for `false`, cancela também adiamentos pendentes sem pedir permissão.
  */
-export async function sincronizarAlarmesDiarios(remedios: DoseAlerta[]): Promise<boolean> {
-  return serializar(() => sincronizarAgora(remedios));
+export async function sincronizarAlarmesDiarios(
+  remedios: DoseAlerta[],
+  opcoes: OpcoesSincronizacaoAlarmes = {},
+): Promise<boolean> {
+  return serializar(() => sincronizarAgora(remedios, opcoes));
 }
 
-async function sincronizarAgora(remedios: DoseAlerta[]): Promise<boolean> {
+async function sincronizarAgora(
+  remedios: DoseAlerta[],
+  opcoes: OpcoesSincronizacaoAlarmes = {},
+): Promise<boolean> {
   if (Platform.OS === 'web') return false;
+  const ativo = opcoes.ativo ?? true;
   try {
     await configurarAlarmes();
     const agendados = await Notifications.getAllScheduledNotificationsAsync();
+    const adiamentosPermitidos = new Set(remedios.map((r) => `${PREFIXO_ADIAMENTO}${r.id ?? 'geral'}`));
     await Promise.all(
       agendados
-        .filter((n) => n.identifier.startsWith(PREFIXO_DIARIO))
+        .filter((n) => {
+          if (n.identifier.startsWith(PREFIXO_DIARIO)) return true;
+          if (!n.identifier.startsWith(PREFIXO_ADIAMENTO)) return false;
+          if (!ativo) return true;
+          if (n.identifier === `${PREFIXO_ADIAMENTO}teste` || n.identifier === `${PREFIXO_ADIAMENTO}geral`) {
+            return false;
+          }
+          return !adiamentosPermitidos.has(n.identifier);
+        })
         .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
     );
-    if (remedios.length === 0) return true;
+    if (!ativo || remedios.length === 0) return true;
     if (!(await temPermissao())) return false;
     for (const [indice, r] of remedios.entries()) {
       const [hour, minute] = r.horario.split(':').map(Number);
@@ -169,6 +188,15 @@ async function sincronizarAgora(remedios: DoseAlerta[]): Promise<boolean> {
     console.warn('[alarmes] falha ao agendar os alarmes diários.', e);
     return false;
   }
+}
+
+/** Cancela apenas o lembrete adiado de um medicamento específico (ex.: após tomar ou remover). */
+export async function cancelarAdiamentoDose(medId: string): Promise<void> {
+  await serializar(async () => {
+    if (Platform.OS === 'web') return;
+    if (configuracao) await configuracao.catch(() => undefined);
+    await Notifications.cancelScheduledNotificationAsync(`${PREFIXO_ADIAMENTO}${medId}`).catch(() => undefined);
+  });
 }
 
 /** Apaga todos os alarmes diários (usado ao apagar os dados do aparelho). */
@@ -206,6 +234,7 @@ function conteudo(dose: DoseAlerta): Notifications.NotificationContentInput {
 
 async function agendar(dose: DoseAlerta, segundos: number) {
   await Notifications.scheduleNotificationAsync({
+    identifier: `${PREFIXO_ADIAMENTO}${dose.id ?? 'geral'}`,
     content: conteudo(dose),
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,

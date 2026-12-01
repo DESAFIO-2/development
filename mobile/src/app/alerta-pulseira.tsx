@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { Alert, Platform, ScrollView, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -108,7 +109,7 @@ const PASSOS = [
 
 export default function AlertaPulseira() {
   const insets = useSafeAreaInsets();
-  const { remedios, doses, registrarDose, toast } = useApp();
+  const { remedios, doses, lembretesAtivos, registrarDose, toast } = useApp();
   const [enviado, setEnviado] = useState(false);
   // Prévia com o próximo remédio do dia ainda não tomado; sem remédio cadastrado, um alerta de teste genérico.
   const proximo = porHorario(remedios).find((r) => doses[r.id]?.estado !== 'tomada') ?? porHorario(remedios)[0];
@@ -117,7 +118,7 @@ export default function AlertaPulseira() {
     : { id: 'teste', nome: 'Alerta de teste', dose: '', horario: horaAgora() };
   const tomado = !!proximo && doses[proximo.id]?.estado === 'tomada';
 
-  async function testar() {
+  async function enviarTeste() {
     if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     const ok = await dispararAlertaDose(alerta, 5);
     setEnviado(ok);
@@ -127,6 +128,22 @@ export default function AlertaPulseira() {
         : 'Não foi possível agendar. Verifique se as notificações estão permitidas.',
       ok ? 'watch' : 'notifications_off',
     );
+  }
+
+  function testar() {
+    if (!lembretesAtivos) {
+      Alert.alert(
+        'Lembretes desativados no Perfil',
+        'Os lembretes de medicamentos estão desligados nesta conta. Você pode enviar um teste único agora ou reativá-los no Perfil.',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Abrir Perfil', onPress: () => router.push('/perfil') },
+          { text: 'Enviar teste', onPress: () => void enviarTeste() },
+        ],
+      );
+      return;
+    }
+    void enviarTeste();
   }
 
   return (
@@ -155,6 +172,22 @@ export default function AlertaPulseira() {
             Prévia de como aparece na pulseira
           </Txt>
         </Card>
+
+        {!lembretesAtivos && (
+          <Card className="gap-2 bg-error-container/60 p-4">
+            <View className="flex-row items-center gap-2">
+              <Icon name="notifications_off" size={20} color="error" />
+              <Txt v="label-lg" className="flex-1 text-error">
+                Lembretes desativados no Perfil
+              </Txt>
+            </View>
+            <Txt v="body-sm" className="text-on-surface">
+              Os lembretes diários e adiamentos estão desligados para esta conta. Ative “Lembretes de medicamentos” no
+              Perfil para voltar a receber notificações nos horários das doses.
+            </Txt>
+            <Button label="Abrir Perfil" icon="settings" variant="surface" onPress={() => router.push('/perfil')} />
+          </Card>
+        )}
 
         <View className="flex-row gap-2">
           <Button label={enviado ? 'Enviar de novo' : 'Enviar alerta de teste'} icon="watch" iconColor="tertiary-fixed" className="flex-1" size="lg" onPress={testar} />
@@ -195,8 +228,9 @@ export default function AlertaPulseira() {
         <View className="flex-row items-start gap-2.5 rounded-xl bg-surface-container p-4">
           <Icon name="info" size={20} />
           <Txt v="body-sm" className="flex-1 text-on-surface-variant">
-            Funciona com qualquer pulseira ou relógio que mostra as notificações do celular. Os botões “Tomei” e
-            “Adiar” aparecem nos modelos que aceitam respostas rápidas.
+            O espelhamento no pulso depende das notificações permitidas no aparelho, do app da sua pulseira e de
+            “Lembretes de medicamentos” estar ativo no Perfil. Os botões “Tomei” e “Adiar” aparecem nos modelos que
+            aceitam respostas rápidas.
           </Txt>
         </View>
       </ScrollView>

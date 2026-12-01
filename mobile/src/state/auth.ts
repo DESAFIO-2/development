@@ -31,6 +31,7 @@ import {
   VERSAO_TERMO_LGPD,
 } from '@/services/api';
 import { cofre, sessao } from '@/services/sessao';
+import { mesclarPreferenciasCadastro, type PreferenciasUsuario } from '@/state/dados';
 
 export type ConsentimentoLocal = {
   versaoTermo: string;
@@ -216,7 +217,11 @@ export function useAutenticacao() {
   );
 
   const cadastrar = useCallback(
-    async (dados: Partial<Usuario> & { cpf: string }, senha: string): Promise<Resultado> => {
+    async (
+      dados: Partial<Usuario> & { cpf: string },
+      senha: string,
+      preferenciasIniciais?: PreferenciasUsuario,
+    ): Promise<Resultado> => {
       try {
         const perfilAnterior = await sessao.lerPerfil<Usuario>();
         const payloadConsentimento = dados.consentimento
@@ -234,6 +239,10 @@ export function useAutenticacao() {
         const perfil = montarPerfil(dados);
         await sessao.salvarPerfil(perfil);
         await cofre.salvar(perfil.cpf, perfil, 'perfil');
+        if (preferenciasIniciais) {
+          const existentes = await cofre.ler<unknown>(perfil.cpf);
+          await cofre.salvar(perfil.cpf, mesclarPreferenciasCadastro(existentes, preferenciasIniciais));
+        }
         setUsuario(perfil);
         return { ok: true };
       } catch (err) {

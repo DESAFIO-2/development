@@ -7,7 +7,7 @@ import { BackHeader } from '@/components/layout/app-header';
 import { Icon } from '@/components/ui/icon';
 import { Button, Card, LinearGradient } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
-import { VERSAO_TERMO_LGPD } from '@/services/api';
+import { RESUMO_PRIVACIDADE_PERFIL, VERSAO_TERMO_LGPD } from '@/legal/termoLgpd';
 import { useApp } from '@/state/app-state';
 import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
@@ -62,7 +62,8 @@ function Preferencia({
 
 export default function Perfil() {
   const insets = useSafeAreaInsets();
-  const { usuario, sair, apagarMeusDados, atualizarConsentimentoConta, toast } = useApp();
+  const { usuario, lembretesAtivos, definirLembretesAtivos, sair, apagarMeusDados, atualizarConsentimentoConta, toast } =
+    useApp();
   const [salvandoConsent, setSalvandoConsent] = useState(false);
 
   const consent = usuario?.consentimento;
@@ -74,7 +75,7 @@ export default function Perfil() {
   function confirmarRevogar() {
     Alert.alert(
       'Revogar consentimento LGPD?',
-      'A conta registrará a revogação na API. Seus dados locais permanecem cifrados até você apagá-los.',
+      'A conta registrará a revogação na API para interromper novos envios à IA externa. Seus dados locais permanecem cifrados até você apagá-los.',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -109,9 +110,10 @@ export default function Perfil() {
   function confirmarAceite() {
     Alert.alert(
       'Aceitar o termo LGPD?',
-      `Você autoriza o tratamento dos seus dados de saúde neste aplicativo, conforme o termo versão ${VERSAO_TERMO_LGPD}. A IA externa continua desligada; você pode ligá-la depois.`,
+      `Você confirma o aceite dos Termos de Uso e Política de Privacidade (versão ${VERSAO_TERMO_LGPD}). A IA externa continua desligada; você pode ligá-la depois.`,
       [
         { text: 'Cancelar', style: 'cancel' },
+        { text: 'Ler termo', onPress: () => router.push('/termos-lgpd') },
         { text: 'Aceitar', onPress: () => salvarConsentimento(false) },
       ],
     );
@@ -127,9 +129,6 @@ export default function Perfil() {
       ],
     );
   }
-  const [prefs, setPrefs] = useState({ alarmes: true, pulseira: true, textoGrande: false, voz: true });
-  const toggle = (k: keyof typeof prefs) => (v: boolean) => setPrefs((p) => ({ ...p, [k]: v }));
-
   return (
     <View className="flex-1 bg-canvas">
       <BackHeader title="Meu Perfil" />
@@ -172,19 +171,30 @@ export default function Perfil() {
           <Txt v="label-md" upper className="pt-2 text-on-surface-variant">
             Preferências
           </Txt>
-          <Preferencia icon="volume_up" label="Alarme sonoro dos remédios" value={prefs.alarmes} onChange={toggle('alarmes')} />
-          <Preferencia icon="watch" label="Alertas na pulseira" value={prefs.pulseira} onChange={toggle('pulseira')} />
-          <Preferencia icon="record_voice_over" label="RemedIA responde por voz" value={prefs.voz} onChange={toggle('voz')} />
-          <Preferencia icon="text_increase" label="Letras maiores" value={prefs.textoGrande} onChange={toggle('textoGrande')} />
+          <Preferencia
+            icon="notifications_active"
+            label="Lembretes de medicamentos"
+            value={lembretesAtivos}
+            onChange={definirLembretesAtivos}
+          />
+          <Txt v="body-sm" className="pb-2 text-on-surface-variant">
+            Controla notificações diárias e adiamentos desta conta neste aparelho. O tamanho das letras segue a
+            configuração de acessibilidade do celular.
+          </Txt>
         </Card>
 
         <Pressable
           onPress={() => router.push('/alerta-pulseira')}
           className="flex-row items-center gap-3 rounded-xl bg-surface-container p-4 active:opacity-80">
           <Icon name="watch" size={22} />
-          <Txt v="label-lg" className="flex-1 text-primary">
-            Configurar pulseira ou relógio
-          </Txt>
+          <View className="flex-1">
+            <Txt v="label-lg" className="text-primary">
+              Configurar pulseira ou relógio
+            </Txt>
+            <Txt v="body-sm" className="text-on-surface-variant">
+              Espelha as notificações quando os lembretes estão ativos no sistema
+            </Txt>
+          </View>
           <Icon name="chevron_right" size={22} color="on-surface-variant" />
         </Pressable>
 
@@ -208,6 +218,15 @@ export default function Perfil() {
             onChange={alterarEscopoIa}
             disabled={!consentAtivo || salvandoConsent}
           />
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => router.push('/termos-lgpd')}
+            className="flex-row items-center gap-1.5 self-start py-1 active:opacity-70">
+            <Icon name="description" size={16} color="primary" />
+            <Txt v="label-md" className="text-primary underline">
+              Ler termo completo ({VERSAO_TERMO_LGPD})
+            </Txt>
+          </Pressable>
           {consentAtivo ? (
             <Pressable
               accessibilityRole="button"
@@ -238,8 +257,7 @@ export default function Perfil() {
           </Txt>
         </Pressable>
         <Txt v="body-sm" className="text-center text-on-surface-variant">
-          Remédios, receitas e consultas ficam só neste celular, cifrados. Sair da conta não apaga: ao entrar de novo
-          com o mesmo CPF, eles voltam.
+          {RESUMO_PRIVACIDADE_PERFIL}
         </Txt>
         <Txt v="label-sm" w="medium" className="text-center text-on-surface-variant">
           RemedIA • versão 1.0.0
