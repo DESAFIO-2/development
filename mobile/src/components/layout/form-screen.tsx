@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackHeader } from '@/components/layout/app-header';
@@ -10,7 +10,7 @@ import { colors } from '@/theme/tokens';
 export function FormScreen({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
-    <KeyboardAvoidingView className="flex-1 bg-canvas" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView className="flex-1 bg-canvas" behavior="padding">
       <BackHeader title={title} />
       <ScrollView
         keyboardShouldPersistTaps="handled"
