@@ -2,7 +2,8 @@
 
 Nunca fabrica qualidade de LLM nem troca falha real por saída determinística.
 Executar via ambiente backend:
-  cd backend && uv run python ../evals/runners/semana4_comparativo.py --run-dir ../evals/reports/s4
+  cd backend && uv run python ../evals/runners/semana4_comparativo.py \
+    --autorizar-ia-externa --run-dir ../evals/reports/s4
 """
 
 # ruff: noqa: E402
@@ -131,7 +132,7 @@ def _run_case(
     case_id: str,
     payload: dict[str, Any],
     synthetic_smoke: bool,
-    autorizar_ia_externa: bool = True,
+    autorizar_ia_externa: bool = False,
 ) -> Semana4CaseResult:
     request = AgentRequest.model_validate(payload)
     started = time.perf_counter()
@@ -247,7 +248,7 @@ def run_comparison(
     keep_alive: str | None = None,
     num_ctx: int = DEFAULT_NUM_CTX,
     num_predict: int = DEFAULT_NUM_PREDICT,
-    autorizar_ia_externa: bool = True,
+    autorizar_ia_externa: bool = False,
 ) -> dict[str, Any]:
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -470,8 +471,8 @@ def main() -> int:
     parser.add_argument(
         "--autorizar-ia-externa",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Autorização explícita deste runner experimental para consultar o provedor.",
+        default=False,
+        help="Autoriza explicitamente este runner a consultar o provedor (padrão: False).",
     )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--pilot", action="store_true", help="Executa somente os 2 primeiros casos")

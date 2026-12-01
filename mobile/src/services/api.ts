@@ -406,6 +406,7 @@ export interface ConsentimentoEntradaDTO {
 export interface ConsentimentoEstadoDTO {
   versao_ativa: string;
   registrado: boolean;
+  termo_vigente?: boolean;
   ativo: boolean;
   versao_termo: string | null;
   consentido_em: string | null;

@@ -89,6 +89,7 @@ def test_semana4_comparativo_records_provider_failure_without_fallback(
             base_url="http://localhost:11434",
             timeout_seconds=5.0,
             limit=1,
+            autorizar_ia_externa=True,
             services=services,
         )
     assert report["status_cientifico"] == "COLETA_COM_FALHAS_PROVEDOR"
@@ -210,7 +211,6 @@ def test_semana4_comparativo_bloqueio_consentimento_entra_como_falha_nao_como_ll
             limit=1,
             warmup=True,
             services=services,
-            autorizar_ia_externa=False,
         )
     assert report["autorizar_ia_externa"] is False
     assert report["status_cientifico"] == "COLETA_COM_FALHAS_PROVEDOR"
