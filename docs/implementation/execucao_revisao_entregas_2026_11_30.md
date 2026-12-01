@@ -115,13 +115,13 @@ canal de recuperação nem tomada a tarefa de frontend dos demais integrantes.
 | Item | Quem / condição |
 | --- | --- |
 | URL e janela Railway, deployment/SHA, build EAS/SHA | Tayrine/Samuel; sonda `GET https://app-dd893c270353ca9f.up.railway.app/health` em `30/11` retornou **HTTP 404 (`Application not found`)** da borda Railway, e o link do painel `railway.com` exige login autenticado (`LOGIN_REQUIRED`). Sem API no ar, testes autenticados remotos permanecem bloqueados. Android físico confirmado; cabo não é necessário para teste manual. |
-| Timeout 5 min x alarmes (`app-state.tsx`) | Observado em revisão de código: `!carregado` no bloqueio de 5 min em segundo plano cancela alarmes diários genéricos. Corrigir antes do próximo build EAS (não altera privacidade A04). |
+| Timeout 5 min x alarmes (`app-state.tsx`) | **Corrigido na candidata em `01/12/2026`:** `deveCancelarAlarmesQuandoDescarregado(sessaoVerificada, sessaoSalva)` (`alarms.ts` + `auth.ts` + `app-state.tsx`) preserva alarmes diários durante bloqueio de 5 min em segundo plano. Validação em aparelho exige novo APK. |
 | A04 no aparelho | Samuel + Tayrine, novo APK e atualização sobre versão anterior; testar lockscreen e logout/conta B. |
-| A05 | Tayrine + responsáveis pela política; não implementado nem encerrado. Nenhuma autorização para dados reais inferida de flags. |
-| Confiança em X-Real-IP | Teste na borda e rede efetiva; código aceitar header não prova spoofing público. |
+| A05 | **Implementado e testado na candidata em `01/12/2026`:** consentimento versionado (`VERSAO_TERMO_LGPD = "2026-12-01-v1"`), timestamps, escopo opcional de IA externa, rotas `GET`/`PUT /api/v1/auth/consentimento` com validação booleana estrita, colunas no Postgres e revisão/revogação em `Perfil` (com retrocompatibilidade de `POST /cadastro` sem campo opcional). Aprovação formal do texto pelo squad permanece. |
+| Confiança em X-Real-IP | Teste na borda e rede efetiva quando Railway estiver no ar; código aceitar header não prova spoofing público. |
 | Manifestos no startup | Proprietário de dados + Samuel: definir artefatos cobertos/promoção antes de impor gate; continua pendente. |
-| PostgreSQL/Docker nesta candidata | CI após publicação ou MacBook. Status histórico de PR não substitui validação do diff novo. |
-| Strix | Receber relatório sanitizado; reteste em ambiente autorizado. Não disparado nesta rodada. |
+| PostgreSQL/Docker/Airflow/DAST nesta candidata | **Validado no MacBook em `01/12/2026`:** Postgres real (`25 passed, 1 skipped` — os 13 casos `[postgres]` aprovaram), Docker build + `smoke_http.py` (local e `producao --authenticated` com `/docs`/`/openapi.json` 404, HSTS e consentimento), Airflow 3.4 Compose + DAG `remedia_dados_avaliacao` (`state=success` nas 7 tarefas) e `make dast` (ZAP 119 PASS, Schemathesis 1323 casos em 14/14 operações, saída 0). Falta apenas conferir CI remoto do PR #59 após push. |
+| Strix | Receber relatório sanitizado; reteste em ambiente autorizado. Não rodado em `make strix-local` nesta rodada (`qwen3-vl`/provedor pago `STRIX_LLM` não configurados; escopo de ataque/deploy com Tayrine e triagem pós-teste com Samuel). |
 | Provedor, ElevenLabs, GPS e telas opcionais | Donos originais; decisão de escopo em 04/12. Sem novas abstrações vazias. |
 | Repositórios irmãos / architecture | Conferência e portação dos modelos/documentos ainda pendentes; nenhuma alteração externa. |
 | Dependabot | Triagem de advisories ainda pendente; não classificar tudo como P2 sem análise. |
@@ -136,3 +136,24 @@ cofre/alarmes restaura as falhas conhecidas; metadados novos não devem ser apag
 manualmente se houver dados reais. Atualizar app exige novo build, sem misturar a
 evidência do APK antigo com a candidata. Antes de commit/push, revisar o diff e os
 arquivos não rastreados; antes de promover, revisão humana do squad e gates nativos/deploy.
+
+## Atualização MacBook — 01/12/2026 (branch `fix/revisao-entregas-semana6`, PR #59)
+
+- **Sincronização Git/PR:** PR [#59](https://github.com/DESAFIO-2/development/pull/59) aberto (`fix/revisao-entregas-semana6 -> main`); PR #41 encerrado como superado.
+- **Sonda Railway (`01/12/2026`):** `GET https://app-dd893c270353ca9f.up.railway.app/health` permaneceu em `HTTP 404` (`Application not found`); testes autenticados remotos permanecem bloqueados até a equipe restabelecer o serviço.
+- **Correções pré-APK + DAST:**
+  - `5 min` em segundo plano (`mobile/src/utils/alarms.ts`, `state/auth.ts`, `state/app-state.tsx`) preserva alarmes diários genéricos enquanto a sessão salva continua ativa.
+  - Consentimento LGPD `A05` (`VERSAO_TERMO_LGPD = "2026-12-01-v1"`) completo no domínio, repositório Memória/PostgreSQL, rotas autenticadas `GET`/`PUT /api/v1/auth/consentimento`, `cadastro.tsx` e `perfil.tsx`, sem armazenar PII/texto clínico no servidor.
+  - Achados do `make dast` corrigidos antes do push: `http_exception_com_allow_completo` + `"PUT"` em `CORSMiddleware` (`backend/app/main.py`, corrigindo `ST205`) e validação booleana estrita nos DTOs de consentimento (`ST201`).
+- **Validações executadas no MacBook após edição final de código:**
+  - `make format && make lint`: Ruff/Mypy limpos (`172` arquivos sem erros).
+  - `make test` (sem DSN): **785 aprovados, 14 skips** (`24,20 s`); os 14 skips são 13 casos `[postgres]` + 1 rollback exclusivo Postgres no parâmetro `memoria`.
+  - `make db-up` + `APP_TESTE_DATABASE_URL=... make test-db` (Postgres 17.6): **25 aprovados, 1 skip** (`0,39 s`), sendo **13/13 `[postgres]` aprovados** e o único skip o teste de rollback específico de PostgreSQL executado no fixture `memoria`.
+  - `make airflow-test`: **9 aprovados** (`0,85 s`).
+  - `mobile/`: `npm ci --ignore-scripts`, `npx tsc --noEmit`, `npx eslint src` e `npm run test:security` (**3 aprovados, 0 falhas**).
+  - `make dast`: OWASP ZAP **119 PASS / 0 FAIL / 0 WARN** (código `0`) e Schemathesis **1.323 casos aprovados em 14/14 operações** (código `0`).
+  - `bandit` (`17.186` LoC, 0 achados médio/alto) e `semgrep` (`115` regras em `123` arquivos, 0 achados bloqueantes).
+  - Container `backend/Dockerfile`: `smoke_http.py` aprovado tanto no modo local (`127.0.0.1:18000`) quanto no modo `APP_ENVIRONMENT=producao` conectado ao Postgres com `--authenticated` (`127.0.0.1:18001`), `/docs` e `/openapi.json` retornando `404`, HSTS ativo, `X-Request-ID` gerado pelo servidor, `GET`/`PUT /api/v1/auth/consentimento` validados e logs sem PII/query string.
+  - Airflow 3.4 (`make airflow-up` / `make airflow-rodar` / `make airflow-down`): DAG `remedia_dados_avaliacao` concluída com **`state=success`** nas 7 tarefas e snapshots públicos gravados somente em `output/airflow/20261201T113506/infosaude/`, sem alterar `data/processed/`.
+  - Avaliações determinísticas de IA e segurança: `make eval`, `make eval-pii`, injeção (`app.seguranca.injecao:deve_bloquear`), `make benchmark` (`22` casos), `make compare-smoke`, `make seguranca-smoke`, `make eval-test` (**4 aprovados**) e `avaliar_multimodal.py --synthetic-smoke` (em pasta de execução datada; o diretório padrão antigo possuía `manifesto.json` de SHA anterior e foi preservado pelo `bind_manifest`).
+  - **STT real (`faster-whisper` modelo `small`, `STT_MODEL=small make stt-modelo`):** latência dentro da meta (`p95_com_voz_ms = 1861,29 ms <= 8000 ms`, `rnf04_p95_8000ms = APROVADO`), porém **`funcional_e_lgpd = REPROVADO`** (`cobertura_media_palavras_stt = 0.6603`): `audio_voz_losartana.wav` foi transcrito como `"Preciso retirar-los artão na 50mg em Isselândia."`, reprovando as etapas 1 e 2 de confirmação de medicamento. Resultado empírico preservado sem substituição por smoke sintético.

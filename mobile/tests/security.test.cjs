@@ -94,4 +94,12 @@ test('notificações não transportam nome ou dose e migram o canal antigo', asy
   assert.ok(deleted.includes('alarmes-remedios'));
   await alarms.cancelarAlarmesDiarios();
   assert.equal(scheduled.length, 0);
+  assert.equal(alarms.deveCancelarAlarmesQuandoDescarregado(false, false), false);
+  assert.equal(alarms.deveCancelarAlarmesQuandoDescarregado(true, true), false);
+  assert.equal(alarms.deveCancelarAlarmesQuandoDescarregado(true, false), true);
+  const appStateSource = fs.readFileSync(
+    path.join(process.env.REMEDIA_TEST_SOURCE ?? path.join(__dirname, '../src'), 'state/app-state.tsx'),
+    'utf8',
+  );
+  assert.ok(appStateSource.includes('deveCancelarAlarmesQuandoDescarregado'));
 });

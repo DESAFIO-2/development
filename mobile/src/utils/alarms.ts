@@ -157,6 +157,17 @@ export async function cancelarAlarmesDiarios(): Promise<void> {
   });
 }
 
+/**
+ * Só cancela alarmes quando o estado de sessão já foi conferido e não existe conta salva.
+ * No bloqueio por inatividade (5 min em segundo plano), `sessaoSalva` segue `true` e os diários permanecem.
+ */
+export function deveCancelarAlarmesQuandoDescarregado(
+  sessaoVerificada: boolean,
+  sessaoSalva: boolean,
+): boolean {
+  return sessaoVerificada && !sessaoSalva;
+}
+
 function conteudo(dose: DoseAlerta): Notifications.NotificationContentInput {
   return {
     // Texto curto de propósito: telas de pulseira mostram ~2 linhas.

@@ -10,15 +10,22 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import timedelta
-from typing import Annotated, Any
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool
+from pydantic_core import PydanticCustomError
 
-from app.api.schemas.erro import CORPO_MALFORMADO, MUITAS_REQUISICOES, NAO_AUTENTICADO, _resposta
+from app.api.schemas.erro import (
+    CORPO_GRANDE,
+    CORPO_MALFORMADO,
+    MUITAS_REQUISICOES,
+    NAO_AUTENTICADO,
+    _resposta,
+)
 from app.application.autenticacao import (
     AutenticacaoService,
     CadastroIndisponivel,
@@ -28,7 +35,7 @@ from app.application.autenticacao import (
     UsuarioRepositoryPort,
 )
 from app.core.config import Settings, settings
-from app.domain.usuario import SENHA_MAX, CpfInvalido, SenhaFraca
+from app.domain.usuario import SENHA_MAX, VERSAO_TERMO_LGPD, CpfInvalido, SenhaFraca
 from app.infrastructure.persistence.repositories.usuario_repository import (
     MemoriaUsuarioRepository,
     PostgresUsuarioRepository,
@@ -151,9 +158,58 @@ class _Entrada(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+_PADRAO_VERSAO_TERMO = r"^[A-Za-z0-9._-]{1,40}$"
+
+
 class CredenciaisDTO(_Entrada):
     cpf: str = Field(min_length=11, max_length=14, description="Com ou sem pontuação")
     senha: str = Field(min_length=1, max_length=SENHA_MAX)
+
+
+def _exigir_booleano(valor: Any) -> Any:
+    if not isinstance(valor, bool):
+        raise PydanticCustomError("bool_type", "Input should be a valid boolean")
+    return valor
+
+
+class ConsentimentoEntradaDTO(_Entrada):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    versao_termo: str = Field(
+        default=VERSAO_TERMO_LGPD,
+        min_length=1,
+        max_length=40,
+        pattern=_PADRAO_VERSAO_TERMO,
+    )
+    aceito: Annotated[Literal[True], BeforeValidator(_exigir_booleano)]
+    escopo_ia_externa: StrictBool = False
+
+
+class CadastroDTO(CredenciaisDTO):
+    consentimento: ConsentimentoEntradaDTO | None = None
+
+
+class ConsentimentoAtualizacaoDTO(_Entrada):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    versao_termo: str = Field(
+        default=VERSAO_TERMO_LGPD,
+        min_length=1,
+        max_length=40,
+        pattern=_PADRAO_VERSAO_TERMO,
+    )
+    aceito: StrictBool
+    escopo_ia_externa: StrictBool = False
+
+
+class ConsentimentoEstadoDTO(BaseModel):
+    versao_ativa: str = VERSAO_TERMO_LGPD
+    registrado: bool
+    ativo: bool
+    versao_termo: str | None = None
+    consentido_em: datetime | None = None
+    escopo_ia_externa: bool = False
+    revogado_em: datetime | None = None
 
 
 class RefreshDTO(_Entrada):
@@ -191,10 +247,17 @@ _ERROS_AUTH: dict[int | str, dict[str, Any]] = {
         422: _resposta("CPF inválido, senha fora da política ou campos inválidos"),
     },
 )
-def cadastrar(payload: CredenciaisDTO) -> TokensDTO:
-    """Cria a conta. O servidor guarda só o HMAC do CPF e o hash Argon2id da senha."""
+def cadastrar(payload: CadastroDTO) -> TokensDTO:
+    """Cria a conta guardando HMAC do CPF, Argon2id da senha e metadado de consentimento."""
     try:
-        tokens = obter_servico().cadastrar(payload.cpf, payload.senha)
+        tokens = obter_servico().cadastrar(
+            payload.cpf,
+            payload.senha,
+            termo_versao=payload.consentimento.versao_termo if payload.consentimento else None,
+            consentimento_ia=(
+                payload.consentimento.escopo_ia_externa if payload.consentimento else False
+            ),
+        )
     except (CpfInvalido, SenhaFraca) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except CadastroIndisponivel:
@@ -246,12 +309,85 @@ def eu(
     credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> EuDTO:
     """Confere o token. Exige token mesmo quando o login não é obrigatório."""
+    return EuDTO(id=_usuario_obrigatorio(credenciais))
+
+
+def _estado_consentimento(usuario_id: UUID) -> ConsentimentoEstadoDTO:
+    usuario = obter_servico().obter_consentimento(usuario_id)
+    registrado = usuario.consentido_em is not None or usuario.termo_versao is not None
+    ativo = (
+        usuario.consentido_em is not None
+        and usuario.consentimento_revogado_em is None
+        and bool(usuario.termo_versao)
+    )
+    return ConsentimentoEstadoDTO(
+        registrado=registrado,
+        ativo=ativo,
+        versao_termo=usuario.termo_versao,
+        consentido_em=usuario.consentido_em,
+        escopo_ia_externa=usuario.consentimento_ia,
+        revogado_em=usuario.consentimento_revogado_em,
+    )
+
+
+def _usuario_obrigatorio(
+    credenciais: HTTPAuthorizationCredentials | None,
+) -> UUID:
     if credenciais is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Login necessário", headers=CABECALHO_BEARER
         )
     try:
-        return EuDTO(id=obter_servico().validar_access(credenciais.credentials))
+        return obter_servico().validar_access(credenciais.credentials)
+    except TokenInvalido:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Token inválido ou expirado", headers=CABECALHO_BEARER
+        ) from None
+
+
+@router.get(
+    "/consentimento",
+    response_model=ConsentimentoEstadoDTO,
+    responses={**CORPO_GRANDE, **NAO_AUTENTICADO, **MUITAS_REQUISICOES},
+)
+def consultar_consentimento(
+    credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> ConsentimentoEstadoDTO:
+    """Consulta versão, data e revogação do consentimento LGPD desta conta (auditoria A05)."""
+    usuario_id = _usuario_obrigatorio(credenciais)
+    try:
+        return _estado_consentimento(usuario_id)
+    except TokenInvalido:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Token inválido ou expirado", headers=CABECALHO_BEARER
+        ) from None
+
+
+@router.put(
+    "/consentimento",
+    response_model=ConsentimentoEstadoDTO,
+    responses={
+        **CORPO_MALFORMADO,
+        **CORPO_GRANDE,
+        **NAO_AUTENTICADO,
+        **MUITAS_REQUISICOES,
+        422: _resposta("Dados de consentimento inválidos"),
+    },
+)
+def atualizar_consentimento(
+    payload: ConsentimentoAtualizacaoDTO,
+    credenciais: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> ConsentimentoEstadoDTO:
+    """Registra aceite de termo atualizado ou revogação LGPD pelo titular autenticado."""
+    usuario_id = _usuario_obrigatorio(credenciais)
+    try:
+        obter_servico().atualizar_consentimento(
+            usuario_id,
+            aceito=payload.aceito,
+            termo_versao=payload.versao_termo,
+            escopo_ia_externa=payload.escopo_ia_externa,
+        )
+        return _estado_consentimento(usuario_id)
     except TokenInvalido:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token inválido ou expirado", headers=CABECALHO_BEARER

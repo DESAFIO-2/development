@@ -24,15 +24,17 @@ Autenticação (`/api/v1/auth`):
 
 | Rota | Corpo | Resposta |
 | --- | --- | --- |
-| `POST /cadastro` | `{cpf, senha}` | 201 + tokens; 409 se o CPF já tem conta; 422 se CPF/senha inválidos |
+| `POST /cadastro` | `{cpf, senha, consentimento?}` | 201 + tokens (`consentimento` opcional para retrocompatibilidade com DAST/clientes antigos); 409 se o CPF já tem conta; 422 se CPF/senha/consentimento inválidos |
 | `POST /login` | `{cpf, senha}` | 200 + tokens; 401 com mensagem única |
 | `POST /refresh` | `{refresh_token}` | 200 + par novo; o refresh usado deixa de valer |
 | `POST /sair` | `{refresh_token}` | 204 (idempotente) |
 | `GET /eu` | `Authorization: Bearer` | `{id}` |
+| `GET /consentimento` | `Authorization: Bearer` | `{versao_ativa, registrado, ativo, versao_termo, consentido_em, escopo_ia_externa, revogado_em}` |
+| `PUT /consentimento` | `{versao_termo, aceito, escopo_ia_externa}` | 200 + estado atualizado do consentimento LGPD (booleanos estritos; rejeita `0`/`1`/strings com 422) |
 
 ## Decisões
 
-- **Dados mínimos (LGPD, art. 6º, III).** O banco guarda só `HMAC-SHA256(CPF, pimenta)` e o hash Argon2id da senha. Nome, celular, CNS e demais dados do cadastro ficam só no aparelho, cifrados no SecureStore.
+- **Dados mínimos (LGPD, art. 6º, III) e trilha de consentimento (A05).** O banco guarda só `HMAC-SHA256(CPF, pimenta)`, hash Argon2id da senha e metadados do termo LGPD (`termo_versao`, `consentido_em`, `consentimento_ia`, `consentimento_revogado_em`), sem dado clínico nem PII. Nome, celular, CNS e demais dados do cadastro ficam só no aparelho, cifrados no SecureStore, com revisão/revogação na tela `Perfil`.
 - **Senha.** Argon2id (argon2-cffi, perfil RFC 9106 de baixa memória), de 8 a 128 caracteres. São recusadas as senhas mais comuns, as que contêm o CPF e as com menos de 3 caracteres distintos (NIST SP 800-63B). O hash é refeito no login quando os parâmetros mudam.
 - **Tokens.** O access token é um JWT HS256 de 15 minutos, validado sem consulta ao banco, com `iss`, `aud`, `exp`, `nbf`, `jti` e `typ` obrigatórios e algoritmo fixo (`none` é recusado). O refresh é opaco (256 bits), guardado só como SHA-256, vale 30 dias e é trocado a cada uso.
 - **Reuso de refresh = roubo.** Reapresentar um refresh já trocado, ou duas trocas simultâneas do mesmo token, revoga a família inteira daquele login. Outros aparelhos do mesmo usuário não são afetados.
@@ -51,7 +53,7 @@ Autenticação (`/api/v1/auth`):
 
 - O refresh token fica no `expo-secure-store` (Keychain/Keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, sem backup). O access token fica só em memória.
 - Ao abrir o app com sessão salva, ele não entra sozinho: pede a biometria do aparelho ou a senha. Sem biometria cadastrada no aparelho, só a senha entra.
-- Depois de 5 minutos em segundo plano, o app bloqueia.
+- Depois de 5 minutos em segundo plano, o app bloqueia preservando os alarmes diários enquanto `sessaoSalva` permanece ativa (`deveCancelarAlarmesQuandoDescarregado(sessaoVerificada, sessaoSalva)`); os alarmes só são cancelados no encerramento explícito de sessão ou troca de conta.
 - Fora do `expo start` (build de produção), toda chamada que não for HTTPS é bloqueada.
 - Sair revoga a sessão na API e apaga o refresh e o perfil do aparelho.
 - O campo de senha não usa corretor nem sugestões, e a tela de login limpa a senha após cada tentativa.
@@ -115,3 +117,8 @@ Para os demais integrantes, consultar o [guia de integração](../runbooks/integ
 - **Schemathesis ST401:** um cabeçalho `Authorization` presente mas não Bearer (ex.: `Basic ...`) era tratado como anônimo no modo local. Agora recebe 401 em qualquer modo.
 - **Schemathesis ST108:** o 422 do cadastro devolvia `detail` em texto, fora do contrato. O OpenAPI agora documenta os dois formatos.
 - **Semgrep, Gitleaks e `npm audit`:** sem achados.
+
+## Achados corrigidos nesta revisão (01/12/2026)
+
+- **Schemathesis ST205 (`OPTIONS /api/v1/auth/consentimento`):** `Starlette` respondia `Allow: GET` sem `PUT` em rotas com múltiplos métodos no mesmo caminho; `http_exception_com_allow_completo` em `backend/app/main.py` combina todos os métodos do recurso (`GET, PUT`), e `CORSMiddleware` inclui `"PUT"`.
+- **Schemathesis ST201 (`PUT /api/v1/auth/consentimento`):** coerção booleana implícita do Pydantic aceitava `0`/`1`; `ConsentimentoEntradaDTO` e `ConsentimentoAtualizacaoDTO` usam validação booleana estrita (`StrictBool` / `bool_type`).

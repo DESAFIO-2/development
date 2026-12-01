@@ -23,6 +23,13 @@ não é uma estratégia suficiente de migração a validar em aparelhos já inst
   diários são reconstruídos da conta autenticada. Serializar agenda e cancelamento.
 - Conservar ações sobre IDs somente quando pertencem à conta carregada; não
   implementar novas funcionalidades clínicas ou persistência remota.
+- Em `01/12/2026`, corrigido o ciclo de vida no bloqueio de 5 minutos em segundo
+  plano por meio de `deveCancelarAlarmesQuandoDescarregado(sessaoVerificada, sessaoSalva)`
+  para preservar os alarmes diários enquanto a sessão salva permanece no cofre,
+  cancelando apenas em encerramento real ou troca de CPF.
+- Em `01/12/2026`, implementado registro e revogação versionados de consentimento
+  LGPD (`A05`: `VERSAO_TERMO_LGPD = "2026-12-01-v1"`, timestamps, escopo opcional de IA
+  externa e tela `Perfil`) sem armazenar PII ou texto clínico no banco.
 
 ## Consequências e validação
 

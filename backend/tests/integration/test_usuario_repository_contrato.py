@@ -247,3 +247,32 @@ def test_revogar_familia_so_afeta_a_familia(repo: UsuarioRepositoryPort) -> None
     )
     restante = repo.buscar_sessao_por_hash(c.token_hash)
     assert restante is not None and restante.revogado_em is None
+
+
+def test_registrar_e_revogar_consentimento_lgpd(repo: UsuarioRepositoryPort) -> None:
+    u = _usuario()
+    assert repo.criar(u)
+    aceito = repo.registrar_consentimento(
+        u.id,
+        termo_versao="2026-12-01-v1",
+        consentido_em=AGORA,
+        consentimento_ia=True,
+        revogado_em=None,
+    )
+    assert aceito is not None
+    assert aceito.termo_versao == "2026-12-01-v1"
+    assert aceito.consentido_em == AGORA
+    assert aceito.consentimento_ia is True
+    assert aceito.consentimento_revogado_em is None
+
+    revogado_em = AGORA + timedelta(minutes=5)
+    revogado = repo.registrar_consentimento(
+        u.id,
+        termo_versao="2026-12-01-v1",
+        consentido_em=AGORA,
+        consentimento_ia=False,
+        revogado_em=revogado_em,
+    )
+    assert revogado is not None
+    assert revogado.consentimento_ia is False
+    assert revogado.consentimento_revogado_em == revogado_em

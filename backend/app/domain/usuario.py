@@ -10,6 +10,7 @@ from uuid import UUID
 SENHA_MIN = 8
 # Argon2 aceita qualquer tamanho, mas um teto evita DoS com senhas gigantes.
 SENHA_MAX = 128
+VERSAO_TERMO_LGPD = "2026-12-01-v1"
 
 # Amostra das senhas mais vazadas em listas públicas (NIST SP 800-63B, 5.1.1.2):
 # recusar as óbvias vale mais que exigir símbolo e maiúscula.
@@ -84,6 +85,10 @@ class Usuario:
     criado_em: datetime
     tentativas_falhas: int = 0
     bloqueado_ate: datetime | None = None
+    termo_versao: str | None = None
+    consentido_em: datetime | None = None
+    consentimento_ia: bool = False
+    consentimento_revogado_em: datetime | None = None
 
 
 @dataclass(frozen=True)

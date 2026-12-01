@@ -3,7 +3,13 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.autenticacao import CredenciaisDTO, RefreshDTO
+from app.api.autenticacao import (
+    CadastroDTO,
+    ConsentimentoAtualizacaoDTO,
+    ConsentimentoEntradaDTO,
+    CredenciaisDTO,
+    RefreshDTO,
+)
 from app.api.routes.agents import AgentRequestDTO
 from app.api.routes.multimodal import _MultimodalFormFields
 from app.api.schemas.erro import (
@@ -82,6 +88,9 @@ def test_todo_campo_dos_contratos_esta_na_lista_de_campos_conhecidos() -> None:
         PrescriptionAuditRequestDTO,
         AgentRequestDTO,
         CredenciaisDTO,
+        CadastroDTO,
+        ConsentimentoEntradaDTO,
+        ConsentimentoAtualizacaoDTO,
         RefreshDTO,
         _MultimodalFormFields,
     )

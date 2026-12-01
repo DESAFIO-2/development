@@ -229,3 +229,104 @@ def test_422_do_cadastro_segue_o_contrato() -> None:
     assert schema["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErroDTO"
     }
+
+
+def test_consentimento_lgpd_auditado_no_cadastro_e_atualizacao(client: TestClient) -> None:
+    # Aceite=false no cadastro nunca é gravado como consentimento válido.
+    recusado = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {"versao_termo": "2026-12-01-v1", "aceito": False},
+        },
+    )
+    assert recusado.status_code == 422
+
+    # Sem token não consulta nem altera consentimento.
+    assert client.get("/api/v1/auth/consentimento").status_code == 401
+    assert client.put("/api/v1/auth/consentimento", json={"aceito": True}).status_code == 401
+
+    tokens = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {
+                "versao_termo": "2026-12-01-v1",
+                "aceito": True,
+                "escopo_ia_externa": False,
+            },
+        },
+    ).json()
+    headers = _bearer(tokens["access_token"])
+
+    estado = client.get("/api/v1/auth/consentimento", headers=headers)
+    assert estado.status_code == 200
+    dados = estado.json()
+    assert dados["registrado"] is True
+    assert dados["ativo"] is True
+    assert dados["versao_termo"] == "2026-12-01-v1"
+    assert dados["escopo_ia_externa"] is False
+    assert dados["consentido_em"] is not None
+    assert dados["revogado_em"] is None
+
+    revogado = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": False, "escopo_ia_externa": True},
+    )
+    assert revogado.status_code == 200
+    rev_dados = revogado.json()
+    assert rev_dados["ativo"] is False
+    assert rev_dados["escopo_ia_externa"] is False
+    assert rev_dados["revogado_em"] is not None
+
+    reativado = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": True, "escopo_ia_externa": True},
+    )
+    assert reativado.status_code == 200
+    assert reativado.json()["ativo"] is True
+    assert reativado.json()["escopo_ia_externa"] is True
+    assert reativado.json()["revogado_em"] is None
+
+
+def test_options_consentimento_lista_todos_os_metodos_permitidos(client: TestClient) -> None:
+    # ST205: Starlette devolvia apenas o primeiro Partial Match (Allow: GET) sem PUT.
+    r = client.options("/api/v1/auth/consentimento")
+    assert r.status_code == 405
+    assert r.headers.get("allow") == "GET, PUT"
+
+    preflight = client.options(
+        "/api/v1/auth/consentimento",
+        headers={
+            "Origin": "http://localhost:8081",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert preflight.status_code == 200
+    assert "PUT" in preflight.headers.get("access-control-allow-methods", "")
+
+
+def test_consentimento_rejeita_boolean_permissivo(client: TestClient) -> None:
+    # ST201: 0/1/strings não devem sofrer coerção para boolean no contrato LGPD.
+    r_cadastro = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {"versao_termo": "2026-12-01-v1", "aceito": 1},
+        },
+    )
+    assert r_cadastro.status_code == 422
+
+    tokens = client.post("/api/v1/auth/cadastro", json={"cpf": CPF, "senha": SENHA}).json()
+    headers = _bearer(tokens["access_token"])
+    r_put = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": False, "escopo_ia_externa": 0},
+    )
+    assert r_put.status_code == 422
