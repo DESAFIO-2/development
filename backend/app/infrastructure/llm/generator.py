@@ -179,6 +179,7 @@ class RESTGenerator(GeneratorPort):
     prompt_version: str = PROMPT_VERSION
     skip_input_guardrail: bool = False
     cota: CotaDiaria | None = None
+    provedor_externo: bool = True
 
     @property
     def system_prompt(self) -> str:
@@ -337,6 +338,7 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
         num_ctx: int = 8192,
         num_predict: int = 450,
         think: bool | None = None,
+        provedor_externo: bool = True,
     ) -> None:
         self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
         self.model_name = model_name if model_name is not None else settings.llm_model_name
@@ -346,6 +348,7 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
         self.keep_alive = keep_alive
         self.num_ctx = num_ctx
         self.num_predict = num_predict
+        self.provedor_externo = provedor_externo
         if think is None and self.model_name.lower().startswith("qwen3.5"):
             self.think: bool | None = False
         else:
@@ -417,6 +420,7 @@ def build_generator(
     prompt_version: str = PROMPT_VERSION,
     skip_input_guardrail: bool = False,
     cota_diaria: int | None = None,
+    provedor_externo: bool | None = None,
 ) -> GeneratorPort:
     """`cota_diaria` só vale para o Gemini (pago); None = sem teto (evals e experimentos)."""
     escolhido = (provider or settings.llm_provider).strip().lower()
@@ -437,5 +441,6 @@ def build_generator(
             timeout_seconds=timeout_seconds if timeout_seconds is not None else 120.0,
             prompt_version=prompt_version,
             skip_input_guardrail=skip_input_guardrail,
+            provedor_externo=True if provedor_externo is None else provedor_externo,
         )
     raise ValueError("Provedor deve ser gemini ou ollama; simulação exige --synthetic-smoke")

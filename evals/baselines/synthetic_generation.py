@@ -4,6 +4,8 @@ from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalH
 
 
 class SyntheticSmokeGenerator(GeneratorPort):
+    provedor_externo = False
+
     def generate(
         self,
         question: str,

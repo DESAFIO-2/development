@@ -31,7 +31,7 @@ function RootNavigator() {
   // Respostas tocadas na notificação (no celular ou na pulseira/relógio).
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    configurarAlarmes();
+    configurarAlarmes().catch(() => console.warn('[alarmes] configuração indisponível.'));
     const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
       const { medId, nome } = (resp.notification.request.content.data ?? {}) as { medId?: string; nome?: string };
       if (!medId) return;

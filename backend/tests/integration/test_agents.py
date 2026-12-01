@@ -194,7 +194,8 @@ def test_fifty_items_not_concatenated(client: TestClient) -> None:
 def test_generation_sanitized_and_structured_items_preserved(services: ServiceContainer) -> None:
     generator = RecordingGenerator()
     candidate = graph(services, generator).executar(
-        request("Meu CPF é 123.456.789-00. Quais documentos para SISREG?")
+        request("Meu CPF é 123.456.789-00. Quais documentos para SISREG?"),
+        autorizar_ia_externa=True,
     )
     baseline = graph(services, None).executar(request())
     assert candidate.generation.status == "GERADO"
@@ -218,23 +219,23 @@ def test_unsafe_generation_fallback_and_strict_failure(
     services: ServiceContainer, text: str
 ) -> None:
     orchestrator = graph(services, RecordingGenerator(text))
-    result = orchestrator.executar(request())
+    result = orchestrator.executar(request(), autorizar_ia_externa=True)
     assert result.generation.status == "SAIDA_REJEITADA"
     assert result.generation.fallback_used
     assert result.card.sucesso
     with pytest.raises(GenerationFailure):
-        orchestrator.executar(request(), strict=True)
+        orchestrator.executar(request(), strict=True, autorizar_ia_externa=True)
 
 
 def test_provider_failure_is_visible(services: ServiceContainer) -> None:
     orchestrator = graph(services, RecordingGenerator(error="HTTP_429"))
-    result = orchestrator.executar(request())
+    result = orchestrator.executar(request(), autorizar_ia_externa=True)
     assert result.generation.status == "FALHA_PROVEDOR"
     assert result.generation.error_code == "HTTP_429"
     assert result.generation.latency_ms == 12.5
     assert result.generation.provider == "fixture"
     with pytest.raises(GenerationFailure) as error:
-        orchestrator.executar(request(), strict=True)
+        orchestrator.executar(request(), strict=True, autorizar_ia_externa=True)
     assert not error.value.metadata.fallback_used
 
 
@@ -256,12 +257,14 @@ def test_parallel_workers_join_once_and_request_isolation(services: ServiceConta
         patch.object(orchestrator.auditor, "executar_com_evidencias", side_effect=audit),
         patch.object(orchestrator.retriever, "search", side_effect=search),
     ):
-        result = orchestrator.executar(request("Documentos para SISREG?"))
+        result = orchestrator.executar(
+            request("Documentos para SISREG?"), autorizar_ia_externa=True
+        )
     assert sum(t.agent == "sintetizador_cidadao" for t in result.agent_trace) == 1
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(
             pool.map(
-                orchestrator.executar,
+                lambda req: orchestrator.executar(req, autorizar_ia_externa=True),
                 [request(), AgentRequest(pergunta_adicional="Documentos para SISREG?")],
             )
         )
@@ -281,7 +284,9 @@ def test_valid_id_with_wrong_title_or_page_is_rejected(services: ServiceContaine
         f"Consulte a UBS. [Fonte: {hit.chunk_id} | {hit.document_title}, p. 9999]",
         f"Consulte a UBS. [Fonte: {hit.chunk_id} | Outro documento, p. {hit.page_number}]",
     ):
-        result = graph(services, RecordingGenerator(text)).executar(request())
+        result = graph(services, RecordingGenerator(text)).executar(
+            request(), autorizar_ia_externa=True
+        )
         assert result.generation.status == "SAIDA_REJEITADA"
         assert result.card.itens_auditados == baseline.card.itens_auditados
 
@@ -292,7 +297,9 @@ def test_no_normative_evidence_does_not_generate_from_medication(
     generator = RecordingGenerator()
     orchestrator = graph(services, generator)
     with patch.object(orchestrator.retriever, "search", return_value=[]):
-        result = orchestrator.executar(request("Pergunta administrativa sem evidência"))
+        result = orchestrator.executar(
+            request("Pergunta administrativa sem evidência"), autorizar_ia_externa=True
+        )
     assert not generator.calls
     assert result.generation.status == "ABSTENCAO"
     assert "Não localizamos" in (result.resposta_adicional or "")
@@ -354,7 +361,7 @@ def test_context_budget_and_metadata(services: ServiceContainer) -> None:
 def test_provider_exception_preserves_failure_and_no_secret(services: ServiceContainer) -> None:
     generator = RecordingGenerator()
     with patch.object(generator, "generate", side_effect=TimeoutError("segredo")):
-        result = graph(services, generator).executar(request())
+        result = graph(services, generator).executar(request(), autorizar_ia_externa=True)
     assert result.generation.status == "FALHA_PROVEDOR"
     assert result.generation.latency_ms >= 0
     assert "segredo" not in result.model_dump_json()
@@ -619,7 +626,8 @@ def test_question_focuses_generator_context_on_normative_hits(
                 "regiao_administrativa": "Asa Sul",
                 "pergunta_adicional": "Quais documentos preciso para o Ecocardiograma?",
             }
-        )
+        ),
+        autorizar_ia_externa=True,
     )
     assert result.generation.status == "GERADO"
     assert result.generation.prompt_version == PROMPT_VERSION_AGENTS
@@ -630,7 +638,7 @@ def test_question_focuses_generator_context_on_normative_hits(
 def test_item_only_generation_keeps_card_deterministic(services: ServiceContainer) -> None:
     baseline = graph(services, None).executar(request())
     generator = RecordingGenerator("Presença documental confirmada nos anexos oficiais.")
-    generated = graph(services, generator).executar(request())
+    generated = graph(services, generator).executar(request(), autorizar_ia_externa=True)
     assert baseline.generation.prompt_version is None
     assert generated.generation.status == "GERADO"
     assert generated.generation.prompt_version == PROMPT_VERSION_AGENTS
@@ -688,7 +696,8 @@ def test_location_only_question_focuses_context_while_preserving_citations(
                 "regiao_administrativa": "Ceilândia",
                 "pergunta_adicional": "Onde fica a farmácia de alto custo em Ceilândia?",
             }
-        )
+        ),
+        autorizar_ia_externa=True,
     )
     assert result.generation.status == "GERADO"
     assert result.generation.context_chunk_ids == ["CHK-COMP-CEAF-002"]
@@ -702,6 +711,24 @@ def test_location_only_question_focuses_context_while_preserving_citations(
                 "regiao_administrativa": "Ceilândia",
                 "pergunta_adicional": "Onde fica e quais documentos levo para o alto custo?",
             }
-        )
+        ),
+        autorizar_ia_externa=True,
     )
     assert len(mixed.generation.context_chunk_ids) > 1
+
+
+def test_sem_autorizacao_externa_strict_falha_e_nao_chama_gerador(
+    services: ServiceContainer,
+) -> None:
+    generator = RecordingGenerator()
+    orchestrator = graph(services, generator)
+
+    deterministico = orchestrator.executar(request("Documentos para SISREG?"))
+    assert deterministico.generation.status == "DETERMINISTICO"
+    assert generator.calls == []
+
+    with pytest.raises(GenerationFailure) as exc:
+        orchestrator.executar(request("Documentos para SISREG?"), strict=True)
+    assert exc.value.metadata.status == "FALHA_PROVEDOR"
+    assert exc.value.metadata.error_code == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+    assert generator.calls == []

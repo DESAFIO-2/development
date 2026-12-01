@@ -73,6 +73,8 @@ def _decodificar_audio_16k_mono(conteudo: bytes) -> tuple[Any, float] | None:
 class FasterWhisperTranscriberAdapter(AudioTranscriberPort):
     """Transcrição local em CPU via faster-whisper (extra opcional `stt`)."""
 
+    provedor_externo: bool = False
+
     def __init__(
         self,
         *,
@@ -271,11 +273,13 @@ class WhisperHTTPTranscriberAdapter(AudioTranscriberPort):
         model_name: str = "whisper-1",
         timeout_seconds: float = 30.0,
         language: str = "pt",
+        provedor_externo: bool = True,
     ) -> None:
         self.base_url = _validar_base_url(base_url)
         self.model_name = model_name
         self.timeout_seconds = timeout_seconds
         self.language = language
+        self.provedor_externo = provedor_externo
 
     def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
         inicio = time.perf_counter()
@@ -354,6 +358,7 @@ def build_audio_transcriber(
     base_url: str,
     timeout_seconds: float,
     permitir_download: bool = True,
+    provedor_externo: bool | None = None,
 ) -> AudioTranscriberPort | None:
     """Constrói adaptador STT explícito; padrão `disabled` retorna None sem downloads.
 
@@ -371,5 +376,6 @@ def build_audio_transcriber(
             base_url=base_url,
             model_name=model_name,
             timeout_seconds=timeout_seconds,
+            provedor_externo=True if provedor_externo is None else provedor_externo,
         )
     raise ValueError(f"Provedor STT inválido: {provider}")

@@ -206,10 +206,10 @@ demo-agents:
 	cd backend && uv run python -m app.agents.demo
 
 semana4-pilot:
-	uv run --project backend python evals/runners/semana4_comparativo.py --pilot --run-dir "$(S4_PILOT_DIR)" --models $(S4_MODELS)
+	uv run --project backend python evals/runners/semana4_comparativo.py --pilot --autorizar-ia-externa --run-dir "$(S4_PILOT_DIR)" --models $(S4_MODELS)
 
 semana4-compare:
-	uv run --project backend python evals/runners/semana4_comparativo.py --run-dir "$(S4_RUN_DIR)" --models $(S4_MODELS)
+	uv run --project backend python evals/runners/semana4_comparativo.py --autorizar-ia-externa --run-dir "$(S4_RUN_DIR)" --models $(S4_MODELS)
 
 semana4-eval:
 	uv run --project evals python evals/runners/semana4_avaliacao.py --resultado "$(S4_RESULTADO)" --eval-dir "$(S4_EVAL_DIR)" --evaluator-model "$(S4_EVAL_MODEL)" --embedding-model "$(EMBED_MODEL)" $(if $(S4_EVAL_MODELS),--models $(S4_EVAL_MODELS),)

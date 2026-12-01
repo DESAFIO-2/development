@@ -229,3 +229,474 @@ def test_422_do_cadastro_segue_o_contrato() -> None:
     assert schema["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErroDTO"
     }
+
+
+def test_consentimento_lgpd_auditado_no_cadastro_e_atualizacao(client: TestClient) -> None:
+    # Aceite=false no cadastro nunca é gravado como consentimento válido.
+    recusado = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {"versao_termo": "2026-12-01-v1", "aceito": False},
+        },
+    )
+    assert recusado.status_code == 422
+
+    # Sem token não consulta nem altera consentimento.
+    assert client.get("/api/v1/auth/consentimento").status_code == 401
+    assert client.put("/api/v1/auth/consentimento", json={"aceito": True}).status_code == 401
+
+    tokens = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {
+                "versao_termo": "2026-12-01-v1",
+                "aceito": True,
+                "escopo_ia_externa": False,
+            },
+        },
+    ).json()
+    headers = _bearer(tokens["access_token"])
+
+    estado = client.get("/api/v1/auth/consentimento", headers=headers)
+    assert estado.status_code == 200
+    dados = estado.json()
+    assert dados["registrado"] is True
+    assert dados["ativo"] is True
+    assert dados["versao_termo"] == "2026-12-01-v1"
+    assert dados["escopo_ia_externa"] is False
+    assert dados["consentido_em"] is not None
+    assert dados["revogado_em"] is None
+
+    revogado = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": False, "escopo_ia_externa": True},
+    )
+    assert revogado.status_code == 200
+    rev_dados = revogado.json()
+    assert rev_dados["ativo"] is False
+    assert rev_dados["escopo_ia_externa"] is False
+    assert rev_dados["revogado_em"] is not None
+
+    reativado = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": True, "escopo_ia_externa": True},
+    )
+    assert reativado.status_code == 200
+    assert reativado.json()["ativo"] is True
+    assert reativado.json()["escopo_ia_externa"] is True
+    assert reativado.json()["revogado_em"] is None
+
+
+def test_options_consentimento_lista_todos_os_metodos_permitidos(client: TestClient) -> None:
+    # ST205: Starlette devolvia apenas o primeiro Partial Match (Allow: GET) sem PUT.
+    r = client.options("/api/v1/auth/consentimento")
+    assert r.status_code == 405
+    assert r.headers.get("allow") == "GET, PUT"
+
+    preflight = client.options(
+        "/api/v1/auth/consentimento",
+        headers={
+            "Origin": "http://localhost:8081",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert preflight.status_code == 200
+    assert "PUT" in preflight.headers.get("access-control-allow-methods", "")
+
+
+def test_consentimento_rejeita_boolean_permissivo(client: TestClient) -> None:
+    # ST201: 0/1/strings não devem sofrer coerção para boolean no contrato LGPD.
+    r_cadastro = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": CPF,
+            "senha": SENHA,
+            "consentimento": {"versao_termo": "2026-12-01-v1", "aceito": 1},
+        },
+    )
+    assert r_cadastro.status_code == 422
+
+    tokens = client.post("/api/v1/auth/cadastro", json={"cpf": CPF, "senha": SENHA}).json()
+    headers = _bearer(tokens["access_token"])
+    r_put = client.put(
+        "/api/v1/auth/consentimento",
+        headers=headers,
+        json={"versao_termo": "2026-12-01-v1", "aceito": False, "escopo_ia_externa": 0},
+    )
+    assert r_put.status_code == 422
+
+
+def _wav_minimo() -> bytes:
+    import io
+    import struct
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16_000)
+        wf.writeframes(struct.pack("<h", 0) * 8_000)
+    return buf.getvalue()
+
+
+def _pdf_digital_minimo(texto: str) -> bytes:
+    import io
+
+    escapado = texto.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = f"BT\n/F1 11 Tf\n50 760 Td\n({escapado}) Tj\nET".encode("cp1252", errors="replace")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        (
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n"
+        ),
+        (
+            b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
+            b"/Encoding /WinAnsiEncoding >> endobj\n"
+        ),
+        f"5 0 obj << /Length {len(stream)} >>\nstream\n".encode("ascii")
+        + stream
+        + b"\nendstream\nendobj\n",
+    ]
+    buf = io.BytesIO()
+    buf.write(b"%PDF-1.4\n")
+    offs = [0]
+    for obj in objs:
+        offs.append(buf.tell())
+        buf.write(obj)
+    xref = buf.tell()
+    buf.write(f"xref\n0 {len(offs)}\n".encode("ascii"))
+    buf.write(b"0000000000 65535 f \n")
+    for off in offs[1:]:
+        buf.write(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.write(
+        f"trailer << /Size {len(offs)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii")
+    )
+    return buf.getvalue()
+
+
+def test_f01_consentimento_ia_externa_bloqueia_e_libera_spies_por_requisicao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prova zero chamadas a gerador/transcritor externos sem termo vigente e opt-in ativo."""
+    from dataclasses import replace
+
+    from app.application.multimodal import AudioTranscriberPort, AudioTranscriptionDTO
+    from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+    from app.container import (
+        ServiceContainer,
+        build_multimodal_use_case,
+        build_orchestrator,
+        get_services,
+        set_services,
+    )
+    from app.container import build_services as construir_base
+    from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS
+
+    # Espiões sem atributo `provedor_externo`: adaptador desconhecido falha fechado (True).
+    class _SpyGeradorDesconhecido(GeneratorPort):
+        prompt_version = PROMPT_VERSION_AGENTS
+
+        def __init__(self) -> None:
+            self.chamadas = 0
+
+        def generate(
+            self,
+            question: str,
+            evidences: tuple[RetrievalHitDTO, ...] = (),
+            *,
+            rag_mode: bool | None = None,
+        ) -> GenerationResultDTO:
+            self.chamadas += 1
+            return GenerationResultDTO(
+                text="Consulte os trechos oficiais no roteiro.",
+                provider="spy_cloud",
+                model_name="spy-model",
+                grounded=True,
+                latency_ms=2.0,
+            )
+
+    class _SpyTranscritorDesconhecido(AudioTranscriberPort):
+        def __init__(self) -> None:
+            self.chamadas = 0
+
+        def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
+            self.chamadas += 1
+            return AudioTranscriptionDTO(
+                text="Quais documentos preciso para o Ecocardiograma?",
+                language="pt",
+                duration_seconds=1.0,
+                provider="spy_stt",
+                model_name="spy-stt",
+                latency_ms=1.5,
+            )
+
+    base: ServiceContainer = get_services() or construir_base()
+    spy_gen = _SpyGeradorDesconhecido()
+    spy_stt = _SpyTranscritorDesconhecido()
+    orch = build_orchestrator(base, spy_gen)
+    uc = build_multimodal_use_case(base, orchestrator=orch, audio_transcriber=spy_stt)
+    patched = ServiceContainer(
+        medication_repo=base.medication_repo,
+        chunk_repo=base.chunk_repo,
+        evidence_chunk_repo=base.evidence_chunk_repo,
+        tabular_matcher=base.tabular_matcher,
+        hybrid_retriever=base.hybrid_retriever,
+        guardrail=base.guardrail,
+        audit_use_case=base.audit_use_case,
+        agents=orch,
+        public_context=base.public_context,
+        pdf_extractor=base.pdf_extractor,
+        audio_transcriber=spy_stt,
+        multimodal_use_case=uc,
+        pharmacy_stock_repo=base.pharmacy_stock_repo,
+    )
+    set_services(patched)
+    try:
+        pergunta = {"pergunta_adicional": "Quais documentos preciso para o Ecocardiograma?"}
+        wav = _wav_minimo()
+        pdf_ok = _pdf_digital_minimo("1. Losartana 50 mg - Uso oral")
+
+        # 1. Acesso anônimo no modo local nunca dispara chamada externa.
+        anon = client.post("/api/v1/agents/orchestrate", json=pergunta)
+        assert anon.status_code == 200 and anon.json()["generation"]["status"] == "DETERMINISTICO"
+        anon_stt = client.post(
+            "/api/v1/agents/multimodal",
+            files={"audio_file": ("a.wav", wav, "audio/wav")},
+        )
+        assert anon_stt.status_code == 200
+        assert anon_stt.json()["sucesso"] is False
+        assert anon_stt.json()["motivo_falha_ou_bloqueio"] == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+        assert spy_gen.chamadas == 0 and spy_stt.chamadas == 0
+
+        # 2. Token inválido falha com 401 e zero chamadas externas.
+        invalido = client.post(
+            "/api/v1/agents/orchestrate",
+            headers=_bearer("token.invalido.aqui"),
+            json=pergunta,
+        )
+        assert invalido.status_code == 401
+        assert spy_gen.chamadas == 0 and spy_stt.chamadas == 0
+
+        # 3. Cadastro sem consentimento (ausente): zero chamadas em texto, PDF e voz.
+        t_sem = client.post("/api/v1/auth/cadastro", json={"cpf": CPF, "senha": SENHA}).json()
+        h_sem = _bearer(t_sem["access_token"])
+        assert (
+            client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).json()[
+                "generation"
+            ]["status"]
+            == "DETERMINISTICO"
+        )
+        assert (
+            client.post(
+                "/api/v1/agents/multimodal",
+                headers=h_sem,
+                files={"pdf_file": ("r.pdf", pdf_ok, "application/pdf")},
+                data={"pergunta_adicional": "Onde retiro losartana?"},
+            ).json()["resultado_agentes"]["generation"]["status"]
+            == "DETERMINISTICO"
+        )
+        # Entrada mista (PDF + áudio): não ignora áudio silenciosamente, bloqueia explícito.
+        misto_bloqueado = client.post(
+            "/api/v1/agents/multimodal",
+            headers=h_sem,
+            files={
+                "pdf_file": ("r.pdf", pdf_ok, "application/pdf"),
+                "audio_file": ("a.wav", wav, "audio/wav"),
+            },
+        )
+        assert misto_bloqueado.status_code == 200
+        assert misto_bloqueado.json()["sucesso"] is False
+        assert (
+            misto_bloqueado.json()["motivo_falha_ou_bloqueio"]
+            == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+        )
+        assert spy_gen.chamadas == 0 and spy_stt.chamadas == 0
+
+        # 4. Termo não vigente é rejeitado em POST /cadastro e PUT /consentimento.
+        assert (
+            client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": CPF_SEM_CONTA,
+                    "senha": SENHA,
+                    "consentimento": {
+                        "versao_termo": "2025-01-01-v0",
+                        "aceito": True,
+                        "escopo_ia_externa": True,
+                    },
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                "/api/v1/auth/consentimento",
+                headers=h_sem,
+                json={"versao_termo": "2099-01-01-v9", "aceito": True, "escopo_ia_externa": True},
+            ).status_code
+            == 422
+        )
+
+        # Usuário A aceita com opt-in True; Usuário B aceita com escopo_ia_externa=False.
+        assert (
+            client.put(
+                "/api/v1/auth/consentimento",
+                headers=h_sem,
+                json={
+                    "versao_termo": "2026-12-01-v1",
+                    "aceito": True,
+                    "escopo_ia_externa": True,
+                },
+            ).status_code
+            == 200
+        )
+        t_b = client.post(
+            "/api/v1/auth/cadastro",
+            json={
+                "cpf": CPF_SEM_CONTA,
+                "senha": SENHA,
+                "consentimento": {
+                    "versao_termo": "2026-12-01-v1",
+                    "aceito": True,
+                    "escopo_ia_externa": False,
+                },
+            },
+        ).json()
+        h_b = _bearer(t_b["access_token"])
+
+        # 5. Usuários A/B intercalados na mesma instância: B bloqueado (0), A autorizado (executa).
+        assert (
+            client.post("/api/v1/agents/orchestrate", headers=h_b, json=pergunta).json()[
+                "generation"
+            ]["status"]
+            == "DETERMINISTICO"
+        )
+        assert spy_gen.chamadas == 0
+
+        resp_a = client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).json()
+        assert resp_a["generation"]["status"] == "GERADO"
+        assert spy_gen.chamadas == 1
+
+        resp_a_pdf = client.post(
+            "/api/v1/agents/multimodal",
+            headers=h_sem,
+            files={"pdf_file": ("r.pdf", pdf_ok, "application/pdf")},
+            data={"pergunta_adicional": "Quais documentos preciso para o Ecocardiograma?"},
+        ).json()
+        assert resp_a_pdf["resultado_agentes"]["generation"]["status"] == "GERADO"
+        assert spy_gen.chamadas == 2
+
+        resp_a_stt = client.post(
+            "/api/v1/agents/multimodal",
+            headers=h_sem,
+            files={"audio_file": ("a.wav", wav, "audio/wav")},
+        ).json()
+        assert resp_a_stt["sucesso"] is True
+        assert resp_a_stt["resultado_agentes"]["generation"]["status"] == "GERADO"
+        assert spy_stt.chamadas == 1
+        assert spy_gen.chamadas == 3
+
+        assert (
+            client.post("/api/v1/agents/orchestrate", headers=h_b, json=pergunta).json()[
+                "generation"
+            ]["status"]
+            == "DETERMINISTICO"
+        )
+        assert spy_gen.chamadas == 3 and spy_stt.chamadas == 1
+
+        # 6. Revogação bloqueia imediatamente chamadas futuras do Usuário A.
+        rev = client.put(
+            "/api/v1/auth/consentimento",
+            headers=h_sem,
+            json={"versao_termo": "2026-12-01-v1", "aceito": False, "escopo_ia_externa": True},
+        )
+        assert rev.status_code == 200 and rev.json()["ativo"] is False
+        assert (
+            client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).json()[
+                "generation"
+            ]["status"]
+            == "DETERMINISTICO"
+        )
+        stt_rev = client.post(
+            "/api/v1/agents/multimodal",
+            headers=h_sem,
+            files={"audio_file": ("a.wav", wav, "audio/wav")},
+        ).json()
+        assert stt_rev["motivo_falha_ou_bloqueio"] == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+        assert spy_gen.chamadas == 3 and spy_stt.chamadas == 1
+
+        # 7. Versão antiga no banco: GET mostra termo_vigente=False e bloqueia IA,
+        # mantendo a revogação disponível.
+        servico = mod_auth.obter_servico()
+        uid_a = servico.validar_access(t_sem["access_token"])
+        repo = servico.repo
+        atual_a = repo.buscar_por_id(uid_a)
+        assert atual_a is not None
+        repo.registrar_consentimento(
+            uid_a,
+            termo_versao="2025-01-01-v0",
+            consentido_em=atual_a.criado_em,
+            consentimento_ia=True,
+            revogado_em=None,
+        )
+        estado_antigo = client.get("/api/v1/auth/consentimento", headers=h_sem).json()
+        assert estado_antigo["registrado"] is True
+        assert estado_antigo["termo_vigente"] is False
+        assert estado_antigo["ativo"] is False
+        assert estado_antigo["escopo_ia_externa"] is False
+        assert (
+            client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).json()[
+                "generation"
+            ]["status"]
+            == "DETERMINISTICO"
+        )
+        assert spy_gen.chamadas == 3
+        assert (
+            client.put(
+                "/api/v1/auth/consentimento",
+                headers=h_sem,
+                json={"versao_termo": "2025-01-01-v0", "aceito": False, "escopo_ia_externa": False},
+            ).status_code
+            == 200
+        )
+
+        # 8. Falha do repositório ao ler consentimento falha fechado (0 chamadas).
+        def falha_db(_uid: object) -> None:
+            raise RuntimeError("banco indisponível")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(repo, "buscar_por_id", falha_db)
+            assert (
+                client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).json()[
+                    "generation"
+                ]["status"]
+                == "DETERMINISTICO"
+            )
+            stt_db = client.post(
+                "/api/v1/agents/multimodal",
+                headers=h_sem,
+                files={"audio_file": ("a.wav", wav, "audio/wav")},
+            ).json()
+            assert stt_db["motivo_falha_ou_bloqueio"] == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+            assert spy_gen.chamadas == 3 and spy_stt.chamadas == 1
+
+        # 9. Conta removida com JWT sintaticamente válido recebe 401 e 0 chamadas.
+        assert replace(atual_a).id == uid_a
+        if hasattr(repo, "_usuarios"):
+            repo._usuarios.pop(uid_a, None)
+            assert (
+                client.post("/api/v1/agents/orchestrate", headers=h_sem, json=pergunta).status_code
+                == 401
+            )
+            assert spy_gen.chamadas == 3
+    finally:
+        set_services(base)

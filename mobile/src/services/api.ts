@@ -388,11 +388,30 @@ async function requestJson<T>(
   }
 }
 
+export const VERSAO_TERMO_LGPD = '2026-12-01-v1';
+
 export interface TokensDTO {
   access_token: string;
   refresh_token: string;
   token_type: 'bearer';
   expires_in: number;
+}
+
+export interface ConsentimentoEntradaDTO {
+  versao_termo: string;
+  aceito: boolean;
+  escopo_ia_externa?: boolean;
+}
+
+export interface ConsentimentoEstadoDTO {
+  versao_ativa: string;
+  registrado: boolean;
+  termo_vigente?: boolean;
+  ativo: boolean;
+  versao_termo: string | null;
+  consentido_em: string | null;
+  escopo_ia_externa: boolean;
+  revogado_em: string | null;
 }
 
 const SEM_TOKEN = { autenticar: false };
@@ -405,8 +424,39 @@ function postJson(body: unknown): RequestInit {
   };
 }
 
-export function cadastrarConta(cpf: string, senha: string, baseUrl?: string): Promise<TokensDTO> {
-  return requestJson<TokensDTO>('/api/v1/auth/cadastro', postJson({ cpf, senha }), baseUrl, 20000, SEM_TOKEN);
+export function cadastrarConta(
+  cpf: string,
+  senha: string,
+  consentimento?: ConsentimentoEntradaDTO,
+  baseUrl?: string
+): Promise<TokensDTO> {
+  return requestJson<TokensDTO>(
+    '/api/v1/auth/cadastro',
+    postJson({ cpf, senha, ...(consentimento ? { consentimento } : {}) }),
+    baseUrl,
+    20000,
+    SEM_TOKEN
+  );
+}
+
+export function consultarConsentimento(baseUrl?: string): Promise<ConsentimentoEstadoDTO> {
+  return requestJson<ConsentimentoEstadoDTO>('/api/v1/auth/consentimento', { method: 'GET' }, baseUrl, 15000);
+}
+
+export function atualizarConsentimento(
+  payload: ConsentimentoEntradaDTO,
+  baseUrl?: string
+): Promise<ConsentimentoEstadoDTO> {
+  return requestJson<ConsentimentoEstadoDTO>(
+    '/api/v1/auth/consentimento',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    baseUrl,
+    15000
+  );
 }
 
 export function entrarConta(cpf: string, senha: string, baseUrl?: string): Promise<TokensDTO> {

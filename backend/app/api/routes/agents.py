@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
 from pydantic import ConfigDict, Field, model_validator
 
-from app.api.autenticacao import ROTA_COM_LOGIN
+from app.api.autenticacao import consentimento_ia_externa_ativo, exigir_usuario
 from app.api.schemas.erro import ROTA_PROTEGIDA
 from app.api.schemas.prescription_request import (
     PADRAO_UM_VISIVEL,
@@ -51,7 +54,13 @@ class AgentRequestDTO(PrescriptionAuditRequestDTO):
     "/orchestrate",
     response_model=AgentResponse,
     responses=ROTA_PROTEGIDA,
-    dependencies=ROTA_COM_LOGIN,
 )
-def orchestrate(payload: AgentRequestDTO) -> AgentResponse:
-    return get_services().agents.executar(AgentRequest.model_validate(payload.model_dump()))
+def orchestrate(
+    payload: AgentRequestDTO,
+    usuario_id: Annotated[UUID | None, Depends(exigir_usuario)],
+) -> AgentResponse:
+    autorizado = consentimento_ia_externa_ativo(usuario_id)
+    return get_services().agents.executar(
+        AgentRequest.model_validate(payload.model_dump()),
+        autorizar_ia_externa=autorizado,
+    )

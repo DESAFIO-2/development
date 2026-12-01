@@ -7,6 +7,7 @@ import { BackHeader } from '@/components/layout/app-header';
 import { Icon } from '@/components/ui/icon';
 import { Button, Card, LinearGradient } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
+import { VERSAO_TERMO_LGPD } from '@/services/api';
 import { useApp } from '@/state/app-state';
 import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
@@ -47,7 +48,38 @@ function Preferencia({ icon, label, value, onChange }: { icon: string; label: st
 
 export default function Perfil() {
   const insets = useSafeAreaInsets();
-  const { usuario, sair, apagarMeusDados } = useApp();
+  const { usuario, sair, apagarMeusDados, atualizarConsentimentoConta, toast } = useApp();
+  const [salvandoConsent, setSalvandoConsent] = useState(false);
+
+  const consent = usuario?.consentimento;
+  const consentAtivo = Boolean(consent && !consent.revogadoEmUtc);
+
+  function confirmarRevogar() {
+    Alert.alert(
+      'Revogar consentimento LGPD?',
+      'A conta registrará a revogação na API. Seus dados locais permanecem cifrados até você apagá-los.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Revogar',
+          style: 'destructive',
+          onPress: async () => {
+            setSalvandoConsent(true);
+            const res = await atualizarConsentimentoConta({ aceito: false, escopoIaExterna: false });
+            setSalvandoConsent(false);
+            toast(res.ok ? 'Consentimento revogado.' : res.erro, res.ok ? 'verified_user' : 'error');
+          },
+        },
+      ],
+    );
+  }
+
+  async function reativarConsentimento(escopoIa: boolean) {
+    setSalvandoConsent(true);
+    const res = await atualizarConsentimentoConta({ aceito: true, escopoIaExterna: escopoIa });
+    setSalvandoConsent(false);
+    toast(res.ok ? 'Consentimento atualizado.' : res.erro, res.ok ? 'verified_user' : 'error');
+  }
 
   function confirmarApagar() {
     Alert.alert(
@@ -119,6 +151,46 @@ export default function Perfil() {
           </Txt>
           <Icon name="chevron_right" size={22} color="on-surface-variant" />
         </Pressable>
+
+        <Card className="gap-2 px-4 py-3">
+          <Txt v="label-md" upper className="text-on-surface-variant">
+            Privacidade e consentimento LGPD (A05)
+          </Txt>
+          <Txt v="body-sm" className="text-on-surface">
+            {consentAtivo
+              ? `Aceito na versão ${consent?.versaoTermo ?? VERSAO_TERMO_LGPD}${consent?.aceitoEmUtc ? ` (${consent.aceitoEmUtc.slice(0, 10)})` : ''}.`
+              : consent?.revogadoEmUtc
+                ? `Revogado em ${consent.revogadoEmUtc.slice(0, 10)} (versão ${consent.versaoTermo}).`
+                : 'Sem registro de consentimento salvo para esta conta.'}
+          </Txt>
+          <Preferencia
+            icon="auto_awesome"
+            label="Autorizar IA externa opcional"
+            value={Boolean(consentAtivo && consent?.escopoIaExterna)}
+            onChange={(v) => reativarConsentimento(v)}
+          />
+          {consentAtivo ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={salvandoConsent}
+              onPress={confirmarRevogar}
+              className="items-start py-1">
+              <Txt v="label-md" className="text-error underline">
+                Revogar consentimento LGPD
+              </Txt>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              disabled={salvandoConsent}
+              onPress={() => reativarConsentimento(false)}
+              className="items-start py-1">
+              <Txt v="label-md" className="text-primary underline">
+                Registrar aceite LGPD ({VERSAO_TERMO_LGPD})
+              </Txt>
+            </Pressable>
+          )}
+        </Card>
 
         <Button label="Sair da conta" icon="logout" variant="white" iconColor="error" style={shadow.sm} onPress={sair} />
         <Pressable accessibilityRole="button" onPress={confirmarApagar} className="items-center py-2">

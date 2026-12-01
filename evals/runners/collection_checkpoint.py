@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import asdict
 from pathlib import Path
 
-from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+from app.application.ports import (
+    GenerationResultDTO,
+    GeneratorPort,
+    RetrievalHitDTO,
+    adaptador_usa_terceiro_externo,
+)
 from evals.runners.artifacts import atomic_json, digest, read_json
 
 
@@ -14,6 +19,10 @@ class CheckpointGenerator(GeneratorPort):
         self.generator = generator
         self.directory = directory
         self.case_id = "single"
+
+    @property
+    def provedor_externo(self) -> bool:  # type: ignore[override]
+        return adaptador_usa_terceiro_externo(self.generator)
 
     def generate(
         self,

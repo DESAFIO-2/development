@@ -18,13 +18,21 @@ from app.domain.usuario import SessaoRefresh, Usuario
 # novos comandos `IF NOT EXISTS`/`ALTER ... IF NOT EXISTS` aqui.
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS usuarios (
-    id                uuid PRIMARY KEY,
-    cpf_hmac          bytea NOT NULL UNIQUE,
-    senha_hash        text NOT NULL,
-    criado_em         timestamptz NOT NULL,
-    tentativas_falhas integer NOT NULL DEFAULT 0,
-    bloqueado_ate     timestamptz
+    id                      uuid PRIMARY KEY,
+    cpf_hmac                bytea NOT NULL UNIQUE,
+    senha_hash              text NOT NULL,
+    criado_em               timestamptz NOT NULL,
+    tentativas_falhas       integer NOT NULL DEFAULT 0,
+    bloqueado_ate           timestamptz,
+    termo_versao            text,
+    consentido_em           timestamptz,
+    consentimento_ia        boolean NOT NULL DEFAULT false,
+    consentimento_revogado_em timestamptz
 );
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS termo_versao text;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS consentido_em timestamptz;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS consentimento_ia boolean NOT NULL DEFAULT false;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS consentimento_revogado_em timestamptz;
 CREATE TABLE IF NOT EXISTS sessoes_refresh (
     id          uuid PRIMARY KEY,
     usuario_id  uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -48,6 +56,10 @@ def _usuario(linha: dict[str, Any] | None) -> Usuario | None:
         criado_em=linha["criado_em"],
         tentativas_falhas=linha["tentativas_falhas"],
         bloqueado_ate=linha["bloqueado_ate"],
+        termo_versao=linha.get("termo_versao"),
+        consentido_em=linha.get("consentido_em"),
+        consentimento_ia=bool(linha.get("consentimento_ia", False)),
+        consentimento_revogado_em=linha.get("consentimento_revogado_em"),
     )
 
 
@@ -100,9 +112,20 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
     def criar(self, usuario: Usuario) -> bool:
         return (
             self._executar(
-                "INSERT INTO usuarios (id, cpf_hmac, senha_hash, criado_em) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (cpf_hmac) DO NOTHING",
-                (usuario.id, usuario.cpf_hmac, usuario.senha_hash, usuario.criado_em),
+                "INSERT INTO usuarios "
+                "(id, cpf_hmac, senha_hash, criado_em, termo_versao, consentido_em, "
+                "consentimento_ia, consentimento_revogado_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (cpf_hmac) DO NOTHING",
+                (
+                    usuario.id,
+                    usuario.cpf_hmac,
+                    usuario.senha_hash,
+                    usuario.criado_em,
+                    usuario.termo_versao,
+                    usuario.consentido_em,
+                    usuario.consentimento_ia,
+                    usuario.consentimento_revogado_em,
+                ),
             )
             == 1
         )
@@ -129,6 +152,24 @@ class PostgresUsuarioRepository(UsuarioRepositoryPort):
     def atualizar_senha_hash(self, usuario_id: UUID, senha_hash: str) -> None:
         self._executar(
             "UPDATE usuarios SET senha_hash = %s WHERE id = %s", (senha_hash, usuario_id)
+        )
+
+    def registrar_consentimento(
+        self,
+        usuario_id: UUID,
+        *,
+        termo_versao: str | None,
+        consentido_em: datetime | None,
+        consentimento_ia: bool,
+        revogado_em: datetime | None,
+    ) -> Usuario | None:
+        return _usuario(
+            self._um(
+                "UPDATE usuarios SET termo_versao = %s, consentido_em = %s, "
+                "consentimento_ia = %s, consentimento_revogado_em = %s "
+                "WHERE id = %s RETURNING *",
+                (termo_versao, consentido_em, consentimento_ia, revogado_em, usuario_id),
+            )
         )
 
     def salvar_sessao(self, sessao: SessaoRefresh) -> None:
@@ -259,6 +300,29 @@ class MemoriaUsuarioRepository(UsuarioRepositoryPort):
             u = self._usuarios.get(usuario_id)
             if u is not None:
                 self._usuarios[usuario_id] = replace(u, senha_hash=senha_hash)
+
+    def registrar_consentimento(
+        self,
+        usuario_id: UUID,
+        *,
+        termo_versao: str | None,
+        consentido_em: datetime | None,
+        consentimento_ia: bool,
+        revogado_em: datetime | None,
+    ) -> Usuario | None:
+        with self._lock:
+            u = self._usuarios.get(usuario_id)
+            if u is None:
+                return None
+            atualizado = replace(
+                u,
+                termo_versao=termo_versao,
+                consentido_em=consentido_em,
+                consentimento_ia=consentimento_ia,
+                consentimento_revogado_em=revogado_em,
+            )
+            self._usuarios[usuario_id] = atualizado
+            return atualizado
 
     def salvar_sessao(self, sessao: SessaoRefresh) -> None:
         with self._lock:

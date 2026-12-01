@@ -14,14 +14,30 @@ import { Platform } from 'react-native';
 export const CATEGORIA_DOSE = 'dose';
 export const ACAO_TOMEI = 'tomei';
 export const ACAO_ADIAR = 'adiar';
-const CANAL_ANDROID = 'alarmes-remedios';
+const CANAL_ANDROID = 'alarmes-remedios-v2';
 
 let configurado = false;
 let canalPronto = false;
+let configuracao: Promise<void> | null = null;
+let fila: Promise<void> = Promise.resolve();
+
+function serializar<T>(tarefa: () => Promise<T>): Promise<T> {
+  const proxima = fila.then(tarefa);
+  fila = proxima.then(() => undefined, () => undefined);
+  return proxima;
+}
 
 export async function configurarAlarmes() {
+  if (!configuracao) configuracao = configurarAgora().catch((erro) => { configuracao = null; throw erro; });
+  await configuracao;
+}
+
+async function configurarAgora() {
   if (configurado || Platform.OS === 'web') return;
-  configurado = true;
+  // Remove também notificações antigas já exibidas e testes/adiamentos pendentes.
+  // A lista da conta autenticada será reagendada depois de carregar o cofre.
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  await Notifications.dismissAllNotificationsAsync();
 
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -34,16 +50,18 @@ export async function configurarAlarmes() {
 
   if (Platform.OS === 'android') {
     try {
+      await Notifications.deleteNotificationChannelAsync('alarmes-remedios');
       // Sem "sound": no Android ele espera um arquivo de som do app; omitido = som padrão.
       await Notifications.setNotificationChannelAsync(CANAL_ANDROID, {
         name: 'Alarmes de remédios',
         importance: AndroidImportance.MAX,
         vibrationPattern: [0, 600, 250, 600, 250, 600],
-        lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+        lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
       });
       canalPronto = true;
     } catch (e) {
-      console.warn('[alarmes] não foi possível criar o canal; usando o canal padrão.', e);
+      console.warn('[alarmes] não foi possível configurar o canal privado.');
+      throw e;
     }
   }
 
@@ -56,6 +74,7 @@ export async function configurarAlarmes() {
   } catch (e) {
     console.warn('[alarmes] não foi possível registrar os botões da notificação.', e);
   }
+  configurado = true;
 }
 
 async function temPermissao() {
@@ -69,6 +88,10 @@ export type DoseAlerta = { id?: string; nome: string; dose: string; horario: str
 
 /** Agenda o alerta de dose para daqui a `segundos` (usado no "Testar alarme"). */
 export async function dispararAlertaDose(dose: DoseAlerta, segundos = 5): Promise<boolean> {
+  return serializar(() => dispararAgora(dose, segundos));
+}
+
+async function dispararAgora(dose: DoseAlerta, segundos: number): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
     await configurarAlarmes();
@@ -89,6 +112,10 @@ const PREFIXO_DIARIO = 'remedia-diario-';
  * só cancela (e não pede permissão).
  */
 export async function sincronizarAlarmesDiarios(remedios: DoseAlerta[]): Promise<boolean> {
+  return serializar(() => sincronizarAgora(remedios));
+}
+
+async function sincronizarAgora(remedios: DoseAlerta[]): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
     await configurarAlarmes();
@@ -100,10 +127,10 @@ export async function sincronizarAlarmesDiarios(remedios: DoseAlerta[]): Promise
     );
     if (remedios.length === 0) return true;
     if (!(await temPermissao())) return false;
-    for (const r of remedios) {
+    for (const [indice, r] of remedios.entries()) {
       const [hour, minute] = r.horario.split(':').map(Number);
       await Notifications.scheduleNotificationAsync({
-        identifier: `${PREFIXO_DIARIO}${r.id ?? r.nome}`,
+        identifier: `${PREFIXO_DIARIO}${r.id ?? indice}`,
         content: conteudo(r),
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
@@ -122,18 +149,34 @@ export async function sincronizarAlarmesDiarios(remedios: DoseAlerta[]): Promise
 
 /** Apaga todos os alarmes diários (usado ao apagar os dados do aparelho). */
 export async function cancelarAlarmesDiarios(): Promise<void> {
-  await sincronizarAlarmesDiarios([]);
+  await serializar(async () => {
+    if (Platform.OS === 'web') return;
+    if (configuracao) await configuracao.catch(() => undefined);
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    await Notifications.dismissAllNotificationsAsync();
+  });
+}
+
+/**
+ * Só cancela alarmes quando o estado de sessão já foi conferido e não existe conta salva.
+ * No bloqueio por inatividade (5 min em segundo plano), `sessaoSalva` segue `true` e os diários permanecem.
+ */
+export function deveCancelarAlarmesQuandoDescarregado(
+  sessaoVerificada: boolean,
+  sessaoSalva: boolean,
+): boolean {
+  return sessaoVerificada && !sessaoSalva;
 }
 
 function conteudo(dose: DoseAlerta): Notifications.NotificationContentInput {
   return {
     // Texto curto de propósito: telas de pulseira mostram ~2 linhas.
-    title: `💊 ${dose.nome} ${dose.dose}`.trim(),
-    body: `Hora do remédio • ${dose.horario}`,
+    title: 'Lembrete RemedIA',
+    body: 'Abra o aplicativo para consultar seu lembrete.',
     categoryIdentifier: CATEGORIA_DOSE,
     sound: 'default',
     priority: Notifications.AndroidNotificationPriority.MAX,
-    data: { medId: dose.id ?? dose.nome.toLowerCase(), nome: `${dose.nome} ${dose.dose}`.trim() },
+    data: dose.id ? { medId: dose.id } : {},
   };
 }
 

@@ -44,6 +44,7 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "test:security": "node --test tests/security.test.cjs",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",

@@ -18,7 +18,12 @@ import {
   type Remedio,
 } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
-import { cancelarAlarmesDiarios, dispararAlertaDose, sincronizarAlarmesDiarios } from '@/utils/alarms';
+import {
+  cancelarAlarmesDiarios,
+  deveCancelarAlarmesQuandoDescarregado,
+  dispararAlertaDose,
+  sincronizarAlarmesDiarios,
+} from '@/utils/alarms';
 import { chaveDoDia, horaAgora } from '@/utils/datas';
 
 const ADIAR_MIN = 15;
@@ -27,10 +32,12 @@ type AppState = {
   usuario: Usuario | null;
   /** Há sessão guardada no aparelho (dá para desbloquear com biometria). */
   sessaoSalva: boolean;
+  sessaoVerificada: boolean;
   biometriaDisponivel: boolean;
   entrar: (cpf: string, senha: string) => Promise<Resultado>;
   cadastrar: (dados: Partial<Usuario> & { cpf: string }, senha: string) => Promise<Resultado>;
   desbloquearComBiometria: () => Promise<Resultado>;
+  atualizarConsentimentoConta: (opcoes: { aceito: boolean; escopoIaExterna: boolean }) => Promise<Resultado>;
   sair: () => Promise<void>;
 
   /** Dados do usuário já carregados do cofre (antes disso as telas mostram "carregando"). */
@@ -110,10 +117,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Alarmes diários acompanham a lista de remédios.
   const assinaturaRemedios = dados.remedios.map((r) => `${r.id}|${r.horario}|${r.nome}|${r.dose}`).join(';');
   useEffect(() => {
-    if (!carregado) return;
+    if (!carregado) {
+      if (deveCancelarAlarmesQuandoDescarregado(auth.sessaoVerificada, auth.sessaoSalva)) {
+        cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
+      }
+      return;
+    }
     sincronizarAlarmesDiarios(dados.remedios.map((r) => ({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [carregado, assinaturaRemedios]);
+  }, [carregado, auth.sessaoVerificada, auth.sessaoSalva, assinaturaRemedios]);
 
   const value = useMemo<AppState>(() => {
     const nomeDe = (id: string) => {

@@ -30,7 +30,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from app.domain.usuario import (
+    VERSAO_TERMO_LGPD,
     SessaoRefresh,
+    TermoDesatualizado,
     Usuario,
     normalizar_cpf,
     validar_senha,
@@ -76,6 +78,18 @@ class UsuarioRepositoryPort(ABC):
 
     @abstractmethod
     def atualizar_senha_hash(self, usuario_id: UUID, senha_hash: str) -> None: ...
+
+    @abstractmethod
+    def registrar_consentimento(
+        self,
+        usuario_id: UUID,
+        *,
+        termo_versao: str | None,
+        consentido_em: datetime | None,
+        consentimento_ia: bool,
+        revogado_em: datetime | None,
+    ) -> Usuario | None:
+        """Persiste aceite ou revogação do termo LGPD sem armazenar PII clínica."""
 
     @abstractmethod
     def salvar_sessao(self, sessao: SessaoRefresh) -> None: ...
@@ -151,22 +165,76 @@ class AutenticacaoService:
     def cpf_hmac(self, cpf_digitos: str) -> bytes:
         return hmac.new(self.config.cpf_pepper, cpf_digitos.encode("ascii"), "sha256").digest()
 
-    def cadastrar(self, cpf: str, senha: str) -> Tokens:
+    def cadastrar(
+        self,
+        cpf: str,
+        senha: str,
+        *,
+        termo_versao: str | None = None,
+        consentimento_ia: bool = False,
+    ) -> Tokens:
         """Cria a conta e já devolve a sessão.
 
         Levanta CpfInvalido, SenhaFraca ou CadastroIndisponivel.
         """
         digitos = normalizar_cpf(cpf)
         validar_senha(senha, digitos)
+        agora = self.relogio()
+        versao_limpa = termo_versao.strip() if termo_versao and termo_versao.strip() else None
+        if versao_limpa is not None and versao_limpa != VERSAO_TERMO_LGPD:
+            raise TermoDesatualizado("Versão de termo LGPD não corresponde à versão vigente.")
         usuario = Usuario(
             id=uuid.uuid4(),
             cpf_hmac=self.cpf_hmac(digitos),
             senha_hash=self.hasher.hash(senha),
-            criado_em=self.relogio(),
+            criado_em=agora,
+            termo_versao=versao_limpa,
+            consentido_em=agora if versao_limpa else None,
+            consentimento_ia=bool(consentimento_ia) if versao_limpa else False,
+            consentimento_revogado_em=None,
         )
         if not self.repo.criar(usuario):
             raise CadastroIndisponivel
         return self._emitir(usuario.id, familia=uuid.uuid4())
+
+    def obter_consentimento(self, usuario_id: UUID) -> Usuario:
+        usuario = self.repo.buscar_por_id(usuario_id)
+        if usuario is None:
+            raise TokenInvalido
+        return usuario
+
+    def atualizar_consentimento(
+        self,
+        usuario_id: UUID,
+        *,
+        aceito: bool,
+        termo_versao: str,
+        escopo_ia_externa: bool,
+    ) -> Usuario:
+        atual = self.obter_consentimento(usuario_id)
+        agora = self.relogio()
+        versao_limpa = termo_versao.strip()
+        if aceito:
+            if versao_limpa != VERSAO_TERMO_LGPD:
+                raise TermoDesatualizado("Versão de termo LGPD não corresponde à versão vigente.")
+            atualizado = self.repo.registrar_consentimento(
+                usuario_id,
+                termo_versao=versao_limpa,
+                consentido_em=agora,
+                consentimento_ia=bool(escopo_ia_externa),
+                revogado_em=None,
+            )
+        else:
+            atualizado = self.repo.registrar_consentimento(
+                usuario_id,
+                termo_versao=atual.termo_versao or versao_limpa,
+                consentido_em=atual.consentido_em,
+                consentimento_ia=False,
+                revogado_em=agora,
+            )
+        if atualizado is None:
+            raise TokenInvalido
+        return atualizado
 
     def entrar(self, cpf: str, senha: str) -> Tokens:
         try:

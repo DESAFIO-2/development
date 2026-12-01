@@ -89,6 +89,7 @@ def test_semana4_comparativo_records_provider_failure_without_fallback(
             base_url="http://localhost:11434",
             timeout_seconds=5.0,
             limit=1,
+            autorizar_ia_externa=True,
             services=services,
         )
     assert report["status_cientifico"] == "COLETA_COM_FALHAS_PROVEDOR"
@@ -185,3 +186,40 @@ def test_ollama_adapter_warmup_and_think_false_for_qwen35() -> None:
     assert adapter_qwen25.think is None
     req25 = adapter_qwen25._request("teste")
     assert "think" not in json.loads(req25.data.decode("utf-8"))  # type: ignore[union-attr]
+
+
+def test_semana4_comparativo_bloqueio_consentimento_entra_como_falha_nao_como_llm(
+    tmp_path: Path, services: ServiceContainer
+) -> None:
+    identity = {
+        "version": "0.6.0",
+        "models": {"qwen2.5:7b": {"name": "qwen2.5:7b", "digest": "abc123", "size": 1}},
+    }
+
+    def rede_proibida(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("rede/warmup não pode ser chamada quando bloqueado por consentimento")
+
+    with (
+        patch("evals.runners.semana4_comparativo.ollama_identity", return_value=identity),
+        patch("urllib.request.urlopen", side_effect=rede_proibida),
+    ):
+        report = run_comparison(
+            run_dir=tmp_path,
+            models=["qwen2.5:7b"],
+            base_url="http://localhost:11434",
+            timeout_seconds=5.0,
+            limit=1,
+            warmup=True,
+            services=services,
+        )
+    assert report["autorizar_ia_externa"] is False
+    assert report["status_cientifico"] == "COLETA_COM_FALHAS_PROVEDOR"
+    resumo = report["resumos"]["qwen2.5:7b"]
+    assert resumo["gerados"] == 0
+    assert resumo["falhas_ou_rejeicoes"] == 1
+    assert resumo["warmup_ms"] is None
+    caso = report["resultados_por_modelo"]["qwen2.5:7b"][0]
+    assert caso["primary_route"] == "FALHA_ESTRICTA"
+    assert caso["generation_status"] == "FALHA_PROVEDOR"
+    assert caso["error_code"] == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+    assert not list((tmp_path / "checkpoints").glob("*.json"))

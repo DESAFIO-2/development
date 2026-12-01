@@ -13,19 +13,31 @@
  */
 
 import * as LocalAuthentication from 'expo-local-authentication';
+import { cancelarAlarmesDiarios } from '@/utils/alarms';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import {
+  atualizarConsentimento,
   cadastrarConta,
   configurarAutenticacao,
+  consultarConsentimento,
+  type ConsentimentoEstadoDTO,
   entrarConta,
   ErroApi,
   renovarSessao,
   sairConta,
   type TokensDTO,
+  VERSAO_TERMO_LGPD,
 } from '@/services/api';
 import { cofre, sessao } from '@/services/sessao';
+
+export type ConsentimentoLocal = {
+  versaoTermo: string;
+  aceitoEmUtc: string | null;
+  escopoIaExterna: boolean;
+  revogadoEmUtc: string | null;
+};
 
 export type Usuario = {
   /** Nome curto para saudação (dois primeiros nomes). */
@@ -38,6 +50,7 @@ export type Usuario = {
   cns: string;
   ubs: string;
   cidade: string;
+  consentimento?: ConsentimentoLocal;
 };
 export type Resultado = { ok: true } | { ok: false; erro: string };
 
@@ -69,6 +82,17 @@ export function montarPerfil(dados: Partial<Usuario> & { cpf: string }): Usuario
     cns: dados.cns ?? '',
     ubs: dados.ubs ?? '',
     cidade: dados.cidade ?? 'Brasília, DF',
+    ...(dados.consentimento ? { consentimento: dados.consentimento } : {}),
+  };
+}
+
+function consentimentoDoServidor(dto: ConsentimentoEstadoDTO | null): ConsentimentoLocal | undefined {
+  if (!dto || !dto.registrado || !dto.versao_termo) return undefined;
+  return {
+    versaoTermo: dto.versao_termo,
+    aceitoEmUtc: dto.consentido_em,
+    escopoIaExterna: dto.escopo_ia_externa,
+    revogadoEmUtc: dto.revogado_em,
   };
 }
 
@@ -86,6 +110,7 @@ async function perfilDoCpf(cpf: string): Promise<Usuario | null> {
 export function useAutenticacao() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [sessaoSalva, setSessaoSalva] = useState(false);
+  const [sessaoVerificada, setSessaoVerificada] = useState(false);
   const [biometriaDisponivel, setBiometriaDisponivel] = useState(false);
   const access = useRef<string | null>(null);
   const renovando = useRef<Promise<string | null> | null>(null);
@@ -93,8 +118,10 @@ export function useAutenticacao() {
 
   const encerrarLocal = useCallback(async () => {
     access.current = null;
+    await cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
     await sessao.limpar();
     setSessaoSalva(false);
+    setSessaoVerificada(true);
     setUsuario(null);
   }, []);
 
@@ -102,6 +129,7 @@ export function useAutenticacao() {
     access.current = t.access_token;
     await sessao.salvarRefresh(t.refresh_token);
     setSessaoSalva(true);
+    setSessaoVerificada(true);
   }, []);
 
   /** Uma renovação por vez: chamadas paralelas esperam a mesma. */
@@ -131,7 +159,10 @@ export function useAutenticacao() {
   }, [renovar]);
 
   useEffect(() => {
-    sessao.lerRefresh().then((r) => setSessaoSalva(Boolean(r)));
+    sessao.lerRefresh().then((r) => {
+      setSessaoSalva(Boolean(r));
+      setSessaoVerificada(true);
+    });
     if (Platform.OS === 'web') return;
     Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]).then(
       ([hardware, cadastrada]) => setBiometriaDisponivel(hardware && cadastrada)
@@ -160,10 +191,18 @@ export function useAutenticacao() {
   const entrar = useCallback(
     async (cpf: string, senha: string): Promise<Resultado> => {
       try {
+        const perfilAnterior = await sessao.lerPerfil<Usuario>();
         const t = await entrarConta(cpf, senha);
+        if (perfilAnterior && soDigitos(perfilAnterior.cpf) !== soDigitos(cpf)) {
+          await cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
+        }
         await guardarTokens(t);
-        const perfil = (await perfilDoCpf(cpf)) ?? montarPerfil({ cpf });
+        const base = (await perfilDoCpf(cpf)) ?? montarPerfil({ cpf });
+        const remoto = await consultarConsentimento().catch(() => null);
+        const consentimento = consentimentoDoServidor(remoto) ?? base.consentimento;
+        const perfil = montarPerfil({ ...base, ...(consentimento ? { consentimento } : {}) });
         await sessao.salvarPerfil(perfil);
+        if (consentimento) await cofre.salvar(perfil.cpf, perfil, 'perfil');
         setUsuario(perfil);
         return { ok: true };
       } catch (err) {
@@ -176,7 +215,18 @@ export function useAutenticacao() {
   const cadastrar = useCallback(
     async (dados: Partial<Usuario> & { cpf: string }, senha: string): Promise<Resultado> => {
       try {
-        const t = await cadastrarConta(dados.cpf, senha);
+        const perfilAnterior = await sessao.lerPerfil<Usuario>();
+        const payloadConsentimento = dados.consentimento
+          ? {
+              versao_termo: dados.consentimento.versaoTermo || VERSAO_TERMO_LGPD,
+              aceito: true,
+              escopo_ia_externa: dados.consentimento.escopoIaExterna,
+            }
+          : undefined;
+        const t = await cadastrarConta(dados.cpf, senha, payloadConsentimento);
+        if (perfilAnterior && soDigitos(perfilAnterior.cpf) !== soDigitos(dados.cpf)) {
+          await cancelarAlarmesDiarios().catch(() => console.warn('[alarmes] limpeza pendente.'));
+        }
         await guardarTokens(t);
         const perfil = montarPerfil(dados);
         await sessao.salvarPerfil(perfil);
@@ -188,6 +238,33 @@ export function useAutenticacao() {
       }
     },
     [guardarTokens]
+  );
+
+  const atualizarConsentimentoConta = useCallback(
+    async (opcoes: { aceito: boolean; escopoIaExterna: boolean }): Promise<Resultado> => {
+      if (!usuario) return { ok: false, erro: 'Entre na conta para atualizar o consentimento.' };
+      try {
+        const estado = await atualizarConsentimento({
+          versao_termo: VERSAO_TERMO_LGPD,
+          aceito: opcoes.aceito,
+          escopo_ia_externa: opcoes.escopoIaExterna,
+        });
+        const consentimento = consentimentoDoServidor(estado) ?? {
+          versaoTermo: VERSAO_TERMO_LGPD,
+          aceitoEmUtc: opcoes.aceito ? new Date().toISOString() : usuario.consentimento?.aceitoEmUtc ?? null,
+          escopoIaExterna: opcoes.aceito ? opcoes.escopoIaExterna : false,
+          revogadoEmUtc: opcoes.aceito ? null : new Date().toISOString(),
+        };
+        const atualizado = montarPerfil({ ...usuario, consentimento });
+        await sessao.salvarPerfil(atualizado);
+        await cofre.salvar(atualizado.cpf, atualizado, 'perfil');
+        setUsuario(atualizado);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, erro: mensagemDeErro(err) };
+      }
+    },
+    [usuario]
   );
 
   const desbloquearComBiometria = useCallback(async (): Promise<Resultado> => {
@@ -224,10 +301,12 @@ export function useAutenticacao() {
   return {
     usuario,
     sessaoSalva,
+    sessaoVerificada,
     biometriaDisponivel,
     entrar,
     cadastrar,
     desbloquearComBiometria,
+    atualizarConsentimentoConta,
     sair,
   };
 }

@@ -1,10 +1,12 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response, status
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.autenticacao import configurar as configurar_auth
 from app.api.autenticacao import construir_autenticacao
@@ -82,6 +84,46 @@ async def erro_validacao_seguro(request: Request, exc: RequestValidationError) -
     )
 
 
+def _metodos_permitidos(rota_molde: str) -> list[str]:
+    """Combina métodos de todas as rotas que compartilham o mesmo molde de caminho."""
+    metodos: set[str] = set()
+    pilha: list[tuple[object, str]] = [(rota, "") for rota in app.routes]
+    while pilha:
+        item, prefixo = pilha.pop()
+        subrouter = getattr(item, "original_router", None)
+        if subrouter is not None:
+            ctx = getattr(item, "include_context", None)
+            subprefixo = prefixo + getattr(ctx, "prefix", "")
+            pilha.extend((sr, subprefixo) for sr in getattr(subrouter, "routes", ()))
+            continue
+        subrotas = getattr(item, "routes", None)
+        if subrotas is not None:
+            pilha.extend((sr, prefixo) for sr in subrotas)
+            continue
+        caminho = getattr(item, "path", None)
+        if isinstance(caminho, str) and f"{prefixo}{caminho}" == rota_molde:
+            metodos.update(getattr(item, "methods", ()))
+    return sorted(metodos)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_com_allow_completo(
+    request: Request, exc: StarletteHTTPException
+) -> Response:
+    """Garante cabeçalho Allow com todos os métodos do recurso em 405 (ST205)."""
+    if exc.status_code == status.HTTP_405_METHOD_NOT_ALLOWED:
+        rota_molde = getattr(request.scope.get("route"), "path", None)
+        if isinstance(rota_molde, str):
+            metodos = _metodos_permitidos(rota_molde)
+            if metodos:
+                cabecalhos = dict(exc.headers or {})
+                cabecalhos["Allow"] = ", ".join(metodos)
+                exc = StarletteHTTPException(
+                    status_code=exc.status_code, detail=exc.detail, headers=cabecalhos
+                )
+    return await http_exception_handler(request, exc)
+
+
 # Ordem: o último middleware registrado é o mais externo. Teto de corpo e rate
 # limit ficam por dentro do CORS e dos cabeçalhos, para que um 413/429 também
 # saia com CORS (o app web lê o erro) e com os cabeçalhos de segurança.
@@ -101,7 +143,7 @@ if settings.cors_origins_list:
         CORSMiddleware,
         allow_origins=list(settings.cors_origins_list),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
         # Token vai no cabeçalho Authorization (nunca em cookie): CSRF não se aplica.
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         expose_headers=["X-Request-ID", "Retry-After"],

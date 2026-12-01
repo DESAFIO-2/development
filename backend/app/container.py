@@ -133,6 +133,11 @@ def build_services() -> ServiceContainer:
             cota_diaria=(
                 settings.gemini_cota_diaria if settings.agents_provider == "gemini" else None
             ),
+            provedor_externo=(
+                not settings.agents_local_verificado
+                if settings.agents_provider == "ollama"
+                else True
+            ),
         )
     agents = LangGraphOrchestrator(
         auditor=agents_auditor,
@@ -149,6 +154,9 @@ def build_services() -> ServiceContainer:
         timeout_seconds=settings.stt_timeout_seconds,
         # Fora do local, nada de baixar modelo em execução (OWASP LLM04).
         permitir_download=settings.ambiente_local,
+        provedor_externo=(
+            not settings.stt_local_verificado if settings.stt_provider == "whisper_http" else False
+        ),
     )
     multimodal_use_case = ProcessMultimodalUseCase(
         orchestrator=agents,

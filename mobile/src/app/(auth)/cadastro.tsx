@@ -7,6 +7,7 @@ import { Icon } from '@/components/ui/icon';
 import { Button, Card } from '@/components/ui/primitives';
 import { maskCns, maskCpf, maskDate, maskPhone, TextField } from '@/components/ui/text-field';
 import { Txt } from '@/components/ui/txt';
+import { VERSAO_TERMO_LGPD } from '@/services/api';
 import { useApp } from '@/state/app-state';
 import { cpfValido } from '@/utils/cpf';
 import { colors } from '@/theme/tokens';
@@ -72,7 +73,7 @@ export default function Cadastro() {
     senha: '',
     confirmar: '',
   });
-  const [prefs, setPrefs] = useState({ alarmes: true, pulseira: true, termos: false });
+  const [prefs, setPrefs] = useState({ alarmes: true, pulseira: true, consentimentoIa: false, termos: false });
   const [erros, setErros] = useState<Record<string, string>>({});
 
   const set = (campo: keyof typeof form) => (valor: string) => setForm((f) => ({ ...f, [campo]: valor }));
@@ -114,6 +115,12 @@ export default function Cadastro() {
       email: form.email,
       ubs: form.ubs,
       ...(form.cns ? { cns: form.cns } : {}),
+      consentimento: {
+        versaoTermo: VERSAO_TERMO_LGPD,
+        aceitoEmUtc: new Date().toISOString(),
+        escopoIaExterna: prefs.consentimentoIa,
+        revogadoEmUtc: null,
+      },
     }, form.senha);
     setCarregando(false);
     if (r.ok) {
@@ -305,6 +312,13 @@ export default function Cadastro() {
                 value={prefs.pulseira}
                 onChange={(v) => setPrefs((p) => ({ ...p, pulseira: v }))}
               />
+              <PreferenceRow
+                icon="auto_awesome"
+                titulo="Autorizar IA externa opcional"
+                texto="Quando ligada na API, textos mascarados podem usar provedor externo (LGPD Art. 33)."
+                value={prefs.consentimentoIa}
+                onChange={(v) => setPrefs((p) => ({ ...p, consentimentoIa: v }))}
+              />
             </Card>
             <Pressable
               accessibilityRole="checkbox"
@@ -318,8 +332,9 @@ export default function Cadastro() {
               />
               <Txt v="body-sm" className="flex-1 text-on-surface">
                 Li e aceito os <Txt v="body-sm" w="semibold" className="text-primary underline">Termos de Uso</Txt> e
-                a <Txt v="body-sm" w="semibold" className="text-primary underline">Política de Privacidade</Txt>, e
-                autorizo o uso dos meus dados de saúde conforme a LGPD.
+                a <Txt v="body-sm" w="semibold" className="text-primary underline">Política de Privacidade</Txt> (LGPD,
+                versão {VERSAO_TERMO_LGPD}): dados clínicos ficam cifrados só no aparelho e o servidor registra meu
+                consentimento de forma pseudonimizada.
               </Txt>
             </Pressable>
             {erros.termos && (
