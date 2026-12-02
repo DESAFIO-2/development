@@ -80,6 +80,34 @@ npx eas-cli@latest build -p android --profile preview
 - O identificador do app é `com.desafio2.remedia` (`android.package` no `app.json`). Ele é permanente: se mudar, o Android trata como outro app.
 - Ao terminar, o EAS mostra um link. Abra no celular, baixe o APK e permita "instalar apps desconhecidos" para o navegador.
 
+## 5. Ambiente de teste (`staging`)
+
+O projeto na Railway tem dois ambientes, cada um com **API e Postgres próprios**:
+
+| Ambiente Railway | API | APK (perfil EAS) | Uso |
+| --- | --- | --- | --- |
+| `staging` | `https://api-staging-eb7c0e30.up.railway.app` | `preview` | testes do squad, amigos e PRs recém-mesclados |
+| `production` | `https://api-production-1eb1b307.up.railway.app` | `production` | entrega e uso real |
+
+- O `staging` foi criado com `railway environment new staging --duplicate production`.
+  `APP_DATABASE_URL` é a referência `${{Postgres.DATABASE_URL}}`, que em cada
+  ambiente resolve para o Postgres **daquele** ambiente (a rede privada
+  `postgres.railway.internal` é separada por ambiente).
+- `APP_ENVIRONMENT=staging`: só `local` muda o comportamento; `staging` mantém as
+  mesmas proteções da produção e aparece no `/health`.
+- **Segredos próprios:** `APP_AUTH_JWT_SECRET` e `APP_AUTH_CPF_PEPPER` do staging
+  **não** podem ser os da produção (sessão de teste valeria em produção e o mesmo
+  CPF teria o mesmo HMAC nos dois bancos). Gere localmente e cole no painel:
+  `python3 -c "import secrets; print(secrets.token_hex(32))"`.
+- Fluxo: PR mesclado → `railway up --service api --environment staging --detach`
+  → testar no APK `preview` → `railway up --service api --environment production --detach`.
+- Custo: o staging praticamente dobra o consumo do trial. Sem testes em andamento,
+  desligue com `railway down --service api --environment staging --yes` (o Postgres
+  e os dados do staging ficam).
+- APKs: `npx eas-cli build -p android --profile preview` (staging) ou
+  `--profile production` (produção). Cada perfil lê o `EXPO_PUBLIC_API_URL` do
+  ambiente EAS de mesmo nome.
+
 ## Antes de mostrar para usuários (Semana 7)
 
 Os controles de privacidade nas notificações (A04) e o registro/termo LGPD (A05/F05) com preferências reais e fontes no chat foram implementados no código (`main`), restando validação nativa no APK final em aparelho Android físico (incluindo testes de segundo plano, reinício, adiamentos e bloqueio), além da confirmação final de segurança e integrações conforme o corte da release. Até lá, use apenas dados sintéticos.
