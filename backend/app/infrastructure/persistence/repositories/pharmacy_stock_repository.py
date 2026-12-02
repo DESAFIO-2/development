@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,10 +17,13 @@ from app.application.pharmacy_stock import (
     NearbyPharmaciesResponseDTO,
     PharmacyLocationDTO,
     PharmacyStockRepositoryPort,
+    SnapshotIndisponivelError,
 )
 from app.core.config import settings
 from app.domain.stock_dates import parse_source_timestamp_utc
 from app.retrieval.text_normalizer import normalizar_texto_pt
+
+logger = logging.getLogger("app.snapshots")
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -55,6 +60,113 @@ def _optional_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
+def _texto_obrigatorio(row: dict[str, Any], chaves: tuple[str, ...], *, tipo: str) -> str:
+    selecionado: str | None = None
+    for chave in chaves:
+        if chave in row and row[chave] is not None and not isinstance(row[chave], str):
+            raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+        valor = row.get(chave)
+        if selecionado is None and isinstance(valor, str) and valor.strip():
+            selecionado = valor
+    if selecionado is None:
+        raise SnapshotIndisponivelError(
+            f"Campo obrigatório '{chaves[0]}' ausente ou vazio no snapshot de {tipo}."
+        )
+    return selecionado
+
+
+def _texto_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> str:
+    if chave not in row or row[chave] is None:
+        return ""
+    valor = row[chave]
+    if not isinstance(valor, str):
+        raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+    return valor
+
+
+def _numero_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+    if chave not in row or row[chave] is None:
+        return
+    valor = row[chave]
+    # Número em texto ("-15.80") é aceito, como na leitura (`_optional_float`).
+    if isinstance(valor, bool) or not isinstance(valor, int | float | str):
+        raise SnapshotIndisponivelError(f"Campo numérico '{chave}' inválido no snapshot de {tipo}.")
+    if _optional_float(valor) is None:
+        raise SnapshotIndisponivelError(f"Campo numérico '{chave}' inválido no snapshot de {tipo}.")
+
+
+def _lista_str_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
+    if chave not in row or row[chave] is None:
+        return
+    valor = row[chave]
+    if not isinstance(valor, list) or not all(isinstance(item, str) for item in valor):
+        raise SnapshotIndisponivelError(f"Lista '{chave}' inválida no snapshot de {tipo}.")
+
+
+def _validar_farmacia(row: dict[str, Any]) -> None:
+    for campo in ("cnes", "name", "address", "neighborhood_or_ra", "pharmacy_type"):
+        _texto_obrigatorio(row, (campo,), tipo="farmácias")
+    for campo in ("latitude", "longitude"):
+        _numero_opcional(row, campo, tipo="farmácias")
+    _lista_str_opcional(row, "covered_ras", tipo="farmácias")
+    for campo in ("google_maps_url", "google_maps_embed", "contact_email"):
+        _texto_opcional(row, campo, tipo="farmácias")
+
+
+def _validar_item_estoque(row: dict[str, Any]) -> None:
+    for chaves in (
+        ("cod_produto", "cod_produto2"),
+        ("desc_produto", "medicamento"),
+        ("unidade", "farmacia"),
+        ("disp_estoque",),
+    ):
+        _texto_obrigatorio(row, chaves, tipo="estoque CEAF")
+    for campo in ("ultima_atualizacao", "origem_abastecimento", "psicotropico"):
+        _texto_opcional(row, campo, tipo="estoque CEAF")
+
+
+def _carregar_snapshot(
+    caminho: Path,
+    *,
+    campo_lista: str,
+    tipo: str,
+    validador_item: Callable[[dict[str, Any]], None],
+    metadados_texto: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    if not caminho.exists():
+        raise SnapshotIndisponivelError(f"Snapshot de {tipo} ausente.")
+    try:
+        bruto = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SnapshotIndisponivelError(f"Snapshot de {tipo} ilegível ou inválido.") from exc
+    if not isinstance(bruto, dict):
+        raise SnapshotIndisponivelError(f"Estrutura inválida no snapshot de {tipo}.")
+    for campo in metadados_texto:
+        _texto_opcional(bruto, campo, tipo=tipo)
+    linhas = bruto.get(campo_lista)
+    if not isinstance(linhas, list) or not all(isinstance(row, dict) for row in linhas):
+        raise SnapshotIndisponivelError(f"Lista '{campo_lista}' inválida no snapshot de {tipo}.")
+    # Linha inválida sai da resposta; o arquivo só fica indisponível se nenhuma
+    # linha sobrar. A sincronização grava campo nulo do painel como "", e uma
+    # única linha assim não pode derrubar Farmácias/CEAF para todo mundo.
+    validas: list[dict[str, Any]] = []
+    for row in linhas:
+        try:
+            validador_item(row)
+        except SnapshotIndisponivelError:
+            continue
+        validas.append(row)
+    if linhas and not validas:
+        raise SnapshotIndisponivelError(f"Nenhum registro válido no snapshot de {tipo}.")
+    descartadas = len(linhas) - len(validas)
+    if descartadas:
+        logger.warning(
+            "registros invalidos descartados do snapshot",
+            extra={"snapshot": tipo, "descartados": descartadas, "total": len(linhas)},
+        )
+    return {**bruto, campo_lista: validas}
+
+
 class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
     """Lê snapshots JSON de `df_pharmacies_geolocated.json` e `ceaf_live_stock.json`."""
 
@@ -67,18 +179,24 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
 
     def _load_pharmacies(self) -> dict[str, Any]:
         if self._pharmacies_raw is None:
-            if not self._pharmacies_path.exists():
-                self._pharmacies_raw = {"pharmacies": []}
-            else:
-                self._pharmacies_raw = json.loads(self._pharmacies_path.read_text(encoding="utf-8"))
+            self._pharmacies_raw = _carregar_snapshot(
+                self._pharmacies_path,
+                campo_lista="pharmacies",
+                tipo="farmácias",
+                validador_item=_validar_farmacia,
+                metadados_texto=("update_schedule",),
+            )
         return self._pharmacies_raw
 
     def _load_stock(self) -> dict[str, Any]:
         if self._stock_raw is None:
-            if not self._stock_path.exists():
-                self._stock_raw = {"items": []}
-            else:
-                self._stock_raw = json.loads(self._stock_path.read_text(encoding="utf-8"))
+            self._stock_raw = _carregar_snapshot(
+                self._stock_path,
+                campo_lista="items",
+                tipo="estoque CEAF",
+                validador_item=_validar_item_estoque,
+                metadados_texto=("synced_at_utc", "update_schedule"),
+            )
         return self._stock_raw
 
     def find_nearby(
@@ -106,6 +224,12 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
         scored: list[tuple[float, PharmacyLocationDTO]] = []
 
         for row in rows:
+            cnes = _texto_obrigatorio(row, ("cnes",), tipo="farmácias")
+            name = _texto_obrigatorio(row, ("name",), tipo="farmácias")
+            address = _texto_obrigatorio(row, ("address",), tipo="farmácias")
+            neighborhood = _texto_obrigatorio(row, ("neighborhood_or_ra",), tipo="farmácias")
+            pharmacy_type = _texto_obrigatorio(row, ("pharmacy_type",), tipo="farmácias")
+            google_maps_url = _texto_opcional(row, "google_maps_url", tipo="farmácias")
             covered_raw = row.get("covered_ras")
             covered = (
                 [str(x) for x in covered_raw if str(x).strip()]
@@ -115,10 +239,10 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             hay = normalizar_texto_pt(
                 " ".join(
                     [
-                        str(row.get("name", "")),
-                        str(row.get("address", "")),
-                        str(row.get("neighborhood_or_ra", "")),
-                        str(row.get("pharmacy_type") or ""),
+                        name,
+                        address,
+                        neighborhood,
+                        pharmacy_type,
                         " ".join(covered or []),
                     ]
                 )
@@ -132,7 +256,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 if clean_q not in hay:
                     continue
                 score += 4.0
-            if "alto custo" in str(row.get("pharmacy_type", "")).lower():
+            if "alto custo" in pharmacy_type.lower():
                 score += 1.0
 
             row_lat = _optional_float(row.get("latitude"))
@@ -146,14 +270,14 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 (
                     score,
                     PharmacyLocationDTO(
-                        cnes=str(row.get("cnes", "")),
-                        name=str(row.get("name", "")),
-                        address=str(row.get("address", "")),
-                        neighborhood_or_ra=str(row.get("neighborhood_or_ra", "")),
-                        pharmacy_type=str(row.get("pharmacy_type", "")),
+                        cnes=cnes,
+                        name=name,
+                        address=address,
+                        neighborhood_or_ra=neighborhood,
+                        pharmacy_type=pharmacy_type,
                         latitude=row_lat,
                         longitude=row_lng,
-                        google_maps_url=str(row.get("google_maps_url", "")),
+                        google_maps_url=google_maps_url,
                         covered_ras=covered,
                         distance_km=dist_km,
                     ),
@@ -204,25 +328,32 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
 
         matched: list[CeafStockItemDTO] = []
         for row in rows:
-            desc = str(row.get("desc_produto", row.get("medicamento", "")))
-            unit = str(row.get("unidade", row.get("farmacia", "")))
+            cod_produto = _texto_obrigatorio(
+                row, ("cod_produto", "cod_produto2"), tipo="estoque CEAF"
+            )
+            desc = _texto_obrigatorio(row, ("desc_produto", "medicamento"), tipo="estoque CEAF")
+            unit = _texto_obrigatorio(row, ("unidade", "farmacia"), tipo="estoque CEAF")
+            disp_estoque = _texto_obrigatorio(row, ("disp_estoque",), tipo="estoque CEAF")
+            ultima_atualizacao = _texto_opcional(row, "ultima_atualizacao", tipo="estoque CEAF")
             norm_desc = normalizar_texto_pt(desc)
             norm_unit = normalizar_texto_pt(unit)
             if tokens_q and not all(tok in norm_desc for tok in tokens_q):
                 continue
             if norm_u and norm_u not in norm_unit:
                 continue
-            source_date = parse_source_timestamp_utc(row.get("ultima_atualizacao"))
+            source_date = parse_source_timestamp_utc(ultima_atualizacao)
             item_updated_at = source_date.isoformat() if source_date else None
             matched.append(
                 CeafStockItemDTO(
-                    cod_produto=str(row.get("cod_produto", row.get("cod_produto2", ""))),
+                    cod_produto=cod_produto,
                     desc_produto=desc,
                     unidade=unit,
-                    disp_estoque=str(row.get("disp_estoque", "")),
-                    origem_abastecimento=str(row.get("origem_abastecimento", "")),
-                    psicotropico=str(row.get("psicotropico", "")),
-                    ultima_atualizacao=str(row.get("ultima_atualizacao") or ""),
+                    disp_estoque=disp_estoque,
+                    origem_abastecimento=_texto_opcional(
+                        row, "origem_abastecimento", tipo="estoque CEAF"
+                    ),
+                    psicotropico=_texto_opcional(row, "psicotropico", tipo="estoque CEAF"),
+                    ultima_atualizacao=ultima_atualizacao,
                     updated_at=item_updated_at,
                     stale_warning=_is_snapshot_stale(item_updated_at, now_utc=now_utc),
                 )

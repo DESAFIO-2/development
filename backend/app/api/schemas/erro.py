@@ -152,6 +152,9 @@ MUITAS_REQUISICOES: dict[int | str, dict[str, Any]] = {
 NAO_AUTENTICADO: dict[int | str, dict[str, Any]] = {
     401: _resposta("Token de acesso ausente, inválido ou expirado"),
 }
+SERVICO_INDISPONIVEL: dict[int | str, dict[str, Any]] = {
+    503: _resposta("Serviço ou dependência operacional temporariamente indisponível"),
+}
 # Rotas protegidas: JSON malformado, corpo grande, rate limit e token.
 ROTA_PROTEGIDA: dict[int | str, dict[str, Any]] = {
     **CORPO_MALFORMADO,

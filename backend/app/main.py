@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,6 +7,8 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from psycopg import InterfaceError, OperationalError
+from psycopg_pool import PoolClosed, PoolTimeout, TooManyRequests
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.autenticacao import configurar as configurar_auth
@@ -26,6 +29,8 @@ from app.api.routes.multimodal import router as multimodal_router
 from app.api.routes.pharmacies import router as pharmacies_router
 from app.api.routes.prescriptions import router as prescriptions_router
 from app.api.schemas.erro import ErroDTO, erros_validacao_seguros
+from app.application.autenticacao import RepositorioIndisponivel
+from app.application.pharmacy_stock import SnapshotIndisponivelError
 from app.container import build_services, set_services
 from app.core.config import settings
 from app.core.logs import configurar_logs
@@ -35,6 +40,7 @@ from app.infrastructure.persistence.repositories.usuario_repository import (
 )
 
 configurar_logs(settings.log_level)
+logger = logging.getLogger("app.api")
 
 
 @asynccontextmanager
@@ -73,6 +79,41 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.docs_expostos else None,
     responses={422: {"model": ErroDTO, "description": "Entrada inválida"}},
 )
+
+
+@app.exception_handler(RepositorioIndisponivel)
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+@app.exception_handler(PoolTimeout)
+@app.exception_handler(PoolClosed)
+@app.exception_handler(TooManyRequests)
+async def erro_banco_autenticacao(request: Request, exc: Exception) -> JSONResponse:
+    """Falha operacional conhecida do Postgres/pool: 503 sanitizado sem vazar DSN."""
+    rota = getattr(request.scope.get("route"), "path", "desconhecida")
+    logger.warning(
+        "dependencia de autenticacao indisponivel",
+        extra={"rota": rota, "erro_tipo": type(exc).__name__},
+    )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Serviço de autenticação temporariamente indisponível."},
+    )
+
+
+@app.exception_handler(SnapshotIndisponivelError)
+async def erro_snapshot_indisponivel(
+    request: Request, exc: SnapshotIndisponivelError
+) -> JSONResponse:
+    """Snapshot local de farmácias ou estoque CEAF ausente ou inválido: 503 sanitizado."""
+    rota = getattr(request.scope.get("route"), "path", "desconhecida")
+    logger.warning(
+        "snapshot local indisponivel",
+        extra={"rota": rota, "erro_tipo": type(exc).__name__},
+    )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Base local de farmácias ou estoque temporariamente indisponível."},
+    )
 
 
 @app.exception_handler(RequestValidationError)

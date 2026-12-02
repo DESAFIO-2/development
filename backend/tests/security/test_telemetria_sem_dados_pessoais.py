@@ -57,7 +57,24 @@ def test_nomes_dos_parametros_continuam_no_trace(
 def test_redigir_query() -> None:
     assert redigir_query("lat=-15.8&q=insulina+NPH") == f"lat={REDIGIDO}&q={REDIGIDO}"
     assert redigir_query("") == ""
-    assert redigir_query("flag") == f"flag={REDIGIDO}"
+    assert redigir_query("flag") == f"{REDIGIDO}={REDIGIDO}"
+    assert (
+        redigir_query("nome_ficticio_paciente=teste&q=insulina")
+        == f"{REDIGIDO}={REDIGIDO}&q={REDIGIDO}"
+    )
+
+
+def test_chave_arbitraria_nao_vaza_nos_spans(
+    client: TestClient, spans: InMemorySpanExporter
+) -> None:
+    client.get(
+        "/api/v1/pharmacies/nearby",
+        params={"nome_ficticio_paciente": "cpf_12345678900", "q": "insulina"},
+    )
+    valores = [v for _, _, v in _atributos(spans)]
+    assert not any("nome_ficticio_paciente" in v or "cpf_12345678900" in v for v in valores)
+    queries = [v for _, chave, v in _atributos(spans) if chave == "url.query"]
+    assert queries == [f"{REDIGIDO}={REDIGIDO}&q={REDIGIDO}"]
 
 
 def test_url_completa_tambem_e_redigida() -> None:

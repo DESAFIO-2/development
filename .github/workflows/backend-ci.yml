@@ -67,3 +67,122 @@ jobs:
           trap 'docker logs sus-cidadao-smoke; docker rm -f sus-cidadao-smoke' EXIT
           docker run -d --name sus-cidadao-smoke -p 127.0.0.1:8000:8000 sus-cidadao-backend:ci
           python3 backend/tests/smoke_http.py --base-url http://127.0.0.1:8000
+
+      - name: Validar servidor HTTP em configuração de produção (PostgreSQL + autenticado)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENV_FILE=$(mktemp)
+          chmod 600 "$ENV_FILE"
+          cleanup() {
+            rm -f "$ENV_FILE"
+            docker logs remedia-smoke-prod || true
+            docker rm -f remedia-smoke-prod remedia-smoke-pg >/dev/null 2>&1 || true
+            docker network rm remedia-smoke-net >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          PG_PASS=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+          JWT_SECRET=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+          PEPPER=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+          docker network create remedia-smoke-net >/dev/null
+          docker run -d --name remedia-smoke-pg --network remedia-smoke-net \
+            -e POSTGRES_DB=remedia_smoke \
+            -e POSTGRES_USER=remedia_smoke \
+            -e "POSTGRES_PASSWORD=${PG_PASS}" \
+            postgres:17.6-alpine >/dev/null
+          pg_ready=false
+          for _ in $(seq 1 30); do
+            if docker exec remedia-smoke-pg pg_isready -U remedia_smoke -d remedia_smoke >/dev/null 2>&1; then
+              pg_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$pg_ready" != "true" ]; then
+            echo "PostgreSQL efêmero não ficou pronto no tempo esperado." >&2
+            exit 1
+          fi
+          {
+            echo "APP_ENVIRONMENT=producao"
+            echo "APP_DATABASE_URL=postgresql://remedia_smoke:${PG_PASS}@remedia-smoke-pg:5432/remedia_smoke"
+            echo "APP_AUTH_JWT_SECRET=${JWT_SECRET}"
+            echo "APP_AUTH_CPF_PEPPER=${PEPPER}"
+            echo "APP_CABECALHO_IP_CLIENTE=X-Real-IP"
+            echo "APP_AGENTS_PROVIDER=deterministic"
+            echo "FASTAPI_OTEL_AUTO_CONFIGURE=false"
+          } > "$ENV_FILE"
+          docker run -d --name remedia-smoke-prod --network remedia-smoke-net \
+            --env-file "$ENV_FILE" -p 127.0.0.1:8001:8000 sus-cidadao-backend:ci >/dev/null
+          rm -f "$ENV_FILE"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          base = "http://127.0.0.1:8001"
+          prazo = time.monotonic() + 30
+          while True:
+              try:
+                  with urllib.request.urlopen(f"{base}/health", timeout=5) as resp:
+                      assert resp.status == 200
+                      body = json.load(resp)
+                      assert body["environment"] == "producao", body
+                      hsts = resp.headers.get("Strict-Transport-Security") or ""
+                      assert "max-age=" in hsts, f"HSTS ausente ou sem max-age: {hsts!r}"
+                      assert resp.headers.get("X-Content-Type-Options") == "nosniff", "X-Content-Type-Options ausente"
+                      assert resp.headers.get("Cache-Control") == "no-store", "Cache-Control ausente"
+                      assert resp.headers.get("X-Request-ID"), "X-Request-ID ausente"
+                      break
+              except (urllib.error.URLError, TimeoutError, ConnectionError):
+                  if time.monotonic() >= prazo:
+                      raise
+                  time.sleep(0.5)
+
+          with urllib.request.urlopen(f"{base}/ready", timeout=5) as resp:
+              assert resp.status == 200
+              ready = json.load(resp)
+              assert ready["checks"] == {"corpus": "ok", "autenticacao": "ok"}, ready
+
+          for rota, esperado in [("/docs", 404), ("/api/v1/auth/consentimento", 401)]:
+              req = urllib.request.Request(f"{base}{rota}", method="GET")
+              try:
+                  urllib.request.urlopen(req, timeout=5)
+                  raise AssertionError(f"{rota} deveria retornar {esperado}")
+              except urllib.error.HTTPError as exc:
+                  assert exc.code == esperado, (rota, exc.code)
+
+          usuario_src = Path("backend/app/domain/usuario.py").read_text(encoding="utf-8")
+          m = re.search(r'VERSAO_TERMO_LGPD\s*=\s*["\']([^"\']+)["\']', usuario_src)
+          assert m, "VERSAO_TERMO_LGPD não encontrada"
+          versao_termo = m.group(1)
+
+          cadastro_req = urllib.request.Request(
+              f"{base}/api/v1/auth/cadastro",
+              data=json.dumps({
+                  "cpf": "52998224725",
+                  "senha": "SmokeProd#2026Seguro",
+                  "consentimento": {
+                      "versao_termo": versao_termo,
+                      "aceito": True,
+                      "escopo_ia_externa": False,
+                  },
+              }).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(cadastro_req, timeout=10) as resp:
+              assert resp.status == 201
+              token = json.load(resp)["access_token"]
+
+          env = {**os.environ, "SMOKE_BEARER_TOKEN": token}
+          subprocess.run(
+              ["python3", "backend/tests/smoke_http.py", "--base-url", base, "--authenticated"],
+              check=True,
+              env=env,
+          )
+          PY

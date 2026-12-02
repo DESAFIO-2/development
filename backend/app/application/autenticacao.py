@@ -55,6 +55,10 @@ class TokenInvalido(Exception):
     pass
 
 
+class RepositorioIndisponivel(Exception):
+    """Falha operacional de acesso ao banco de dados ou pool de autenticação."""
+
+
 class UsuarioRepositoryPort(ABC):
     """Persistência de usuários e sessões de refresh."""
 
@@ -109,6 +113,10 @@ class UsuarioRepositoryPort(ABC):
     @abstractmethod
     def revogar_familia(self, familia: UUID, agora: datetime) -> None: ...
 
+    @abstractmethod
+    def verificar_disponibilidade(self, *, timeout: float = 1.5) -> None:
+        """Valida conectividade com a persistência de autenticação."""
+
 
 @dataclass(frozen=True)
 class Tokens:
@@ -160,6 +168,9 @@ class AutenticacaoService:
         # Hash de referência: quando o CPF não existe, verificamos contra ele para
         # gastar o mesmo tempo de um login com CPF cadastrado.
         self._hash_fantasma = self.hasher.hash(secrets.token_urlsafe(24))
+
+    def verificar_disponibilidade(self, *, timeout: float = 1.5) -> None:
+        self.repo.verificar_disponibilidade(timeout=timeout)
 
     # --- Cadastro e login ------------------------------------------------------
 

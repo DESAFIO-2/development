@@ -117,6 +117,7 @@ def _app_limitado(relogio: _Relogio, max_chaves: int = 10_000) -> TestClient:
 
 def test_grupos_de_rota() -> None:
     assert grupo_da_rota("/health") is None
+    assert grupo_da_rota("/ready") is None
     assert grupo_da_rota("/api/v1/auth/login") == GRUPO_AUTH
     assert grupo_da_rota("/api/v1/auth/cadastro") == GRUPO_AUTH
     # Exige token: não gasta o balde curto do login (o app consulta a cada login).

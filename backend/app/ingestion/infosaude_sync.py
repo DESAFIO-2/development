@@ -7,6 +7,7 @@ usando apenas biblioteca padrão Python (`urllib.request`) com validação estri
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import tempfile
@@ -433,17 +434,45 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             os.unlink(tmp_name)
 
 
+def atualizar_manifesto_atual(
+    manifest_path: Path, snapshot_path: Path, stock_out: dict[str, Any]
+) -> None:
+    """Reescreve o manifesto do snapshot corrente para o arquivo recém-gravado.
+
+    Mantém os campos descritivos (fonte, escopo, endpoint) e troca só o que muda a
+    cada sincronização. Sem isso, o hash registrado fica para trás e o teste que
+    confere manifesto x snapshot quebra a cada atualização automática.
+    """
+    atual: dict[str, Any] = {}
+    if manifest_path.exists():
+        atual = json.loads(manifest_path.read_text(encoding="utf-8"))
+    atual.update(
+        {
+            "sha256": hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
+            "panel_updated_at_utc": stock_out["panel_updated_at_utc"],
+            "synced_at_utc": stock_out["synced_at_utc"],
+            "total_records": stock_out["total_records"],
+            "distinct_medications": stock_out["distinct_medications"],
+        }
+    )
+    _atomic_write_json(manifest_path, atual)
+
+
 def sync_infosaude_files(
     output_dir: Path,
     *,
     sync_maps: bool = True,
     timeout: float = 20.0,
+    manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     """Sincroniza estoque CEAF e (opcionalmente) estabelecimentos para `output_dir`."""
     collected_at = datetime.now(UTC).isoformat()
     raw_stock = post_powerbi_query(CEAF_RESOURCE_KEY, build_ceaf_query_payload(), timeout=timeout)
     stock_out = parse_ceaf_stock_payload(raw_stock, synced_at_utc=collected_at)
-    _atomic_write_json(output_dir / "ceaf_live_stock.json", stock_out)
+    stock_path = output_dir / "ceaf_live_stock.json"
+    _atomic_write_json(stock_path, stock_out)
+    if manifest_path is not None:
+        atualizar_manifesto_atual(manifest_path, stock_path, stock_out)
 
     maps_total: int | None = None
     if sync_maps:
@@ -476,8 +505,17 @@ def main() -> int:
         action="store_true",
         help="Atualiza somente ceaf_live_stock.json sem consultar Estabelecimentos",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Manifesto do snapshot corrente a atualizar junto (ex.: "
+        "data/manifests/ceaf_snapshot_current.json)",
+    )
     args = parser.parse_args()
-    summary = sync_infosaude_files(args.output_dir, sync_maps=not args.no_maps)
+    summary = sync_infosaude_files(
+        args.output_dir, sync_maps=not args.no_maps, manifest_path=args.manifest
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

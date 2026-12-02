@@ -17,7 +17,7 @@ Responsável: MLOps. Pré-requisitos: conta na Railway e conta no Expo (expo.dev
 3. No serviço da API, em **Settings**:
    - **Source → Branch**: a branch a publicar (`main` depois do merge).
    - **Root Directory**: vazio (raiz do repositório). O Dockerfile copia arquivos de `backend/` e `data/`.
-   - **Healthcheck Path**: `/health`.
+   - **Healthcheck Path**: `/health` (liveness do processo e do corpus em memória, evitando reinícios automáticos caso o banco oscile). Para verificar também a conectividade com o PostgreSQL, consulte `GET /ready`.
    - **Networking → Generate Domain**: gera o endereço `https://<nome>.up.railway.app`.
 
 ## 2. Variáveis da API
@@ -51,11 +51,14 @@ Troque `API` pelo domínio gerado:
 ```bash
 API=https://<nome>.up.railway.app
 curl -s $API/health                                          # {"status":"ok",...,"environment":"producao"}
+curl -s $API/ready                                           # {"status":"ok",...,"checks":{"corpus":"ok","autenticacao":"ok"}}
 curl -s -o /dev/null -w "%{http_code}\n" $API/docs           # 404: docs fechados
 curl -s -o /dev/null -w "%{http_code}\n" -X POST $API/api/v1/prescriptions/audit \
   -H 'Content-Type: application/json' -d '{"itens":[{"nome_digitado":"losartana"}]}'   # 401: login obrigatório
 curl -sI $API/health | grep -i strict-transport              # HSTS presente
 ```
+
+> **Quem consulta `/ready`:** o script `backend/tests/smoke_http.py`, o smoke autenticado em configuração de produção do `.github/workflows/backend-ci.yml` e checagens operacionais manuais após deploy/restauração de banco. Alterações na configuração do serviço na Railway permanecem sob responsabilidade da frente de deploy.
 
 Nos logs do deploy, o aviso `FORWARDED_ALLOW_IPS no padrao` **não** deve aparecer (com `APP_CABECALHO_IP_CLIENTE` configurado ele some).
 
@@ -79,4 +82,4 @@ npx eas-cli@latest build -p android --profile preview
 
 ## Antes de mostrar para usuários (Semana 7)
 
-Pendências da auditoria que valem para qualquer uso com pessoas reais: notificação com nome do remédio na tela bloqueada (A04) e consentimento LGPD sem registro (A05). Use só dados sintéticos até elas fecharem.
+Os controles de privacidade nas notificações (A04) e o registro/termo LGPD (A05/F05) com preferências reais e fontes no chat foram implementados no código (`main`), restando validação nativa no APK final em aparelho Android físico (incluindo testes de segundo plano, reinício, adiamentos e bloqueio), além da confirmação final de segurança e integrações conforme o corte da release. Até lá, use apenas dados sintéticos.

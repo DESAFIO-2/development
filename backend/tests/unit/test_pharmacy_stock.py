@@ -6,8 +6,10 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.application.pharmacy_stock import SnapshotIndisponivelError
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
     LocalPharmacyStockRepository,
 )
@@ -134,13 +136,43 @@ def test_repository_filtra_por_ra_gps_e_calcula_frescor(tmp_path: Path) -> None:
     assert stale_stock.stale_warning is True
 
 
-def test_repository_ausente_nao_falha(tmp_path: Path) -> None:
-    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
-    assert repo.find_nearby(ra="Ceilândia").total == 0
-    stock = repo.query_ceaf_stock(q="adalimumabe")
-    assert stock.total == 0
-    assert stock.stale_warning is True
-    assert stock.cobertura_ubs_disponivel is False
+def test_repository_ausente_ou_corrompido_falha_com_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_ausente = LocalPharmacyStockRepository(data_dir=tmp_path)
+    with pytest.raises(SnapshotIndisponivelError):
+        repo_ausente.find_nearby(ra="Ceilândia")
+    with pytest.raises(SnapshotIndisponivelError):
+        repo_ausente.query_ceaf_stock(q="adalimumabe")
+
+    # JSON inválido
+    (tmp_path / "df_pharmacies_geolocated.json").write_text("{invalido", encoding="utf-8")
+    (tmp_path / "ceaf_live_stock.json").write_text("{invalido", encoding="utf-8")
+    with pytest.raises(SnapshotIndisponivelError):
+        LocalPharmacyStockRepository(data_dir=tmp_path).find_nearby(ra="Ceilândia")
+    with pytest.raises(SnapshotIndisponivelError):
+        LocalPharmacyStockRepository(data_dir=tmp_path).query_ceaf_stock(q="adalimumabe")
+
+    # Estrutura inválida (raiz não é dict ou lista contém item não-dict)
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps({"pharmacies": [123]}), encoding="utf-8"
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(json.dumps([]), encoding="utf-8")
+    with pytest.raises(SnapshotIndisponivelError):
+        LocalPharmacyStockRepository(data_dir=tmp_path).find_nearby(ra="Ceilândia")
+    with pytest.raises(SnapshotIndisponivelError):
+        LocalPharmacyStockRepository(data_dir=tmp_path).query_ceaf_stock(q="adalimumabe")
+
+    # Rotas HTTP devolvem 503 sanitizado com cabeçalhos e X-Request-ID quando snapshot falta.
+    with TestClient(app) as client:
+        monkeypatch.setattr("app.api.routes.pharmacies._stock_repo", lambda: repo_ausente)
+        for rota in ("/api/v1/pharmacies/nearby", "/api/v1/ceaf-stock"):
+            resp = client.get(rota)
+            assert resp.status_code == 503
+            assert "detail" in resp.json()
+            assert resp.headers["X-Request-ID"]
+            assert resp.headers["Cache-Control"] == "no-store"
+            assert resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
 def test_rotas_http_pharmacies_e_ceaf_stock() -> None:
@@ -159,6 +191,20 @@ def test_rotas_http_pharmacies_e_ceaf_stock() -> None:
 
         nan_gps = client.get("/api/v1/pharmacies/nearby", params={"lat": "nan", "lng": -48.0})
         assert nan_gps.status_code == 422
+
+        sem_correspondencia_pharm = client.get(
+            "/api/v1/pharmacies/nearby", params={"ra": "RegiaoInexistenteXYZ"}
+        )
+        assert sem_correspondencia_pharm.status_code == 200
+        assert sem_correspondencia_pharm.json()["total"] == 0
+        assert sem_correspondencia_pharm.json()["items"] == []
+
+        sem_correspondencia_stock = client.get(
+            "/api/v1/ceaf-stock", params={"q": "medicamento_inexistente_xyz"}
+        )
+        assert sem_correspondencia_stock.status_code == 200
+        assert sem_correspondencia_stock.json()["total"] == 0
+        assert sem_correspondencia_stock.json()["items"] == []
 
         stock = client.get(
             "/api/v1/ceaf-stock", params={"q": "adalimumabe", "unidade": "Ceilândia"}
@@ -223,3 +269,247 @@ def test_data_desconhecida_ou_futura_nunca_confirma_frescor(tmp_path: Path) -> N
         if value != "2099-01-01T00:00:00Z":
             assert result.updated_at is None
             assert result.items[0].updated_at is None
+
+
+@pytest.mark.parametrize(
+    "farmacia_invalida",
+    [
+        {},
+        {
+            "cnes": "CEAF-1",
+            "name": "",
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+        },
+        {
+            "cnes": "CEAF-1",
+            "name": 42,
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+        },
+        {
+            "cnes": "CEAF-1",
+            "name": "Farmácia",
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+            "latitude": "texto",
+        },
+        {
+            "cnes": "CEAF-1",
+            "name": "Farmácia",
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+            "latitude": True,
+        },
+        {
+            "cnes": "CEAF-1",
+            "name": "Farmácia",
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+            "covered_ras": "Asa Sul",
+        },
+        {
+            "cnes": "CEAF-1",
+            "name": "Farmácia",
+            "address": "Rua A",
+            "neighborhood_or_ra": "Asa Sul",
+            "pharmacy_type": "CEAF",
+            "covered_ras": [123],
+        },
+    ],
+)
+def test_repository_rejeita_farmacia_invalida_com_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, farmacia_invalida: dict[str, object]
+) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps({"pharmacies": [farmacia_invalida]}), encoding="utf-8"
+    )
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+    with pytest.raises(SnapshotIndisponivelError):
+        repo.find_nearby(ra="Asa Sul")
+    with TestClient(app) as client:
+        monkeypatch.setattr("app.api.routes.pharmacies._stock_repo", lambda: repo)
+        assert client.get("/api/v1/pharmacies/nearby").status_code == 503
+
+
+@pytest.mark.parametrize(
+    "payload_estoque",
+    [
+        {"items": [{}]},
+        {
+            "items": [
+                {
+                    "cod_produto": "101",
+                    "desc_produto": "",
+                    "unidade": "Asa Sul",
+                    "disp_estoque": "COM ESTOQUE",
+                }
+            ]
+        },
+        {
+            "items": [
+                {
+                    "cod_produto": None,
+                    "desc_produto": "LOSARTANA",
+                    "unidade": "Asa Sul",
+                    "disp_estoque": "COM ESTOQUE",
+                }
+            ]
+        },
+        {
+            "items": [
+                {
+                    "cod_produto": "101",
+                    "desc_produto": 123,
+                    "unidade": "Asa Sul",
+                    "disp_estoque": "COM ESTOQUE",
+                }
+            ]
+        },
+        {
+            "items": [
+                {
+                    "cod_produto": "101",
+                    "desc_produto": "LOSARTANA",
+                    "unidade": "Asa Sul",
+                    "disp_estoque": "COM ESTOQUE",
+                    "ultima_atualizacao": 123,
+                }
+            ]
+        },
+        {
+            "synced_at_utc": 999,
+            "items": [
+                {
+                    "cod_produto": "101",
+                    "desc_produto": "LOSARTANA",
+                    "unidade": "Asa Sul",
+                    "disp_estoque": "COM ESTOQUE",
+                }
+            ],
+        },
+    ],
+)
+def test_repository_rejeita_item_estoque_invalido_com_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload_estoque: dict[str, object]
+) -> None:
+    (tmp_path / "ceaf_live_stock.json").write_text(json.dumps(payload_estoque), encoding="utf-8")
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+    with pytest.raises(SnapshotIndisponivelError):
+        repo.query_ceaf_stock(q="losartana")
+    with TestClient(app) as client:
+        monkeypatch.setattr("app.api.routes.pharmacies._stock_repo", lambda: repo)
+        assert client.get("/api/v1/ceaf-stock").status_code == 503
+
+
+def test_repository_aceita_opcionais_ausentes_e_snapshots_reais(tmp_path: Path) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "pharmacies": [
+                    {
+                        "cnes": "UBS-1",
+                        "name": "UBS 1 Asa Sul",
+                        "address": "SGAS 612",
+                        "neighborhood_or_ra": "Asa Sul",
+                        "pharmacy_type": "UBS",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "cod_produto": "101",
+                        "desc_produto": "LOSARTANA 50 MG",
+                        "unidade": "Asa Sul",
+                        "disp_estoque": "COM ESTOQUE",
+                        "ultima_atualizacao": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+    pharm = repo.find_nearby(ra="Asa Sul")
+    assert pharm.total == 1
+    assert pharm.items[0].latitude is None
+    assert pharm.items[0].covered_ras is None
+    stock = repo.query_ceaf_stock(q="losartana")
+    assert stock.total == 1
+    assert stock.stale_warning is True
+    assert stock.updated_at is None
+
+    # Snapshots reais versionados no repositório devem passar integralmente na validação.
+    repo_real = LocalPharmacyStockRepository()
+    assert repo_real.find_nearby(limite=1).total > 0
+    assert repo_real.query_ceaf_stock(limite=1).total > 0
+
+
+def test_repository_usa_campo_alternativo_na_leitura_quando_principal_nulo_ou_vazio(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "pharmacies": [
+                    {
+                        "cnes": "CEAF-GAMA",
+                        "name": "CEAF Gama",
+                        "address": "Área Especial",
+                        "neighborhood_or_ra": "Gama",
+                        "pharmacy_type": "CEAF",
+                        "google_maps_url": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "cod_produto": None,
+                        "cod_produto2": "123",
+                        "desc_produto": "",
+                        "medicamento": "Teste",
+                        "unidade": None,
+                        "farmacia": "Gama",
+                        "disp_estoque": "COM ESTOQUE",
+                        "origem_abastecimento": None,
+                        "psicotropico": None,
+                        "ultima_atualizacao": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+
+    pharm = repo.find_nearby(ra="Gama")
+    assert pharm.total == 1
+    assert pharm.items[0].google_maps_url == ""
+
+    stock = repo.query_ceaf_stock(q="teste", unidade="gama")
+    assert stock.total == 1
+    item = stock.items[0]
+    assert item.cod_produto == "123"
+    assert item.desc_produto == "Teste"
+    assert item.unidade == "Gama"
+    assert item.disp_estoque == "COM ESTOQUE"
+    assert item.origem_abastecimento == ""
+    assert item.psicotropico == ""
+    assert item.ultima_atualizacao == ""
