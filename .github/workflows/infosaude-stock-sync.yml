@@ -30,7 +30,7 @@ jobs:
       - name: Sincronizar snapshots públicos InfoSaúde-DF (CEAF e Estabelecimentos)
         env:
           PYTHONPATH: backend
-        run: uv run --project backend python -m app.ingestion.infosaude_sync --output-dir data/processed
+        run: uv run --project backend python -m app.ingestion.infosaude_sync --output-dir data/processed --manifest data/manifests/ceaf_snapshot_current.json
       - name: Publicar PR de atualização apenas se houver mudança real nos snapshots
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +60,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B chore/infosaude-stock-sync
-          git add data/processed/ceaf_live_stock.json data/processed/df_pharmacies_geolocated.json
+          git add data/processed/ceaf_live_stock.json data/processed/df_pharmacies_geolocated.json data/manifests/ceaf_snapshot_current.json
           git commit -m "chore(data): atualiza snapshots InfoSaude-DF (CEAF e estabelecimentos)"
           git push --force-with-lease="refs/heads/$SYNC_BRANCH:$REMOTE_SHA" origin "HEAD:refs/heads/$SYNC_BRANCH"
           if [ -z "$PR_NUMBER" ]; then

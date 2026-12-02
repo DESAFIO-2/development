@@ -132,10 +132,11 @@ jobs:
                       assert resp.status == 200
                       body = json.load(resp)
                       assert body["environment"] == "producao", body
-                      assert "max-age=" in resp.headers["Strict-Transport-Security"]
-                      assert resp.headers["X-Content-Type-Options"] == "nosniff"
-                      assert resp.headers["Cache-Control"] == "no-store"
-                      assert resp.headers["X-Request-ID"]
+                      hsts = resp.headers.get("Strict-Transport-Security") or ""
+                      assert "max-age=" in hsts, f"HSTS ausente ou sem max-age: {hsts!r}"
+                      assert resp.headers.get("X-Content-Type-Options") == "nosniff", "X-Content-Type-Options ausente"
+                      assert resp.headers.get("Cache-Control") == "no-store", "Cache-Control ausente"
+                      assert resp.headers.get("X-Request-ID"), "X-Request-ID ausente"
                       break
               except (urllib.error.URLError, TimeoutError, ConnectionError):
                   if time.monotonic() >= prazo:

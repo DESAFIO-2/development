@@ -1,11 +1,13 @@
 import logging
 import time
+import traceback
 import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 
 from app.core.config import settings
 from app.core.logs import request_id_var
@@ -64,6 +66,16 @@ async def aplicar_cabecalhos_seguranca(
     return response
 
 
+def _onde_falhou(exc: BaseException, limite: int = 6) -> list[str]:
+    """Últimos quadros da pilha como "arquivo:linha em função", sem mensagem nem valores.
+
+    A mensagem de uma exceção pode carregar dado pessoal (CPF, texto da pergunta),
+    por isso fica fora do log; o caminho até a falha basta para diagnosticar.
+    """
+    quadros = traceback.extract_tb(exc.__traceback__)[-limite:]
+    return [f"{q.filename.rsplit('/app/', 1)[-1]}:{q.lineno} em {q.name}" for q in quadros]
+
+
 async def registrar_requisicao(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -86,8 +98,13 @@ async def registrar_requisicao(
                     "metodo": request.method,
                     "rota": rota_erro,
                     "erro_tipo": type(exc).__name__,
+                    "onde": _onde_falhou(exc),
                 },
             )
+            # Marca o span como erro (só o tipo), para o trace não parecer sucesso.
+            span = trace.get_current_span()
+            span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+            span.set_attribute("app.erro_tipo", type(exc).__name__)
             response = JSONResponse(
                 status_code=500, content={"detail": "Erro interno do servidor."}
             )

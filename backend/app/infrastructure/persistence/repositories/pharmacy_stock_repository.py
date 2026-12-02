@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,8 @@ from app.application.pharmacy_stock import (
 from app.core.config import settings
 from app.domain.stock_dates import parse_source_timestamp_utc
 from app.retrieval.text_normalizer import normalizar_texto_pt
+
+logger = logging.getLogger("app.snapshots")
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -85,11 +88,10 @@ def _numero_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> None:
     if chave not in row or row[chave] is None:
         return
     valor = row[chave]
-    if (
-        isinstance(valor, bool)
-        or not isinstance(valor, int | float)
-        or not math.isfinite(float(valor))
-    ):
+    # Número em texto ("-15.80") é aceito, como na leitura (`_optional_float`).
+    if isinstance(valor, bool) or not isinstance(valor, int | float | str):
+        raise SnapshotIndisponivelError(f"Campo numérico '{chave}' inválido no snapshot de {tipo}.")
+    if _optional_float(valor) is None:
         raise SnapshotIndisponivelError(f"Campo numérico '{chave}' inválido no snapshot de {tipo}.")
 
 
@@ -144,9 +146,25 @@ def _carregar_snapshot(
     linhas = bruto.get(campo_lista)
     if not isinstance(linhas, list) or not all(isinstance(row, dict) for row in linhas):
         raise SnapshotIndisponivelError(f"Lista '{campo_lista}' inválida no snapshot de {tipo}.")
+    # Linha inválida sai da resposta; o arquivo só fica indisponível se nenhuma
+    # linha sobrar. A sincronização grava campo nulo do painel como "", e uma
+    # única linha assim não pode derrubar Farmácias/CEAF para todo mundo.
+    validas: list[dict[str, Any]] = []
     for row in linhas:
-        validador_item(row)
-    return bruto
+        try:
+            validador_item(row)
+        except SnapshotIndisponivelError:
+            continue
+        validas.append(row)
+    if linhas and not validas:
+        raise SnapshotIndisponivelError(f"Nenhum registro válido no snapshot de {tipo}.")
+    descartadas = len(linhas) - len(validas)
+    if descartadas:
+        logger.warning(
+            "registros invalidos descartados do snapshot",
+            extra={"snapshot": tipo, "descartados": descartadas, "total": len(linhas)},
+        )
+    return {**bruto, campo_lista: validas}
 
 
 class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
