@@ -327,4 +327,4 @@ def test_semana4_comparativo_groq_sem_ollama_e_com_consentimento(
     assert semana4_comparativo.main() == 0
     cli_report = json.loads((dir_cli / "resultado.json").read_text(encoding="utf-8"))
     assert cli_report["provider"] == "groq"
-    assert cli_report["models"] == ["llama-3.3-70b-versatile"]
+    assert cli_report["models"] == ["qwen/qwen3.8-27b"]

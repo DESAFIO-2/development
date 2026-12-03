@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     google_api_key: str = ""
     groq_api_key: SecretStr = SecretStr("")
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.8-27b"
 
     # Ativação explícita, independente dos experimentos da Semana 3.
     # Padrão offline/determinístico; local validado com Ollama `qwen3.5:4b`.

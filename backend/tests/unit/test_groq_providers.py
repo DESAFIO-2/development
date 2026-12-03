@@ -119,7 +119,7 @@ def test_resolucao_modelo_groq_nao_herda_defaults_locais(
         stt_provider="groq_whisper",
         groq_api_key=SecretStr("gsk_sentinela_container"),
     )
-    assert cfg.resolver_agents_model() == "llama-3.3-70b-versatile"
+    assert cfg.resolver_agents_model() == "qwen/qwen3.8-27b"
     assert cfg.resolver_stt_model() == "whisper-large-v3-turbo"
 
     cfg_custom = Settings(
@@ -144,7 +144,7 @@ def test_resolucao_modelo_groq_nao_herda_defaults_locais(
 
     gerador = services.agents.generator  # type: ignore[attr-defined]
     assert isinstance(gerador, GroqRESTGeneratorAdapter)
-    assert gerador.model_name == "llama-3.3-70b-versatile"
+    assert gerador.model_name == "qwen/qwen3.8-27b"
     assert gerador.api_key == "gsk_sentinela_container"
     assert adaptador_usa_terceiro_externo(gerador) is True
 
