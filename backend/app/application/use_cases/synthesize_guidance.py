@@ -32,6 +32,7 @@ _NON_LOCATION_DETAIL_RE = re.compile(
 _LOCATION_CHUNK_RE = re.compile(
     r"\b(?:localizad[oa]|atende\s+moradores|praca|estacao|enderec[oa]|subsolo|regionalizad[oa])\b"
 )
+_REGIONAL_LOCATION_CHUNK_RE = re.compile(r"\b(?:regionalizad[oa]|atende\s+moradores)\b")
 NO_EVIDENCE = (
     "Não localizamos evidência suficiente para responder à dúvida. "
     "Confirme com a UBS de referência."
@@ -50,6 +51,9 @@ def _focused_generation_candidates(
     norm_q = normalizar_texto_pt(question)
     if not _LOCATION_QUERY_RE.search(norm_q) or _NON_LOCATION_DETAIL_RE.search(norm_q):
         return candidates
+    for cand in candidates:
+        if _REGIONAL_LOCATION_CHUNK_RE.search(normalizar_texto_pt(cand.text)):
+            return [cand]
     norm_top = normalizar_texto_pt(candidates[0].text)
     if _LOCATION_CHUNK_RE.search(norm_top):
         return [candidates[0]]

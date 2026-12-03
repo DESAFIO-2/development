@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/DESAFIO-2/data-engineering.git",
+  "origin_main_commit": "94be88d90f80a95a045d5eca631a91281a524519",
+  "release_path": "data/releases/complementares-v1-aprovado-2026-11-29",
+  "release_id": "complementares-v1-aprovado-2026-11-29",
+  "published_at_utc": "2026-11-30T00:54:51Z",
+  "scope": "fontes-complementares-c01-c17",
+  "counts": {
+    "approved_parent_sections": 36,
+    "approved_child_chunks": 118,
+    "excluded_or_suspended_sections": 1
+  },
+  "artifacts_sha256_lf": {
+    "parent_sections.jsonl": "1dfb2060d34c0e870db338ca83784dbbfce35c920bfce59b6dbb6041b9663728",
+    "chunks.jsonl": "bca81aea8af53ee2906e9ea742caeacfa08a6b4040a55df826cd67ed68e0b86b",
+    "exclusions.jsonl": "5c65eeb77e4df712dcc710eece1d5d2fb608e212ed5ca3fb5a470359e41248cc",
+    "domain_review.json": "2bb2c2423e11f403a332b1aa658bc0c49b51c09dd7f089c25d37e4df32b3fc53"
+  },
+  "hash_convention": "Habilitar leitura textual LF (replace CRLF->LF) para validar hashes dos artefatos de origem e normalizar whitespace para sha256 em normative_chunks.json.",
+  "excluded_sections": [
+    "C10-S01"
+  ],
+  "excluded_chunks_llm02_contact_directory": [
+    "C03-S02-C01",
+    "C03-S02-C02",
+    "C03-S02-C03",
+    "C03-S02-C04",
+    "C04-S03-C03",
+    "C04-S04-C01",
+    "C07-S02-C02",
+    "C07-S04-C01"
+  ]
+}
