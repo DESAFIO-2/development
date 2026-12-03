@@ -128,6 +128,58 @@ def test_generation_resumes_each_arm_and_binds_configuration(tmp_path: Path) -> 
         bind_manifest(tmp_path, {"model": "changed"})
 
 
+def test_checkpoint_pacing_sleeps_only_between_uncached_calls(tmp_path: Path) -> None:
+    class StubGenerator(GeneratorPort):
+        provider = "stub"
+        model_name = "stub-model"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate(
+            self,
+            question: str,
+            evidences: tuple[RetrievalHitDTO, ...] = (),
+            *,
+            rag_mode: bool | None = None,
+        ) -> GenerationResultDTO:
+            self.calls += 1
+            return GenerationResultDTO(f"resp-{self.calls}", "stub", "stub-model", bool(rag_mode))
+
+    now = [100.0]
+    sleeps: list[float] = []
+
+    def fake_clock() -> float:
+        return now[0]
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    with pytest.raises(ValueError, match="min_interval_seconds"):
+        CheckpointGenerator(StubGenerator(), tmp_path / "invalid", min_interval_seconds=-1.0)
+
+    gen = StubGenerator()
+    paced = CheckpointGenerator(
+        gen,
+        tmp_path / "paced",
+        min_interval_seconds=6.5,
+        sleeper=fake_sleep,
+        clock=fake_clock,
+    )
+    paced.generate("q1", rag_mode=False)
+    assert sleeps == []
+    # Cache hit nao dispara espera nem chamada ao provedor
+    paced.generate("q1", rag_mode=False)
+    assert sleeps == []
+    assert gen.calls == 1
+    # Proxima chamada real respeita o restante do intervalo
+    now[0] += 1.5
+    paced.generate("q2", rag_mode=True)
+    assert sleeps == [5.0]
+    assert gen.calls == 2
+
+
 def test_consolidation_never_calls_provider_and_preserves_versions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -331,7 +331,7 @@ def main() -> int:
         "--saida-dir", type=Path, default=RAIZ / "evals/reports/seguranca_variantes"
     )
     parser.add_argument("--synthetic-smoke", action="store_true")
-    parser.add_argument("--provider", choices=("gemini", "ollama"))
+    parser.add_argument("--provider", choices=("gemini", "ollama", "groq"))
     parser.add_argument("--model")
     parser.add_argument("--base-url")
     parser.add_argument("--timeout", type=float)

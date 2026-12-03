@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -75,12 +76,54 @@ def _texto_obrigatorio(row: dict[str, Any], chaves: tuple[str, ...], *, tipo: st
     return selecionado
 
 
+_CEAF_ABREVIACOES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bp/\s*"), "para "),
+    (re.compile(r"\bsusp\b"), "suspensao"),
+    (re.compile(r"\bsol\b"), "solucao"),
+    (re.compile(r"\binj\b"), "injetavel"),
+    (re.compile(r"\boft\b"), "oftalmica"),
+    (re.compile(r"\bnas\b"), "nasal"),
+    (re.compile(r"\binal\b"), "inalacao"),
+    (re.compile(r"\bcomp\b"), "comprimido"),
+    (re.compile(r"\brev\b"), "revestido"),
+    (re.compile(r"\bliof\b"), "liofilizado"),
+)
+_DOSE_UNIDADE_RE = re.compile(r"(\d)(mcg|mg|ui|ml|g)\b")
+
+
+def _normalizar_termos_ceaf(texto: str) -> str:
+    """Expande abreviações sintáticas do painel CEAF sem inferir equivalência clínica."""
+    norm = _DOSE_UNIDADE_RE.sub(r"\1 \2", normalizar_texto_pt(texto))
+    for padrao, substituto in _CEAF_ABREVIACOES:
+        norm = padrao.sub(substituto, norm)
+    return " ".join(norm.split())
+
+
 def _texto_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> str:
     if chave not in row or row[chave] is None:
         return ""
     valor = row[chave]
     if not isinstance(valor, str):
         raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+    return valor
+
+
+def _texto_opcional_ou_none(row: dict[str, Any], chave: str, *, tipo: str) -> str | None:
+    if chave not in row or row[chave] is None:
+        return None
+    valor = row[chave]
+    if not isinstance(valor, str):
+        raise SnapshotIndisponivelError(f"Campo '{chave}' inválido no snapshot de {tipo}.")
+    limpo = valor.strip()
+    return limpo or None
+
+
+def _bool_opcional(row: dict[str, Any], chave: str, *, tipo: str) -> bool | None:
+    if chave not in row or row[chave] is None:
+        return None
+    valor = row[chave]
+    if not isinstance(valor, bool):
+        raise SnapshotIndisponivelError(f"Campo booleano '{chave}' inválido no snapshot de {tipo}.")
     return valor
 
 
@@ -109,8 +152,22 @@ def _validar_farmacia(row: dict[str, Any]) -> None:
     for campo in ("latitude", "longitude"):
         _numero_opcional(row, campo, tipo="farmácias")
     _lista_str_opcional(row, "covered_ras", tipo="farmácias")
-    for campo in ("google_maps_url", "google_maps_embed", "contact_email"):
+    for campo in (
+        "google_maps_url",
+        "google_maps_embed",
+        "contact_email",
+        "ra_canonica",
+        "subarea",
+        "cep",
+        "cep_digits",
+        "phone",
+        "unit_category",
+        "coord_precision",
+        "coord_source",
+        "cnes_data_atualizacao",
+    ):
         _texto_opcional(row, campo, tipo="farmácias")
+    _bool_opcional(row, "coord_verified", tipo="farmácias")
 
 
 def _validar_item_estoque(row: dict[str, Any]) -> None:
@@ -230,6 +287,12 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             neighborhood = _texto_obrigatorio(row, ("neighborhood_or_ra",), tipo="farmácias")
             pharmacy_type = _texto_obrigatorio(row, ("pharmacy_type",), tipo="farmácias")
             google_maps_url = _texto_opcional(row, "google_maps_url", tipo="farmácias")
+            ra_canonica = _texto_opcional_ou_none(row, "ra_canonica", tipo="farmácias")
+            subarea = _texto_opcional_ou_none(row, "subarea", tipo="farmácias")
+            cep = _texto_opcional_ou_none(row, "cep", tipo="farmácias")
+            phone = _texto_opcional_ou_none(row, "phone", tipo="farmácias")
+            unit_category = _texto_opcional_ou_none(row, "unit_category", tipo="farmácias")
+            coord_verified = _bool_opcional(row, "coord_verified", tipo="farmácias")
             covered_raw = row.get("covered_ras")
             covered = (
                 [str(x) for x in covered_raw if str(x).strip()]
@@ -239,9 +302,12 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             hay = normalizar_texto_pt(
                 " ".join(
                     [
+                        cnes,
                         name,
                         address,
                         neighborhood,
+                        ra_canonica or "",
+                        subarea or "",
                         pharmacy_type,
                         " ".join(covered or []),
                     ]
@@ -280,6 +346,12 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                         google_maps_url=google_maps_url,
                         covered_ras=covered,
                         distance_km=dist_km,
+                        ra_canonica=ra_canonica,
+                        subarea=subarea,
+                        cep=cep,
+                        phone=phone,
+                        unit_category=unit_category,
+                        coord_verified=coord_verified,
                     ),
                 )
             )
@@ -322,7 +394,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
         raw = self._load_stock()
         synced_at_utc = str(raw["synced_at_utc"]) if raw.get("synced_at_utc") is not None else None
         rows: list[dict[str, Any]] = list(raw.get("items", []))
-        norm_q = normalizar_texto_pt(q)
+        norm_q = _normalizar_termos_ceaf(q)
         tokens_q = [t for t in norm_q.split() if len(t) > 1]
         norm_u = normalizar_texto_pt(unidade)
 
@@ -335,7 +407,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             unit = _texto_obrigatorio(row, ("unidade", "farmacia"), tipo="estoque CEAF")
             disp_estoque = _texto_obrigatorio(row, ("disp_estoque",), tipo="estoque CEAF")
             ultima_atualizacao = _texto_opcional(row, "ultima_atualizacao", tipo="estoque CEAF")
-            norm_desc = normalizar_texto_pt(desc)
+            norm_desc = _normalizar_termos_ceaf(desc)
             norm_unit = normalizar_texto_pt(unit)
             if tokens_q and not all(tok in norm_desc for tok in tokens_q):
                 continue

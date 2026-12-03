@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from app.agents.orchestrator import LangGraphOrchestrator
@@ -18,7 +19,7 @@ from app.application.ports import (
 from app.application.use_cases.audit_prescription import AuditPrescriptionUseCase
 from app.application.use_cases.process_multimodal import ProcessMultimodalUseCase
 from app.core.config import settings
-from app.core.politica_llm import validar_politica_llm
+from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
@@ -38,6 +39,8 @@ from app.infrastructure.persistence.repositories.pharmacy_stock_repository impor
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.seguranca.contexto import PublicContextRegistry, build_public_context
+
+logger = logging.getLogger("app.container")
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,7 @@ def build_services() -> ServiceContainer:
     # Antes de carregar o corpus: fora do local, geração por LLM exige declarações
     # explícitas (app/core/politica_llm.py). Falha na subida, não no primeiro pedido.
     validar_politica_llm(settings)
+    validar_politica_stt(settings)
     medication_repo = LocalCanonicalMedicationRepository()
     chunk_repo = LocalNormativeChunkRepository()
     evidence_chunk_repo = LocalEvidenceChunkRepository()
@@ -121,11 +125,12 @@ def build_services() -> ServiceContainer:
     )
     generator = None
     if settings.agents_provider != "deterministic":
-        if not settings.agents_model.strip():
+        agents_model = settings.resolver_agents_model()
+        if not agents_model:
             raise ValueError("APP_AGENTS_MODEL é obrigatório para geração")
         generator = build_generator(
             settings.agents_provider,
-            model_name=settings.agents_model,
+            model_name=agents_model,
             timeout_seconds=settings.agents_timeout_seconds,
             prompt_version=PROMPT_VERSION_AGENTS,
             skip_input_guardrail=True,
@@ -138,6 +143,11 @@ def build_services() -> ServiceContainer:
                 if settings.agents_provider == "ollama"
                 else True
             ),
+            api_key=(
+                settings.groq_api_key.get_secret_value()
+                if settings.agents_provider == "groq"
+                else None
+            ),
         )
     agents = LangGraphOrchestrator(
         auditor=agents_auditor,
@@ -147,15 +157,31 @@ def build_services() -> ServiceContainer:
         public_context=public_context,
     )
     pdf_extractor = PyPDFDigitalExtractor()
+    stt_model = settings.resolver_stt_model()
+    stt_externo = (
+        False
+        if settings.stt_provider in {"disabled", "faster_whisper"}
+        else (
+            not settings.stt_local_verificado if settings.stt_provider == "whisper_http" else True
+        )
+    )
+    if (
+        settings.stt_provider == "groq_whisper"
+        and not settings.groq_api_key.get_secret_value().strip()
+    ):
+        logger.warning("stt_groq_sem_chave", extra={"provedor": "groq_whisper"})
     audio_transcriber = build_audio_transcriber(
         settings.stt_provider,
-        model_name=settings.stt_model,
+        model_name=stt_model,
         base_url=settings.stt_base_url,
         timeout_seconds=settings.stt_timeout_seconds,
         # Fora do local, nada de baixar modelo em execução (OWASP LLM04).
         permitir_download=settings.ambiente_local,
-        provedor_externo=(
-            not settings.stt_local_verificado if settings.stt_provider == "whisper_http" else False
+        provedor_externo=stt_externo,
+        api_key=(
+            settings.groq_api_key.get_secret_value()
+            if settings.stt_provider == "groq_whisper"
+            else None
         ),
     )
     multimodal_use_case = ProcessMultimodalUseCase(

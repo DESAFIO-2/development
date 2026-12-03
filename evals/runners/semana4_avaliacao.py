@@ -479,8 +479,13 @@ def _build_judge_prompt(
     contexts: list[dict[str, Any]],
 ) -> str:
     chunks_text = "\n\n".join(
-        f"[{c['chunk_id']} | {c.get('document_title', '')}, p. {c.get('page_number', '')}]\n"
-        f"{c.get('text', '')}"
+        f"[{c['chunk_id']} | {c.get('document_title', '')}"
+        + (
+            f", p. {c['page_number']}"
+            if isinstance(c.get("page_number"), int) and c["page_number"] >= 1
+            else (f" — {c['section']}" if c.get("section") else "")
+        )
+        + f"]\n{c.get('text', '')}"
         for c in contexts
     )
     return (

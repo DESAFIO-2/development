@@ -16,7 +16,7 @@ from app.application.use_cases.consult_norms import question_supports_item_fallb
 from app.domain.guidance import CitizenGuidanceCard
 from app.domain.medication import CoverageRoute
 from app.retrieval.text_normalizer import normalizar_texto_pt
-from app.seguranca.citacoes import expandir_citacoes, remover_citacoes
+from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia, remover_citacoes
 from app.seguranca.contexto import PublicContextRegistry
 from app.seguranca.saida import validar_saida
 
@@ -32,6 +32,7 @@ _NON_LOCATION_DETAIL_RE = re.compile(
 _LOCATION_CHUNK_RE = re.compile(
     r"\b(?:localizad[oa]|atende\s+moradores|praca|estacao|enderec[oa]|subsolo|regionalizad[oa])\b"
 )
+_REGIONAL_LOCATION_CHUNK_RE = re.compile(r"\b(?:regionalizad[oa]|atende\s+moradores)\b")
 NO_EVIDENCE = (
     "Não localizamos evidência suficiente para responder à dúvida. "
     "Confirme com a UBS de referência."
@@ -50,6 +51,9 @@ def _focused_generation_candidates(
     norm_q = normalizar_texto_pt(question)
     if not _LOCATION_QUERY_RE.search(norm_q) or _NON_LOCATION_DETAIL_RE.search(norm_q):
         return candidates
+    for cand in candidates:
+        if _REGIONAL_LOCATION_CHUNK_RE.search(normalizar_texto_pt(cand.text)):
+            return [cand]
     norm_top = normalizar_texto_pt(candidates[0].text)
     if _LOCATION_CHUNK_RE.search(norm_top):
         return [candidates[0]]
@@ -57,7 +61,7 @@ def _focused_generation_candidates(
 
 
 def citation(hit: RetrievalHitDTO) -> str:
-    return f"[Fonte: {hit.chunk_id} | {hit.document_title}, p. {hit.page_number}]"
+    return formatar_citacao_evidencia(hit)
 
 
 def synthesize(
@@ -147,10 +151,17 @@ def synthesize(
                 tuple(context),
                 rag_mode=True,
             )
+            reportado = (result.reported_model or "").strip() or None
+            if reportado is None and result.provider_metadata:
+                meta_model = result.provider_metadata.get("model")
+                if isinstance(meta_model, str) and meta_model.strip():
+                    reportado = meta_model.strip()
             metadata = GenerationMetadata(
                 status="GERADO",
                 provider=result.provider,
-                model=result.model_name,
+                model=reportado or result.model_name,
+                requested_model=result.model_name,
+                reported_model=reportado,
                 latency_ms=result.latency_ms,
                 error_code=result.error_code,
                 prompt_version=prompt_version,

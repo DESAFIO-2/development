@@ -342,7 +342,7 @@ def _wav_minimo() -> bytes:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(16_000)
-        wf.writeframes(struct.pack("<h", 0) * 8_000)
+        wf.writeframes(struct.pack("<hh", 2500, -2500) * 4_000)
     return buf.getvalue()
 
 

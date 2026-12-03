@@ -32,8 +32,10 @@ from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.retrieval.text_normalizer import normalizar_texto_pt
 from app.seguranca.arquivos import (
     MAX_DURACAO_AUDIO_SEGUNDOS,
+    audio_wav_silencioso,
     validar_audio,
     validar_pdf,
+    verificar_duracao_audio_local,
 )
 from app.seguranca.esteira import Canal, inspecionar_entrada
 from app.seguranca.injecao import FORTES, detectar
@@ -411,6 +413,74 @@ class ProcessMultimodalUseCase:
                 )
 
             formato = _extensao_audio(res_audio.alertas, request.audio_filename)
+            duracao_local: float | None = None
+            if adaptador_usa_terceiro_externo(self.audio_transcriber):
+                duracao_local = verificar_duracao_audio_local(request.audio_bytes, formato=formato)
+                if duracao_local is None:
+                    relatorios.append(
+                        ExtractedFileReport(
+                            canal="voz",
+                            aceito=False,
+                            motivos_rejeicao=["AUDIO_DURACAO_NAO_VERIFICAVEL"],
+                            alertas=list(res_audio.alertas),
+                            extrator_usado="bloqueado_duracao_nao_verificavel",
+                        )
+                    )
+                    return MultimodalResponse(
+                        sucesso=False,
+                        modalidades_recebidas=modalidades,
+                        relatorios_entrada=relatorios,
+                        motivo_falha_ou_bloqueio="AUDIO_DURACAO_NAO_VERIFICAVEL",
+                        mensagem_orientacao=(
+                            "Não foi possível confirmar a duração máxima de 60 segundos antes do "
+                            "envio. Envie um arquivo WAV válido ou utilize a busca por texto."
+                        ),
+                    )
+                if duracao_local > MAX_DURACAO_AUDIO_SEGUNDOS:
+                    relatorios.append(
+                        ExtractedFileReport(
+                            canal="voz",
+                            aceito=False,
+                            motivos_rejeicao=["AUDIO_LONGO_DEMAIS"],
+                            alertas=list(res_audio.alertas),
+                            duracao_segundos=duracao_local,
+                            extrator_usado="bloqueado_pre_envio",
+                        )
+                    )
+                    return MultimodalResponse(
+                        sucesso=False,
+                        modalidades_recebidas=modalidades,
+                        relatorios_entrada=relatorios,
+                        motivo_falha_ou_bloqueio="AUDIO_LONGO_DEMAIS",
+                        mensagem_orientacao=(
+                            "O áudio ultrapassa o limite máximo de 60 segundos. "
+                            "Envie uma gravação mais curta ou utilize a busca por texto."
+                        ),
+                    )
+
+            if formato == "wav" and audio_wav_silencioso(request.audio_bytes):
+                relatorios.append(
+                    ExtractedFileReport(
+                        canal="voz",
+                        aceito=False,
+                        motivos_rejeicao=["AUDIO_SEM_FALA_IDENTIFICADA"],
+                        alertas=list(res_audio.alertas),
+                        duracao_segundos=duracao_local,
+                        caracteres_extraidos=0,
+                        extrator_usado="bloqueado_silencio_pre_envio",
+                    )
+                )
+                return MultimodalResponse(
+                    sucesso=False,
+                    modalidades_recebidas=modalidades,
+                    relatorios_entrada=relatorios,
+                    motivo_falha_ou_bloqueio="AUDIO_SEM_FALA_IDENTIFICADA",
+                    mensagem_orientacao=(
+                        "Não identificamos fala audível no áudio enviado. "
+                        "Tente gravar em ambiente silencioso ou utilize o campo de texto."
+                    ),
+                )
+
             with trace_operation("multimodal_audio_stt"):
                 audio_dto = self.audio_transcriber.transcrever(request.audio_bytes, formato=formato)
 

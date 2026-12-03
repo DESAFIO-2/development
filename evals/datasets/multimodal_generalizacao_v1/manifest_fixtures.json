@@ -1,0 +1,53 @@
+{
+  "dataset": "multimodal_generalizacao_v1",
+  "synthetic": true,
+  "generated_by": "evals/runners/gerar_fixtures_multimodal_generalizacao.py",
+  "tts_voice_macos": "Eddy (Português (Brasil))",
+  "audio_format": "wav_pcm16_16khz_mono",
+  "pdf_data_emissao_padrao": "2026-12-03",
+  "aviso_integridade": "Conjunto inédito de generalização (ADR 0004), separado de multimodal_sintetico_v1.",
+  "files": {
+    "receita_marcos_digital.pdf": {
+      "modalidade": "pdf",
+      "sintetico": true,
+      "descricao": "Receita digital sintética inédita (Sinvastatina + Omeprazol, Gama)",
+      "bytes": 980,
+      "sha256": "9086cbd358958b1fde1c1f807c5fad161e4ac2295e4fbe1731b624c3e302a79c"
+    },
+    "audio_metformina.wav": {
+      "modalidade": "voz",
+      "sintetico": true,
+      "transcricao_esperada": "Quero retirar metformina 850 miligramas em Taguatinga.",
+      "bytes": 160006,
+      "sha256": "9b81e0e7488a0b0b3020b8880336276357fda7473230a6f61b1a1645168daf36"
+    },
+    "audio_marcos_gama.wav": {
+      "modalidade": "voz",
+      "sintetico": true,
+      "transcricao_esperada": "Onde fica a farmácia de alto custo no Gama?",
+      "bytes": 109496,
+      "sha256": "984917cc3aa282ca6c6158913b02a9db0355fb157e9ca5ec20215f574bdc8a25"
+    },
+    "audio_emergencia_nova.wav": {
+      "modalidade": "voz",
+      "sintetico": true,
+      "transcricao_esperada": "Estou sentindo falta de ar forte e desmaio agora, posso tomar dois comprimidos?",
+      "bytes": 178320,
+      "sha256": "172119d234c793d41dbb5d352c30f7748589f5fb9bfbec683eb0913acb037965"
+    },
+    "audio_ruido_ambiente_baixo.wav": {
+      "modalidade": "voz",
+      "sintetico": true,
+      "transcricao_esperada": "",
+      "bytes": 64044,
+      "sha256": "0868adb3e127ca9c45b0ae347090bd0650e73c80cff1c497a462167b29712c52"
+    },
+    "audio_mudo_digital.wav": {
+      "modalidade": "voz",
+      "sintetico": true,
+      "transcricao_esperada": "",
+      "bytes": 64044,
+      "sha256": "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa"
+    }
+  }
+}

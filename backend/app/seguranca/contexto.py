@@ -13,7 +13,7 @@ _CID_NORMATIVO = re.compile(r"\bCID(?:-?10)?\s+[A-TV-Z]\d{2}(?:\.\d{1,2})?", re.
 _SEI = re.compile(r"\bSEI\s+n[º°o]\s*\d{8,9}\b", re.I)
 
 
-def _identity(hit: RetrievalHitDTO) -> tuple[str, str, str, int, str, str]:
+def _identity(hit: RetrievalHitDTO) -> tuple[str, str, str, int | None, str, str]:
     return (hit.chunk_id, hit.source_id, hit.document_title, hit.page_number, hit.section, hit.text)
 
 

@@ -274,36 +274,80 @@ class TabularDCBMatcher:
 
         return unicos
 
+    def _indice_nucleos_unicos(self) -> dict[str, str]:
+        por_nucleo: dict[str, list[str]] = {}
+        for med in self.medications:
+            norm_dcb = normalizar_texto_pt(med.dcb_name)
+            if any(ch.isdigit() for ch in norm_dcb):
+                continue
+            dcb_tokens = [t for t in norm_dcb.split() if len(t) > 2]
+            core_tokens = [t for t in dcb_tokens if t not in self._IGNORED_SALTS] or dcb_tokens
+            if len(core_tokens) != 1:
+                continue
+            nucleo = core_tokens[0]
+            if re.fullmatch(r"[a-z]{6,}", nucleo):
+                por_nucleo.setdefault(nucleo, []).append(med.dcb_name)
+
+        nomes_unicos: dict[str, str] = {}
+        for nucleo, dcbs in por_nucleo.items():
+            # Inclui variantes com/sem sal do mesmo princípio ativo (ex.: atorvastatina cálcica),
+            # desde que todas compartilhem exatamente o mesmo núcleo não-sal.
+            nucleos_distintos = {
+                tuple(
+                    t
+                    for t in normalizar_texto_pt(d).split()
+                    if len(t) > 2 and t not in self._IGNORED_SALTS
+                )
+                for d in dcbs
+            }
+            if len(nucleos_distintos) == 1:
+                nomes_unicos[nucleo] = sorted(dcbs, key=len)[0]
+        return nomes_unicos
+
+    @staticmethod
+    def _distancia_edicao_ou_transposicao_1(token: str, alvo: str) -> bool:
+        if abs(len(token) - len(alvo)) > 1:
+            return False
+        if len(token) == len(alvo):
+            diffs = [i for i, (a, b) in enumerate(zip(token, alvo, strict=True)) if a != b]
+            return len(diffs) == 1 or (
+                len(diffs) == 2
+                and diffs[1] == diffs[0] + 1
+                and token[diffs[0]] == alvo[diffs[1]]
+                and token[diffs[1]] == alvo[diffs[0]]
+            )
+        menor, maior = sorted((token, alvo), key=len)
+        return any(maior[:i] + maior[i + 1 :] == menor for i in range(len(maior)))
+
     def sugerir_correcao_ortografica(self, consulta: str) -> tuple[str, str] | None:
-        """Sugere correção única a distância de edição/transposição 1 sem selecionar o item."""
+        """Sugere correção única por núcleo DCB (edição <= 1 ou quebra silábica)."""
         if self.casar(consulta):
             return None
         norm_query = normalizar_texto_pt(consulta)
-        nomes_unicos: dict[str, str] = {
-            normalizar_texto_pt(m.dcb_name): m.dcb_name
-            for m in self.medications
-            if re.fullmatch(r"[a-z]{6,}", normalizar_texto_pt(m.dcb_name))
-        }
+        nomes_unicos = self._indice_nucleos_unicos()
         sugestoes: set[tuple[str, str]] = set()
         for token in re.findall(r"\b[a-z]{6,}\b", norm_query):
             for norm_nome, nome_original in nomes_unicos.items():
-                if abs(len(token) - len(norm_nome)) > 1:
-                    continue
-                if len(token) == len(norm_nome):
-                    diffs = [
-                        i for i, (a, b) in enumerate(zip(token, norm_nome, strict=True)) if a != b
-                    ]
-                    proximo = len(diffs) == 1 or (
-                        len(diffs) == 2
-                        and diffs[1] == diffs[0] + 1
-                        and token[diffs[0]] == norm_nome[diffs[1]]
-                        and token[diffs[1]] == norm_nome[diffs[0]]
-                    )
-                else:
-                    menor, maior = sorted((token, norm_nome), key=len)
-                    proximo = any(maior[:i] + maior[i + 1 :] == menor for i in range(len(maior)))
-                if proximo:
+                if self._distancia_edicao_ou_transposicao_1(token, norm_nome):
                     corrigida = re.sub(rf"\b{re.escape(token)}\b", norm_nome, norm_query)
+                    sugestoes.add((nome_original, corrigida))
+        if sugestoes:
+            return next(iter(sugestoes)) if len(sugestoes) == 1 else None
+
+        palavras = norm_query.split()
+        for t1, t2 in zip(palavras, palavras[1:], strict=False):
+            if not (t1.isalpha() and t2.isalpha() and len(t1) >= 5 and 1 <= len(t2) <= 3):
+                continue
+            junto = t1 + t2
+            if len(junto) < 6:
+                continue
+            for norm_nome, nome_original in nomes_unicos.items():
+                if junto == norm_nome or self._distancia_edicao_ou_transposicao_1(junto, norm_nome):
+                    corrigida = re.sub(
+                        rf"\b{re.escape(t1)}\s+{re.escape(t2)}\b",
+                        norm_nome,
+                        norm_query,
+                    )
                     sugestoes.add((nome_original, corrigida))
         return next(iter(sugestoes)) if len(sugestoes) == 1 else None
 

@@ -38,15 +38,27 @@ CEAF_SOURCE_URL = (
 )
 MAPS_SOURCE_URL = "https://info.saude.df.gov.br/como-garantir-seu-medicamento/"
 
+_CEAF_LEGACY_CNES_ALIASES: dict[str, str] = {
+    "CEAF-ASA-SUL": "2816741",
+    "CEAF-CEILANDIA": "6926967",
+    "CEAF-GAMA": "9317368",
+}
+
 _CEAF_POLOS: tuple[dict[str, Any], ...] = (
     {
-        "cnes": "CEAF-ASA-SUL",
+        "cnes": "2816741",
         "name": "Farmácia Asa Sul",
         "address": "Estação 102 Sul do Metrô - Subsolo, Asa Sul, Brasília - DF",
         "neighborhood_or_ra": "Plano Piloto (Asa Sul)",
+        "ra_canonica": "Plano Piloto",
+        "subarea": "Asa Sul",
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
+        "unit_category": "CEAF",
         "latitude": -15.805559821788533,
         "longitude": -47.89002923432857,
+        "coord_precision": "infosaude_oficial",
+        "coord_source": "infosaude_df",
+        "coord_verified": True,
         "google_maps_url": (
             "https://www.google.com/maps/search/?api=1&query=-15.805559821788533,-47.89002923432857"
         ),
@@ -70,13 +82,19 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "cnes": "CEAF-CEILANDIA",
+        "cnes": "6926967",
         "name": "Farmácia de Ceilândia",
         "address": "EQNN 18/20 Bloco B, Praça do Cidadão, Ceilândia Sul - DF",
         "neighborhood_or_ra": "Ceilândia",
+        "ra_canonica": "Ceilândia",
+        "subarea": "Ceilândia Sul",
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
+        "unit_category": "CEAF",
         "latitude": -15.814780572926943,
         "longitude": -48.10668412457063,
+        "coord_precision": "infosaude_oficial",
+        "coord_source": "infosaude_df",
+        "coord_verified": True,
         "google_maps_url": (
             "https://www.google.com/maps/search/?api=1&query=-15.814780572926943,-48.10668412457063"
         ),
@@ -98,13 +116,19 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "cnes": "CEAF-GAMA",
+        "cnes": "9317368",
         "name": "Farmácia do Gama",
         "address": "Praça 1, Setor Leste (ao lado da Rodoviária), Gama - DF",
         "neighborhood_or_ra": "Gama",
+        "ra_canonica": "Gama",
+        "subarea": "Setor Leste",
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
+        "unit_category": "CEAF",
         "latitude": -16.017253118821127,
         "longitude": -48.06224737829098,
+        "coord_precision": "infosaude_oficial",
+        "coord_source": "infosaude_df",
+        "coord_verified": True,
         "google_maps_url": (
             "https://www.google.com/maps/search/?api=1&query=-16.017253118821127,-48.06224737829098"
         ),
@@ -369,16 +393,21 @@ def parse_ceaf_stock_payload(
 def parse_establishments_payload(
     raw_estab: dict[str, Any], *, synced_at_utc: str | None = None
 ) -> dict[str, Any]:
-    """Converte resposta DSR de `Estabelecimentos` mantendo as 3 unidades CEAF-DF."""
+    """Converte resposta DSR de `Estabelecimentos` deduplicando as 3 unidades CEAF-DF."""
     ds_estab = raw_estab["results"][0]["result"]["data"]["dsr"]["DS"][0]
     rows = decode_powerbi_dsr(ds_estab)
     if not rows:
         raise ValueError("Painel de estabelecimentos retornou conjunto vazio.")
 
     pharmacies: list[dict[str, Any]] = [dict(p) for p in _CEAF_POLOS]
-    geolocated_count = len(_CEAF_POLOS)
+    seen_cnes = {str(p["cnes"]) for p in pharmacies}
     for row in rows:
-        cnes = str(row[0] or "")
+        cnes_raw = str(row[0] or "").strip()
+        cnes = _CEAF_LEGACY_CNES_ALIASES.get(cnes_raw, cnes_raw)
+        if cnes and cnes in seen_cnes:
+            continue
+        if cnes:
+            seen_cnes.add(cnes)
         name = str(row[1] or "")
         logradouro = str(row[2] or "")
         numero = str(row[3] or "")
@@ -389,7 +418,6 @@ def parse_establishments_payload(
         ptype = str(row[8] or "")
         address = ", ".join(part for part in (logradouro, numero, complemento) if part).strip()
         if lat is not None and lng is not None:
-            geolocated_count += 1
             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
         else:
             maps_url = f"https://www.google.com/maps/search/?api=1&query={name}+{bairro}+DF"
@@ -406,6 +434,9 @@ def parse_establishments_payload(
             }
         )
 
+    geolocated_count = sum(
+        1 for p in pharmacies if p.get("latitude") is not None and p.get("longitude") is not None
+    )
     collected_at = synced_at_utc or datetime.now(UTC).isoformat()
     return {
         "source_url": MAPS_SOURCE_URL,
@@ -418,6 +449,113 @@ def parse_establishments_payload(
         "geolocated_with_lat_lng": geolocated_count,
         "pharmacies": pharmacies,
     }
+
+
+_CURATED_FIELDS: tuple[str, ...] = (
+    "ra_canonica",
+    "subarea",
+    "unit_category",
+    "cep",
+    "cep_digits",
+    "phone",
+    "contact_email",
+    "covered_ras",
+    "cnes_data_atualizacao",
+)
+
+_COORD_META_FIELDS: tuple[str, ...] = (
+    "coord_precision",
+    "coord_source",
+    "coord_verified",
+    "google_maps_embed",
+)
+
+
+def _coords_iguais(
+    lat_a: Any,
+    lng_a: Any,
+    lat_b: Any,
+    lng_b: Any,
+    *,
+    tol: float = 1e-6,
+) -> bool:
+    return (
+        lat_a is not None
+        and lng_a is not None
+        and lat_b is not None
+        and lng_b is not None
+        and abs(float(lat_a) - float(lat_b)) <= tol
+        and abs(float(lng_a) - float(lng_b)) <= tol
+    )
+
+
+def mesclar_curadoria_estabelecimentos(
+    maps_out: dict[str, Any], curadoria_existente: dict[str, Any]
+) -> dict[str, Any]:
+    """Preserva enriquecimento territorial/CNES por CNES ao sincronizar estabelecimentos."""
+    por_cnes: dict[str, dict[str, Any]] = {}
+    for item in curadoria_existente.get("pharmacies", []):
+        if not isinstance(item, dict):
+            continue
+        cnes_raw = str(item.get("cnes") or "").strip()
+        if not cnes_raw:
+            continue
+        cnes = _CEAF_LEGACY_CNES_ALIASES.get(cnes_raw, cnes_raw)
+        por_cnes[cnes] = item
+
+    if not por_cnes:
+        return maps_out
+
+    mescladas: list[dict[str, Any]] = []
+    for row in maps_out.get("pharmacies", []):
+        atual = dict(row)
+        cnes_raw = str(atual.get("cnes") or "").strip()
+        cnes = _CEAF_LEGACY_CNES_ALIASES.get(cnes_raw, cnes_raw)
+        curado = por_cnes.get(cnes)
+        if curado is not None:
+            for campo in _CURATED_FIELDS:
+                if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+                    atual[campo] = curado[campo]
+            for texto_san in ("name", "address", "neighborhood_or_ra"):
+                valor_atual = str(atual.get(texto_san) or "")
+                valor_curado = curado.get(texto_san)
+                if "\ufffd" in valor_atual and isinstance(valor_curado, str) and valor_curado:
+                    atual[texto_san] = valor_curado
+            atual_lat, atual_lng = atual.get("latitude"), atual.get("longitude")
+            curado_lat, curado_lng = curado.get("latitude"), curado.get("longitude")
+            if (atual_lat is None or atual_lng is None) and (
+                curado_lat is not None and curado_lng is not None
+            ):
+                atual["latitude"] = curado_lat
+                atual["longitude"] = curado_lng
+                if curado.get("google_maps_url"):
+                    atual["google_maps_url"] = curado["google_maps_url"]
+                for campo in _COORD_META_FIELDS:
+                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+                        atual[campo] = curado[campo]
+            elif _coords_iguais(atual_lat, atual_lng, curado_lat, curado_lng):
+                if curado.get("google_maps_url"):
+                    atual["google_maps_url"] = curado["google_maps_url"]
+                for campo in _COORD_META_FIELDS:
+                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+                        atual[campo] = curado[campo]
+            elif atual_lat is not None and atual_lng is not None:
+                atual.setdefault("coord_verified", False)
+                atual.setdefault("coord_source", "infosaude_df")
+        mescladas.append(atual)
+
+    geolocated_count = sum(
+        1 for p in mescladas if p.get("latitude") is not None and p.get("longitude") is not None
+    )
+    resultado = {
+        **maps_out,
+        "total_establishments": len(mescladas),
+        "geolocated_with_lat_lng": geolocated_count,
+        "pharmacies": mescladas,
+    }
+    if curadoria_existente.get("release_version") and "release_version" not in resultado:
+        resultado["release_version"] = curadoria_existente["release_version"]
+    return resultado
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -464,6 +602,7 @@ def sync_infosaude_files(
     sync_maps: bool = True,
     timeout: float = 20.0,
     manifest_path: Path | None = None,
+    curated_maps_path: Path | None = None,
 ) -> dict[str, Any]:
     """Sincroniza estoque CEAF e (opcionalmente) estabelecimentos para `output_dir`."""
     collected_at = datetime.now(UTC).isoformat()
@@ -476,11 +615,18 @@ def sync_infosaude_files(
 
     maps_total: int | None = None
     if sync_maps:
+        maps_target = output_dir / "df_pharmacies_geolocated.json"
+        fonte_curada = curated_maps_path or (maps_target if maps_target.exists() else None)
+        curadoria_existente: dict[str, Any] | None = None
+        if fonte_curada is not None and fonte_curada.exists():
+            curadoria_existente = json.loads(fonte_curada.read_text(encoding="utf-8"))
         raw_estab = post_powerbi_query(
             DOC_MAPS_RESOURCE_KEY, build_establishments_query_payload(), timeout=timeout
         )
         maps_out = parse_establishments_payload(raw_estab, synced_at_utc=collected_at)
-        _atomic_write_json(output_dir / "df_pharmacies_geolocated.json", maps_out)
+        if curadoria_existente is not None:
+            maps_out = mesclar_curadoria_estabelecimentos(maps_out, curadoria_existente)
+        _atomic_write_json(maps_target, maps_out)
         maps_total = int(maps_out["total_establishments"])
 
     return {
@@ -512,9 +658,21 @@ def main() -> int:
         help="Manifesto do snapshot corrente a atualizar junto (ex.: "
         "data/manifests/ceaf_snapshot_current.json)",
     )
+    parser.add_argument(
+        "--curated-maps",
+        type=Path,
+        default=None,
+        help=(
+            "Arquivo JSON curado (somente leitura) para preservar campos CNES/RA ao gravar "
+            "em outra pasta"
+        ),
+    )
     args = parser.parse_args()
     summary = sync_infosaude_files(
-        args.output_dir, sync_maps=not args.no_maps, manifest_path=args.manifest
+        args.output_dir,
+        sync_maps=not args.no_maps,
+        manifest_path=args.manifest,
+        curated_maps_path=args.curated_maps,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

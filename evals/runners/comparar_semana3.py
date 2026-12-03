@@ -167,21 +167,38 @@ def _detectar_rota_na_resposta(texto: str) -> str:
     return "INDEFINIDA"
 
 
-_CITACAO = re.compile(r"\[Fonte:\s*([^|\]\n]+)\s*\|\s*(.+?),\s*p\.\s*(\d+)\s*\]", re.IGNORECASE)
+_CITACAO = re.compile(r"\[Fonte:\s*([^|\]\n]+)\s*\|\s*([^\]\n]+?)\s*\]", re.IGNORECASE)
+_SUFIXO_PAGINA = re.compile(r"^(.+?),\s*p\.\s*(\d+)$", re.IGNORECASE)
 
 
 def _verificar_citacao_normativa(resposta: str, evidencias: tuple[RetrievalHitDTO, ...]) -> bool:
-    """Todas as citações precisam identificar exatamente chunk, título e página recuperados."""
+    """Exige identificação exata de chunk, título e página/seção recuperados."""
     citacoes = list(_CITACAO.finditer(resposta))
     aberturas = len(re.findall(r"\[fonte\s*:", resposta, re.IGNORECASE))
     if not citacoes or len(citacoes) != aberturas:
         return False
     recuperados = {hit.chunk_id: hit for hit in evidencias}
     for citacao in citacoes:
-        chunk_id, titulo, pagina = citacao.groups()
+        chunk_id, resto = citacao.groups()
         hit = recuperados.get(chunk_id.strip())
-        if hit is None or titulo.strip() != hit.document_title or int(pagina) != hit.page_number:
+        if hit is None:
             return False
+        if hit.page_number is not None:
+            pagina_match = _SUFIXO_PAGINA.match(resto.strip())
+            if not pagina_match:
+                return False
+            titulo, pagina = pagina_match.groups()
+            if titulo.strip() != hit.document_title or int(pagina) != hit.page_number:
+                return False
+        else:
+            secao = str(hit.section or "").strip()
+            esperado = (
+                f"{hit.document_title} — {secao}"
+                if secao and secao != hit.document_title
+                else hit.document_title
+            )
+            if resto.strip() != esperado:
+                return False
     return True
 
 
@@ -231,10 +248,19 @@ def _media(valores: list[float | bool | None]) -> float | None:
     return round(sum(presentes) / len(presentes), 4) if presentes else None
 
 
+def _identidade_efetiva_par(res: GenerationResultDTO) -> tuple[str, str]:
+    reportado = (res.reported_model or "").strip()
+    if not reportado and res.provider_metadata:
+        meta_model = res.provider_metadata.get("model")
+        if isinstance(meta_model, str):
+            reportado = meta_model.strip()
+    return (res.provider.strip(), reportado or res.model_name.strip())
+
+
 def _status_par(a: GenerationResultDTO, b: GenerationResultDTO) -> str:
     if a.error_code or b.error_code:
         return "FALHA_PROVEDOR"
-    if (a.provider, a.model_name) != (b.provider, b.model_name):
+    if _identidade_efetiva_par(a) != _identidade_efetiva_par(b):
         return "PROVEDORES_INCOMPATIVEIS"
     if a.execution_kind == "synthetic" or b.execution_kind == "synthetic":
         return "SINTETICO"
@@ -438,7 +464,7 @@ def main() -> int:
         action="store_true",
         help="Fixture offline: testa encanamento, não qualidade de LLM",
     )
-    parser.add_argument("--provider", choices=("gemini", "ollama"))
+    parser.add_argument("--provider", choices=("gemini", "ollama", "groq"))
     parser.add_argument("--model", help="Identificador exato do modelo (ex.: qwen2.5:14b)")
     parser.add_argument(
         "--base-url", help="URL base do provedor Ollama (ex.: http://localhost:11434)"
@@ -463,7 +489,15 @@ def main() -> int:
         default=PROMPT_VERSION,
         help="semana3-v3: o modelo cita só o ID e o código completa título e página",
     )
+    parser.add_argument(
+        "--request-interval-seconds",
+        type=float,
+        default=0.0,
+        help="Intervalo mínimo em segundos entre chamadas reais ao provedor",
+    )
     args = parser.parse_args()
+    if args.request_interval_seconds < 0:
+        parser.error("--request-interval-seconds deve ser >= 0")
     if args.synthetic_smoke and args.provider:
         parser.error("Escolha simulação ou provedor real, nunca ambos")
     if args.synthetic_smoke:
@@ -524,7 +558,11 @@ def main() -> int:
     print(f"Coleta/checkpoints: {destino}", flush=True)
     relatorio = executar_experimento_comparativo(
         dataset_snapshot,
-        gerador=CheckpointGenerator(gerador, destino / "geracoes"),
+        gerador=CheckpointGenerator(
+            gerador,
+            destino / "geracoes",
+            min_interval_seconds=args.request_interval_seconds,
+        ),
         prompt_version=args.prompt_version,
     )
     relatorio["dataset"] = args.dataset.name

@@ -1,0 +1,24 @@
+{
+  "repository": "https://github.com/DESAFIO-2/data-engineering.git",
+  "origin_main_commit": "94be88d90f80a95a045d5eca631a91281a524519",
+  "release_path": "data/releases/unidades-sus-df-v1-aprovado-2026-12-01",
+  "release_version": "unidades-sus-df-v1-aprovado-2026-12-01",
+  "published_at_utc": "2026-12-01T22:29:09.893634+00:00",
+  "release_fingerprint": "1ad7c423815173e2c02f34539b8e3ff57972c7c8652e918b3cb51773ebc7757e",
+  "canonical_dataset_sha256": "7988a97db67b686161a68f57fd0adf849fbe0ff89940c361fdb0a010601b5eac",
+  "units_jsonl_sha256": "203a6fb13bc7cb4ab6b7d581ee8a38ad6f0f8625e933f9e05c7440ec83b3c3d5",
+  "df_pharmacies_geolocated_sha256": "d8f124d1f7b3bc5597cd652fc5c4b17160eef86b455ac39b88354e816b83781a",
+  "consumer_path": "data/processed/df_pharmacies_geolocated.json",
+  "consumer_endpoint": "GET /api/v1/pharmacies/nearby",
+  "counts": {
+    "ceaf_merged": 3,
+    "coords_enriched_from_cnes": 9,
+    "deduplicated_total": 228,
+    "input_total": 231,
+    "with_cep_cnes": 180,
+    "with_phone_cnes": 127,
+    "with_ra_canonica": 228,
+    "with_verified_coords": 183
+  },
+  "notes": "Deduplicação dos 3 polos CEAF (231->228), ra_canonica em 228/228 unidades (30 RAs), enriquecimento CNES/DATASUS (180 CEPs, 127 telefones, 9 novas coordenadas de UBS, 183 coordenadas verificadas) e saneamento UTF-8."
+}

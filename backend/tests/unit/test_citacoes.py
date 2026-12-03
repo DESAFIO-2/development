@@ -171,3 +171,31 @@ def test_protocolo_de_juiz_desconhecido_falha() -> None:
         avaliar_coleta_ragas(
             _coleta(), avaliador=_AvaliadorQueGuardaRespostas(), protocolo_juiz="x"
         )
+
+
+def test_fonte_sem_paginacao_nao_emite_pagina_zero() -> None:
+    from app.application.ports import RetrievalHitDTO
+    from app.seguranca.citacoes import formatar_citacao_evidencia, formatar_referencia_curta
+
+    hit = RetrievalHitDTO(
+        chunk_id="CHK-COMP-C05-S02-C03",
+        score=0.95,
+        source_id="C05_SES_DF",
+        document_title="CEAF: telecuidado farmacêutico",
+        section="Telecuidado farmacêutico e atendimento remoto",
+        page_number=None,
+        route_category="ALTO_CUSTO_CEAF",
+        text="Atendimento remoto para monitoramento.",
+    )
+    cit = formatar_citacao_evidencia(hit)
+    assert "p. 0" not in cit
+    assert (
+        cit == "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico — "
+        "Telecuidado farmacêutico e atendimento remoto]"
+    )
+    assert formatar_referencia_curta(hit) == (
+        "CEAF: telecuidado farmacêutico — Telecuidado farmacêutico e atendimento remoto"
+    )
+    expandido, contagem = expandir_citacoes("Consulte [CHK-COMP-C05-S02-C03].", [hit])
+    assert contagem == {"validas": 1, "fora_do_contexto": 0}
+    assert expandido == f"Consulte {cit}."

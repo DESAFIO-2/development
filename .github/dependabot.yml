@@ -44,3 +44,8 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
+    # Mantém a série Python 3.12 usada em backend/pyproject.toml (requires-python, Ruff py312, Mypy 3.12).
+    # `semver-major` sozinho não impede 3.12 -> 3.15; restringir >=3.13 evita PRs como o #66.
+    ignore:
+      - dependency-name: "python"
+        versions: [">=3.13"]

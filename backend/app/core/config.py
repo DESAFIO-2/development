@@ -5,6 +5,8 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"
+_DEFAULT_OLLAMA_AGENTS_MODEL = "qwen3.5:4b"
+_DEFAULT_FASTER_WHISPER_MODEL = "small"
 
 
 class Settings(BaseSettings):
@@ -26,12 +28,15 @@ class Settings(BaseSettings):
     llm_model_name: str = ""
     ollama_base_url: str = "http://localhost:11434"
     google_api_key: str = ""
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = "qwen/qwen3.8-27b"
 
     # Ativação explícita, independente dos experimentos da Semana 3.
     # Padrão offline/determinístico; local validado com Ollama `qwen3.5:4b`.
-    # Mantém GeminiRESTGeneratorAdapter plugável via APP_AGENTS_PROVIDER=gemini.
-    agents_provider: Literal["deterministic", "ollama", "gemini"] = "deterministic"
-    agents_model: str = "qwen3.5:4b"
+    # Mantém GeminiRESTGeneratorAdapter e GroqRESTGeneratorAdapter plugáveis via
+    # APP_AGENTS_PROVIDER.
+    agents_provider: Literal["deterministic", "ollama", "gemini", "groq"] = "deterministic"
+    agents_model: str = _DEFAULT_OLLAMA_AGENTS_MODEL
     agents_timeout_seconds: float = Field(default=60.0, gt=0, le=120)
     # Declaração explícita e conservadora de implantação auto-hospedada verificada:
     # loopback sozinho não libera envio sem consentimento externo.
@@ -45,15 +50,19 @@ class Settings(BaseSettings):
     # Declara que a conta Gemini é paga (no plano gratuito os prompts podem ser
     # usados pelo Google) e que o termo cobre a transferência internacional.
     gemini_plano_pago_confirmado: bool = False
+    # Declara que o uso da API Groq cobre não-treinamento/retenção e LGPD art. 33.
+    groq_termo_confirmado: bool = False
     # Teto de chamadas ao Gemini por dia (UTC), por processo. 0 = nenhuma chamada.
     gemini_cota_diaria: int = Field(default=500, ge=0)
 
     # Multimodalidade Semana 5 (STT desabilitado por padrão até ativação explícita)
-    stt_provider: Literal["disabled", "faster_whisper", "whisper_http"] = "disabled"
-    stt_model: str = "small"
+    stt_provider: Literal["disabled", "faster_whisper", "whisper_http", "groq_whisper"] = "disabled"
+    stt_model: str = _DEFAULT_FASTER_WHISPER_MODEL
+    groq_stt_model: str = "whisper-large-v3-turbo"
     stt_base_url: str = "http://localhost:8001"
     stt_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     stt_local_verificado: bool = False
+    stt_externo_liberado: bool = False
 
     # Diretório de Dados Processados
     data_processed_dir: Path = DATA_DIR / "processed"
@@ -121,6 +130,24 @@ class Settings(BaseSettings):
                 if origin.strip()
             )
         )
+
+    def resolver_agents_model(self) -> str:
+        """Resolve o modelo efetivo de geração sem herdar o default Ollama no Groq."""
+        modelo = self.agents_model.strip()
+        if self.agents_provider == "groq" and (
+            not modelo or modelo == _DEFAULT_OLLAMA_AGENTS_MODEL
+        ):
+            return self.groq_model.strip()
+        return modelo
+
+    def resolver_stt_model(self) -> str:
+        """Resolve o modelo efetivo de STT sem herdar o default faster-whisper no Groq."""
+        modelo = self.stt_model.strip()
+        if self.stt_provider == "groq_whisper" and (
+            not modelo or modelo == _DEFAULT_FASTER_WHISPER_MODEL
+        ):
+            return self.groq_stt_model.strip()
+        return modelo
 
 
 settings = Settings()

@@ -84,9 +84,14 @@ def executar_demonstracao(caso: str = "helena") -> int:
         print(f"\n   -> Item: {it.nome_digitado}")
         if hits:
             for rank, hit in enumerate(hits, start=1):
+                local_ref = (
+                    f"Pág. {hit.page_number}"
+                    if hit.page_number is not None and hit.page_number >= 1
+                    else (hit.section or "sem paginação")
+                )
                 print(
                     f"      [{rank}] Score: {hit.score:.4f} | Fonte: {hit.source_id} "
-                    f"({hit.document_title}, Pág. {hit.page_number})"
+                    f"({hit.document_title}, {local_ref})"
                 )
                 print(f"          Trecho: {hit.text[:130]}...")
         else:

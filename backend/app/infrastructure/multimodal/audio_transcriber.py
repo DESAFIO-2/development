@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib
 import io
 import json
 import logging
+import math
 import threading
 import time
 import urllib.error
@@ -15,12 +17,19 @@ import uuid
 from typing import Any, Literal
 
 from app.application.multimodal import AudioTranscriberPort, AudioTranscriptionDTO
+from app.core.config import settings
 from app.seguranca.arquivos import MAX_DURACAO_AUDIO_SEGUNDOS
+from app.seguranca.http_limits import (
+    RespostaHTTPExcedidaError,
+    abrir_url_com_deadline,
+    ler_resposta_limitada,
+)
 
 logger = logging.getLogger("app.multimodal.stt")
 
-STTProviderName = Literal["disabled", "faster_whisper", "whisper_http"]
+STTProviderName = Literal["disabled", "faster_whisper", "whisper_http", "groq_whisper"]
 _MAX_PCM16_BYTES = int((MAX_DURACAO_AUDIO_SEGUNDOS + 0.05) * 16_000) * 2
+MAX_STT_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class _AudioLongoDemaisError(ValueError):
@@ -263,6 +272,154 @@ def _validar_base_url(base_url: str) -> str:
     return limpa
 
 
+def _segmentos_indicam_silencio(parsed: dict[str, Any]) -> bool:
+    segments = parsed.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return False
+    metricas: list[tuple[float, float | None]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        raw_prob = seg.get("no_speech_prob")
+        if (
+            isinstance(raw_prob, int | float)
+            and not isinstance(raw_prob, bool)
+            and math.isfinite(float(raw_prob))
+        ):
+            raw_lp = seg.get("avg_logprob")
+            lp = (
+                float(raw_lp)
+                if isinstance(raw_lp, int | float)
+                and not isinstance(raw_lp, bool)
+                and math.isfinite(float(raw_lp))
+                else None
+            )
+            metricas.append((float(raw_prob), lp))
+    if not metricas:
+        return False
+    return all(
+        prob >= 0.80 or (prob >= 0.60 and lp is not None and lp <= -1.0) for prob, lp in metricas
+    )
+
+
+def _transcrever_whisper_openai_compat(
+    *,
+    endpoint_url: str,
+    provider_name: str,
+    model_name: str,
+    language: str,
+    timeout_seconds: float,
+    conteudo: bytes,
+    formato: str,
+    prompt: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> AudioTranscriptionDTO:
+    inicio = time.perf_counter()
+    ext = "".join(ch for ch in formato.lower() if ch.isalnum()) or "wav"
+    campos = {
+        "model": model_name,
+        "language": language,
+        "response_format": "verbose_json",
+    }
+    if prompt and prompt.strip():
+        campos["prompt"] = prompt.strip()
+    body, content_type = _montar_multipart(
+        conteudo,
+        filename=f"audio.{ext}",
+        campos=campos,
+    )
+    headers = {"Content-Type": content_type, **(extra_headers or {})}
+    req = urllib.request.Request(
+        endpoint_url,
+        data=body,
+        headers=headers,
+        method="POST",
+    )
+    try:
+        deadline = time.monotonic() + float(timeout_seconds)
+        with abrir_url_com_deadline(req, deadline_monotonic=deadline) as resp:
+            raw_bytes = ler_resposta_limitada(
+                resp,
+                max_bytes=MAX_STT_RESPONSE_BYTES,
+                deadline_monotonic=deadline,
+            )
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("text"), str):
+            raise ValueError("Resposta STT sem campo textual 'text'")
+    except (
+        urllib.error.URLError,
+        urllib.error.HTTPError,
+        http.client.HTTPException,
+        RespostaHTTPExcedidaError,
+        TimeoutError,
+        json.JSONDecodeError,
+        ValueError,
+        OSError,
+    ) as exc:
+        extra_log: dict[str, Any] = {"erro_tipo": type(exc).__name__, "provedor": provider_name}
+        if isinstance(exc, urllib.error.HTTPError):
+            extra_log["http_status"] = exc.code
+        logger.warning("stt_http_error", extra=extra_log)
+        latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
+        return AudioTranscriptionDTO(
+            text="",
+            language=language,
+            duration_seconds=None,
+            provider=provider_name,
+            model_name=model_name,
+            latency_ms=latencia_ms,
+            error_code="STT_INDISPONIVEL",
+        )
+
+    dur_raw = parsed.get("duration")
+    duracao: float | None
+    if dur_raw is None:
+        duracao = None
+    elif (
+        isinstance(dur_raw, int | float)
+        and not isinstance(dur_raw, bool)
+        and math.isfinite(float(dur_raw))
+        and float(dur_raw) >= 0.0
+    ):
+        duracao = round(float(dur_raw), 3)
+    else:
+        logger.warning(
+            "stt_http_error",
+            extra={"erro_tipo": "InvalidDuration", "provedor": provider_name},
+        )
+        latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
+        return AudioTranscriptionDTO(
+            text="",
+            language=language,
+            duration_seconds=None,
+            provider=provider_name,
+            model_name=model_name,
+            latency_ms=latencia_ms,
+            error_code="STT_INDISPONIVEL",
+        )
+
+    latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
+    if duracao is not None and duracao > MAX_DURACAO_AUDIO_SEGUNDOS:
+        return AudioTranscriptionDTO(
+            text="",
+            language=str(parsed.get("language") or language),
+            duration_seconds=duracao,
+            provider=provider_name,
+            model_name=model_name,
+            latency_ms=latencia_ms,
+            error_code="AUDIO_LONGO_DEMAIS",
+        )
+    texto_final = "" if _segmentos_indicam_silencio(parsed) else parsed["text"].strip()
+    return AudioTranscriptionDTO(
+        text=texto_final,
+        language=str(parsed.get("language") or language),
+        duration_seconds=duracao,
+        provider=provider_name,
+        model_name=model_name,
+        latency_ms=latencia_ms,
+    )
+
+
 class WhisperHTTPTranscriberAdapter(AudioTranscriberPort):
     """Cliente HTTP compatível com OpenAI Whisper (/v1/audio/transcriptions)."""
 
@@ -282,72 +439,77 @@ class WhisperHTTPTranscriberAdapter(AudioTranscriberPort):
         self.provedor_externo = provedor_externo
 
     def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
-        inicio = time.perf_counter()
         base_url = _validar_base_url(self.base_url)
-        ext = "".join(ch for ch in formato.lower() if ch.isalnum()) or "wav"
-        body, content_type = _montar_multipart(
-            conteudo,
-            filename=f"audio.{ext}",
-            campos={
-                "model": self.model_name,
-                "language": self.language,
-                "response_format": "verbose_json",
-            },
+        return _transcrever_whisper_openai_compat(
+            endpoint_url=f"{base_url}/v1/audio/transcriptions",
+            provider_name="whisper_http",
+            model_name=self.model_name,
+            language=self.language,
+            timeout_seconds=self.timeout_seconds,
+            conteudo=conteudo,
+            formato=formato,
         )
-        req = urllib.request.Request(
-            f"{base_url}/v1/audio/transcriptions",
-            data=body,
-            headers={"Content-Type": content_type},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(  # nosec B310
-                req, timeout=self.timeout_seconds
-            ) as resp:
-                raw_payload = resp.read().decode("utf-8")
-            parsed = json.loads(raw_payload)
-            if not isinstance(parsed, dict) or "text" not in parsed:
-                raise ValueError("Resposta STT sem campo 'text'")
-        except (
-            urllib.error.URLError,
-            urllib.error.HTTPError,
-            TimeoutError,
-            json.JSONDecodeError,
-            ValueError,
-            OSError,
-        ) as exc:
-            logger.warning("stt_http_error", extra={"erro_tipo": type(exc).__name__})
-            latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
+
+
+class GroqWhisperSTTAdapter(AudioTranscriberPort):
+    """Adaptador Groq Whisper (/openai/v1/audio/transcriptions) sempre externo (ADR 0012)."""
+
+    ENDPOINT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+    provedor_externo: bool = True
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        model_name: str | None = None,
+        timeout_seconds: float = 30.0,
+        language: str = "pt",
+        prompt: str | None = None,
+    ) -> None:
+        self.api_key = (
+            api_key if api_key is not None else settings.groq_api_key.get_secret_value()
+        ).strip()
+        self.model_name = (
+            model_name if model_name is not None else settings.groq_stt_model
+        ).strip()
+        self.timeout_seconds = timeout_seconds
+        self.language = language
+        self.prompt = prompt
+
+    def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
+        if not self.api_key:
             return AudioTranscriptionDTO(
                 text="",
                 language=self.language,
                 duration_seconds=None,
-                provider="whisper_http",
+                provider="groq_whisper",
                 model_name=self.model_name,
-                latency_ms=latencia_ms,
-                error_code="STT_INDISPONIVEL",
+                latency_ms=0.0,
+                error_code="CHAVE_NAO_CONFIGURADA",
             )
-
-        dur_raw = parsed.get("duration")
-        duracao = round(float(dur_raw), 3) if isinstance(dur_raw, int | float) else None
-        latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
-        if duracao is not None and duracao > MAX_DURACAO_AUDIO_SEGUNDOS:
+        if not self.model_name:
             return AudioTranscriptionDTO(
                 text="",
-                language=str(parsed.get("language") or self.language),
-                duration_seconds=duracao,
-                provider="whisper_http",
-                model_name=self.model_name,
-                latency_ms=latencia_ms,
-                error_code="AUDIO_LONGO_DEMAIS",
+                language=self.language,
+                duration_seconds=None,
+                provider="groq_whisper",
+                model_name="",
+                latency_ms=0.0,
+                error_code="MODELO_NAO_CONFIGURADO",
             )
-        return AudioTranscriptionDTO(
-            text=str(parsed.get("text", "")).strip(),
-            language=str(parsed.get("language") or self.language),
-            duration_seconds=duracao,
-            provider="whisper_http",
+        return _transcrever_whisper_openai_compat(
+            endpoint_url=self.ENDPOINT_URL,
+            provider_name="groq_whisper",
             model_name=self.model_name,
-            latency_ms=latencia_ms,
+            language=self.language,
+            timeout_seconds=self.timeout_seconds,
+            conteudo=conteudo,
+            formato=formato,
+            prompt=self.prompt,
+            extra_headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "sus-cidadao-backend/0.1",
+            },
         )
 
 
@@ -355,10 +517,11 @@ def build_audio_transcriber(
     provider: STTProviderName,
     *,
     model_name: str,
-    base_url: str,
-    timeout_seconds: float,
+    base_url: str = "",
+    timeout_seconds: float = 30.0,
     permitir_download: bool = True,
     provedor_externo: bool | None = None,
+    api_key: str | None = None,
 ) -> AudioTranscriberPort | None:
     """Constrói adaptador STT explícito; padrão `disabled` retorna None sem downloads.
 
@@ -377,5 +540,11 @@ def build_audio_transcriber(
             model_name=model_name,
             timeout_seconds=timeout_seconds,
             provedor_externo=True if provedor_externo is None else provedor_externo,
+        )
+    if provider == "groq_whisper":
+        return GroqWhisperSTTAdapter(
+            api_key=api_key,
+            model_name=model_name,
+            timeout_seconds=timeout_seconds,
         )
     raise ValueError(f"Provedor STT inválido: {provider}")

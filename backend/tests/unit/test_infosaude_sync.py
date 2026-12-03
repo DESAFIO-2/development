@@ -187,3 +187,167 @@ def test_data_nula_dsr_nao_herda_data_da_linha_anterior() -> None:
     parsed = parse_ceaf_stock_payload(raw)
     assert parsed["items"][0]["ultima_atualizacao"] == "26/11/2026 09:00:00"
     assert parsed["items"][1]["ultima_atualizacao"] == ""
+
+
+def test_parse_establishments_deduplica_ceaf_oficial_e_preserva_curadoria(
+    tmp_path: Path,
+) -> None:
+    raw = {
+        "results": [
+            {
+                "result": {
+                    "data": {
+                        "dsr": {
+                            "DS": [
+                                {
+                                    "ValueDicts": {},
+                                    "PH": [
+                                        {
+                                            "DM0": [
+                                                {
+                                                    "S": [{} for _ in range(9)],
+                                                    "C": [
+                                                        "2816741",
+                                                        "Farmácia Asa Sul Duplicada",
+                                                        "102 Sul",
+                                                        None,
+                                                        None,
+                                                        "Asa Sul",
+                                                        -15.805,
+                                                        -47.890,
+                                                        "CEAF",
+                                                    ],
+                                                    "Ø": 0,
+                                                },
+                                                {
+                                                    "S": [{} for _ in range(9)],
+                                                    "C": [
+                                                        "0010545",
+                                                        "HRBZ",
+                                                        "AREA ESPECIAL N\ufffd 2",
+                                                        None,
+                                                        None,
+                                                        "SETOR TRADICIONAL",
+                                                        None,
+                                                        None,
+                                                        "Atenção Secundária",
+                                                    ],
+                                                    "Ø": 0,
+                                                },
+                                            ]
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        ]
+    }
+    parsed = parse_establishments_payload(raw, synced_at_utc="2026-12-03T12:00:00+00:00")
+    assert parsed["total_establishments"] == 4
+    cnes_list = [p["cnes"] for p in parsed["pharmacies"]]
+    assert cnes_list.count("2816741") == 1
+
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "release_version": "unidades-sus-df-v1-aprovado-2026-12-01",
+                "pharmacies": [
+                    {
+                        "cnes": "0010545",
+                        "name": "HRBZ",
+                        "address": "AREA ESPECIAL Nº 2",
+                        "neighborhood_or_ra": "SETOR TRADICIONAL",
+                        "ra_canonica": "Brazlândia",
+                        "subarea": "Setor Tradicional",
+                        "cep": "72705-900",
+                        "phone": "(61) 3479-9600",
+                        "latitude": -15.67,
+                        "longitude": -48.20,
+                        "coord_verified": True,
+                        "google_maps_url": "https://maps.example/hrbz",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with patch(
+        "app.ingestion.infosaude_sync.post_powerbi_query",
+        side_effect=[_sample_ceaf_dsr(), raw],
+    ):
+        sync_infosaude_files(tmp_path)
+    merged = json.loads((tmp_path / "df_pharmacies_geolocated.json").read_text(encoding="utf-8"))
+    hrbz = next(p for p in merged["pharmacies"] if p["cnes"] == "0010545")
+    assert hrbz["ra_canonica"] == "Brazlândia"
+    assert hrbz["cep"] == "72705-900"
+    assert hrbz["address"] == "AREA ESPECIAL Nº 2"
+    assert hrbz["latitude"] == -15.67
+    assert merged["geolocated_with_lat_lng"] == 4
+    assert merged["release_version"] == "unidades-sus-df-v1-aprovado-2026-12-01"
+
+
+def test_coordenadas_novas_nao_herdam_verificacao_de_coordenadas_antigas() -> None:
+    from app.ingestion.infosaude_sync import mesclar_curadoria_estabelecimentos
+
+    curadoria = {
+        "pharmacies": [
+            {
+                "cnes": "0010545",
+                "ra_canonica": "Brazlândia",
+                "latitude": -15.6700,
+                "longitude": -48.2000,
+                "coord_verified": True,
+                "coord_source": "CNES_CURADO",
+                "coord_precision": "rooftop",
+                "google_maps_embed": "https://maps.example/embed-a",
+                "google_maps_url": "https://maps.example/a",
+            },
+            {
+                "cnes": "0010546",
+                "ra_canonica": "Ceilândia",
+                "latitude": -15.8200,
+                "longitude": -48.1100,
+                "coord_verified": True,
+                "coord_source": "CNES_CURADO",
+                "coord_precision": "rooftop",
+                "google_maps_url": "https://maps.example/b",
+            },
+        ]
+    }
+    nova_carga = {
+        "pharmacies": [
+            {
+                "cnes": "0010545",
+                "name": "HRBZ",
+                "latitude": -15.9999,
+                "longitude": -47.9999,
+                "google_maps_url": "https://maps.example/nova-carga",
+            },
+            {
+                "cnes": "0010546",
+                "name": "UBS Ceilândia",
+                "latitude": -15.8200,
+                "longitude": -48.1100,
+                "google_maps_url": "https://maps.example/raw-b",
+            },
+        ]
+    }
+    mesclado = mesclar_curadoria_estabelecimentos(nova_carga, curadoria)
+    alterada = mesclado["pharmacies"][0]
+    assert alterada["ra_canonica"] == "Brazlândia"
+    assert alterada["latitude"] == -15.9999
+    assert alterada["longitude"] == -47.9999
+    assert alterada["coord_verified"] is False
+    assert alterada["coord_source"] == "infosaude_df"
+    assert "coord_precision" not in alterada
+    assert "google_maps_embed" not in alterada
+    assert alterada["google_maps_url"] == "https://maps.example/nova-carga"
+
+    inalterada = mesclado["pharmacies"][1]
+    assert inalterada["coord_verified"] is True
+    assert inalterada["coord_source"] == "CNES_CURADO"
+    assert inalterada["coord_precision"] == "rooftop"
+    assert inalterada["google_maps_url"] == "https://maps.example/b"

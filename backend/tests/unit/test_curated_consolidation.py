@@ -227,8 +227,9 @@ def test_chunks_sincronizados_com_base_consolidada_e_manifesto() -> None:
     assert not (RAIZ_REPO / "data" / "processed" / "evidence_chunks_v2.json").exists()
 
     manifest = json.loads(caminho_manifest.read_text(encoding="utf-8"))
-    assert manifest["manifest_version"] == "2026.5.0"
+    assert manifest["manifest_version"] == "2026.6.0"
     assert manifest["engineering_source"] == "corpus-consolidado-v10-aprovado-2026-11-17"
+    assert manifest["complementares_source"] == "complementares-v1-aprovado-2026-11-29"
 
     assert (
         hashlib.sha256(ler_bytes_lf(caminho_meds)).hexdigest()
@@ -252,10 +253,16 @@ def test_chunks_sincronizados_com_base_consolidada_e_manifesto() -> None:
     )
 
     norm_chunks = json.loads(caminho_norm.read_text(encoding="utf-8"))
-    assert len(norm_chunks) == 20
+    assert len(norm_chunks) == 126
+    assert not any("C10-S01" in str(c["chunk_id"]) for c in norm_chunks)
     for nchk in norm_chunks:
         expected_sha = hashlib.sha256(str(nchk["text"]).encode("utf-8")).hexdigest()
         assert nchk["sha256"] == expected_sha
+        cid = str(nchk["chunk_id"])
+        if cid.startswith("CHK-COMP-C") and cid[10:11].isdigit():
+            assert nchk["page_number"] is None
+        else:
+            assert int(nchk["page_number"]) >= 1
 
     ev_chunks = json.loads(caminho_ev_chunks.read_text(encoding="utf-8"))
     assert len(ev_chunks) == 2114
@@ -292,6 +299,23 @@ def test_hybrid_retriever_recupera_fontes_complementares_consolidada() -> None:
     )
     assert any(h.chunk_id == "CHK-COMP-SEC-001" for h in hits)
 
+    # Cobertura nova vinda de complementares-v1 (C05 Telecuidado, C07 entrega/cadastro, C17 PFPB)
+    for consulta, prefixo in (
+        ("Telecuidado farmacêutico no CEAF como funciona atendimento remoto", "CHK-COMP-C05-"),
+        ("entrega domiciliar medicamento alto custo CEAF DF", "CHK-COMP-C07-"),
+        ("cadastro alto custo telefone 160 0800 renovação semestral", "CHK-COMP-C07-"),
+        ("Portaria 12.091/2026 Farmácia Popular regras", "CHK-COMP-C17-"),
+    ):
+        encontrados = retriever.search(consulta, top_k=3, min_score=0.18)
+        assert any(h.chunk_id.startswith(prefixo) for h in encontrados), (consulta, encontrados)
+
+    # Perguntas fora de escopo devem continuar abstendo (score abaixo do limiar).
+    for fora in (
+        "como atualizar boleto do IPVA no Detran DF",
+        "receita de bolo de cenoura com cobertura de chocolate",
+    ):
+        assert retriever.search(fora, top_k=3, min_score=0.18) == []
+
 
 def test_mlflow_experiment_tracker_registra_linhagem(tmp_path: Path) -> None:
     manifest_dir = tmp_path / "data" / "manifests"
@@ -309,7 +333,7 @@ def test_mlflow_experiment_tracker_registra_linhagem(tmp_path: Path) -> None:
         metrics={"hit_rate_at_3": 1.0, "mrr": 1.0},
     )
     assert rec.status == "FINISHED"
-    assert rec.tags["manifest_version"] == "2026.5.0"
+    assert rec.tags["manifest_version"] == "2026.6.0"
     assert len(rec.tags["evidence_chunks_sha256"]) == 64
     assert rec.tags["evidence_chunks_count"] == "2114"
     assert len(rec.tags["combined_sha256"]) == 64

@@ -1,6 +1,7 @@
 """Fixture de encanamento do runner. Não simula capacidade nem erros de modelos reais."""
 
 from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+from app.seguranca.citacoes import formatar_citacao_evidencia
 
 
 class SyntheticSmokeGenerator(GeneratorPort):
@@ -15,8 +16,7 @@ class SyntheticSmokeGenerator(GeneratorPort):
     ) -> GenerationResultDTO:
         text = "Fixture sintética sem resposta factual."
         if evidences:
-            hit = evidences[0]
-            text = f"[Fonte: {hit.chunk_id} | {hit.document_title}, p. {hit.page_number}]"
+            text = formatar_citacao_evidencia(evidences[0])
         return GenerationResultDTO(
             text, "synthetic_fixture", "smoke-v1", bool(evidences), execution_kind="synthetic"
         )

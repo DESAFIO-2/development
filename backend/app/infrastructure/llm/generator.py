@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -18,8 +19,15 @@ from app.core.config import settings
 from app.core.telemetry import trace_operation
 from app.guardrails.clinical import ClinicalGuardrail
 from app.guardrails.pii import PIIMasker
-from app.seguranca.citacoes import expandir_citacoes
+from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia
 from app.seguranca.esteira import Canal, delimitar_nao_confiavel
+from app.seguranca.http_limits import (
+    RespostaHTTPExcedidaError,
+    abrir_url_com_deadline,
+    ler_resposta_limitada,
+)
+
+MAX_LLM_RESPONSE_BYTES = 512 * 1024
 
 logger = logging.getLogger("app.llm")
 
@@ -152,7 +160,7 @@ def montar_prompt(
             return f"Trecho de referência {h.chunk_id} (metadados apresentados pelo sistema)"
         if prompt_version == PROMPT_VERSION_V3:
             return f"ID para citar: [{h.chunk_id}]"
-        return f"[Fonte: {h.chunk_id} | {h.document_title}, p. {h.page_number}]"
+        return formatar_citacao_evidencia(h)
 
     contexto = "\n\n".join(
         delimitar_nao_confiavel(
@@ -199,6 +207,8 @@ class RESTGenerator(GeneratorPort):
         def result(
             text: str = "", *, error: str | None = None, kind: str = "llm"
         ) -> GenerationResultDTO:
+            raw_rep = metadata.get("model")
+            reported = raw_rep.strip() if isinstance(raw_rep, str) and raw_rep.strip() else None
             return GenerationResultDTO(
                 text=text,
                 provider=self.provider,
@@ -208,6 +218,7 @@ class RESTGenerator(GeneratorPort):
                 error_code=error,
                 execution_kind=kind,
                 provider_metadata=metadata or None,
+                reported_model=reported,
             )
 
         if not self.skip_input_guardrail:
@@ -223,6 +234,8 @@ class RESTGenerator(GeneratorPort):
             )
         if not self.model_name:
             return result(error="MODELO_NAO_CONFIGURADO")
+        if precheck_error := self._precheck_error():
+            return result(error=precheck_error)
         if self.cota is not None and not self.cota.consumir():
             logger.warning(
                 "cota diaria do provedor esgotada",
@@ -230,34 +243,22 @@ class RESTGenerator(GeneratorPort):
             )
             return result(error="COTA_DIARIA_ESGOTADA")
         try:
+            deadline = time.monotonic() + float(self.timeout_seconds)
             contexto = evidences if is_rag else ()
             request = self._request(montar_prompt(question, contexto, self.prompt_version))
             with (
                 trace_operation("llm"),
-                urllib.request.urlopen(  # nosec B310
-                    request, timeout=self.timeout_seconds
-                ) as response,
+                abrir_url_com_deadline(request, deadline_monotonic=deadline) as response,
             ):
-                body = json.loads(response.read().decode("utf-8"))
-            if self.provider == "ollama_local":
-                metadata.update(
-                    {
-                        key: body[key]
-                        for key in (
-                            "model",
-                            "done",
-                            "done_reason",
-                            "prompt_eval_count",
-                            "eval_count",
-                            "total_duration",
-                            "load_duration",
-                            "eval_duration",
-                        )
-                        if key in body
-                    }
+                raw_body = ler_resposta_limitada(
+                    response,
+                    max_bytes=MAX_LLM_RESPONSE_BYTES,
+                    deadline_monotonic=deadline,
                 )
-                if body.get("done_reason") == "length" or body.get("done") is False:
-                    return result(str(body.get("response", "")), error="RESPOSTA_TRUNCADA")
+            body = json.loads(raw_body.decode("utf-8"))
+            truncado = self._processar_metadados_e_truncamento(body, metadata)
+            if truncado is not None:
+                return result(truncado, error="RESPOSTA_TRUNCADA")
             text = self._text(body)
             if not text.strip():
                 return result(error="RESPOSTA_VAZIA")
@@ -268,10 +269,18 @@ class RESTGenerator(GeneratorPort):
             return result(text.strip())
         except urllib.error.HTTPError as exc:
             return result(error=f"HTTP_{exc.code}")
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except RespostaHTTPExcedidaError:
+            return result(error="RESPOSTA_MUITO_GRANDE")
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
             return result(error="TRANSPORTE_INDISPONIVEL")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             return result(error="CONFIGURACAO_OU_RESPOSTA_INVALIDA")
+
+    def _precheck_error(self) -> str | None:
+        return None
+
+    def _processar_metadados_e_truncamento(self, body: Any, metadata: dict[str, Any]) -> str | None:
+        return None
 
     def _request(self, prompt: str) -> urllib.request.Request:
         raise NotImplementedError
@@ -378,6 +387,29 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
             response.read()
         return round((time.perf_counter() - started) * 1000, 2)
 
+    def _processar_metadados_e_truncamento(self, body: Any, metadata: dict[str, Any]) -> str | None:
+        if not isinstance(body, dict):
+            return None
+        metadata.update(
+            {
+                key: body[key]
+                for key in (
+                    "model",
+                    "done",
+                    "done_reason",
+                    "prompt_eval_count",
+                    "eval_count",
+                    "total_duration",
+                    "load_duration",
+                    "eval_duration",
+                )
+                if key in body
+            }
+        )
+        if body.get("done_reason") == "length" or body.get("done") is False:
+            return str(body.get("response", ""))
+        return None
+
     def _request(self, prompt: str) -> urllib.request.Request:
         if urllib.parse.urlparse(self.base_url).scheme not in {"http", "https"}:
             raise ValueError("Esquema de URL inválido")
@@ -411,6 +443,85 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
         return text
 
 
+class GroqRESTGeneratorAdapter(RESTGenerator):
+    """Adaptador REST Groq OpenAI-compatível (sem fallback automático)."""
+
+    ENDPOINT_URL = "https://api.groq.com/openai/v1/chat/completions"
+    provider = "groq_openai_compat"
+    provedor_externo = True
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model_name: str | None = None,
+        timeout_seconds: float = 30.0,
+        prompt_version: str = PROMPT_VERSION,
+        skip_input_guardrail: bool = False,
+        max_tokens: int = 450,
+    ) -> None:
+        self.api_key = (
+            api_key if api_key is not None else settings.groq_api_key.get_secret_value()
+        ).strip()
+        self.model_name = (model_name if model_name is not None else settings.groq_model).strip()
+        self.timeout_seconds = timeout_seconds
+        self.prompt_version = _validar_versao(prompt_version)
+        self.skip_input_guardrail = skip_input_guardrail
+        self.max_tokens = max_tokens
+
+    def _precheck_error(self) -> str | None:
+        return "CHAVE_NAO_CONFIGURADA" if not self.api_key else None
+
+    def _processar_metadados_e_truncamento(self, body: Any, metadata: dict[str, Any]) -> str | None:
+        if not isinstance(body, dict):
+            return None
+        if isinstance(body.get("model"), str):
+            metadata["model"] = body["model"]
+        usage = body.get("usage")
+        if isinstance(usage, dict):
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                if isinstance(usage.get(key), int):
+                    metadata[key] = usage[key]
+        choices = body.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            finish_reason = choices[0].get("finish_reason")
+            if isinstance(finish_reason, str):
+                metadata["finish_reason"] = finish_reason
+            if finish_reason == "length":
+                msg = choices[0].get("message")
+                content = msg.get("content") if isinstance(msg, dict) else ""
+                return content if isinstance(content, str) else ""
+        return None
+
+    def _request(self, prompt: str) -> urllib.request.Request:
+        if not self.api_key:
+            raise ValueError("Chave não configurada")
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": self.system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.0,
+            "max_tokens": self.max_tokens,
+        }
+        return urllib.request.Request(
+            self.ENDPOINT_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "sus-cidadao-backend/0.1",
+            },
+            method="POST",
+        )
+
+    def _text(self, body: Any) -> str:
+        content = body["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise ValueError("Texto inválido")
+        return content
+
+
 def build_generator(
     provider: str | None = None,
     *,
@@ -421,6 +532,7 @@ def build_generator(
     skip_input_guardrail: bool = False,
     cota_diaria: int | None = None,
     provedor_externo: bool | None = None,
+    api_key: str | None = None,
 ) -> GeneratorPort:
     """`cota_diaria` só vale para o Gemini (pago); None = sem teto (evals e experimentos)."""
     escolhido = (provider or settings.llm_provider).strip().lower()
@@ -443,4 +555,12 @@ def build_generator(
             skip_input_guardrail=skip_input_guardrail,
             provedor_externo=True if provedor_externo is None else provedor_externo,
         )
-    raise ValueError("Provedor deve ser gemini ou ollama; simulação exige --synthetic-smoke")
+    if escolhido == "groq":
+        return GroqRESTGeneratorAdapter(
+            api_key=api_key,
+            model_name=model_name,
+            timeout_seconds=timeout_seconds if timeout_seconds is not None else 30.0,
+            prompt_version=prompt_version,
+            skip_input_guardrail=skip_input_guardrail,
+        )
+    raise ValueError("Provedor deve ser gemini, ollama ou groq; simulação exige --synthetic-smoke")

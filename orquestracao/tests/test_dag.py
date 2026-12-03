@@ -71,8 +71,9 @@ def test_nenhuma_tarefa_chama_llm(dagbag: DagBag) -> None:
 
 def test_infosaude_nao_grava_nos_dados_versionados(dagbag: DagBag) -> None:
     comando = dagbag.dags[DAG_ID].task_dict["consultar_infosaude"].bash_command  # type: ignore[attr-defined]
-    assert "data/processed" not in comando
-    assert "output/airflow/" in comando
+    assert "--output-dir output/airflow/" in comando
+    assert "--output-dir data/processed" not in comando
+    assert "--curated-maps data/processed/df_pharmacies_geolocated.json" in comando
 
 
 def test_smoke_sintetico_nao_vai_para_o_mlflow(dagbag: DagBag) -> None:

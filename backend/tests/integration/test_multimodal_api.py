@@ -84,7 +84,9 @@ def _construir_wav_pcm(duracao_segundos: float = 1.0, sample_rate: int = 16_000)
         wav_f.setnchannels(1)
         wav_f.setsampwidth(2)
         wav_f.setframerate(sample_rate)
-        wav_f.writeframes(struct.pack("<h", 0) * num_frames)
+        wav_f.writeframes(
+            (struct.pack("<hh", 2500, -2500) * (num_frames // 2 + 1))[: num_frames * 2]
+        )
     return buf.getvalue()
 
 
@@ -359,10 +361,10 @@ def test_whisper_http_transcriber_adapter_mockado_e_erro() -> None:
 
     class _FakeResp:
         def __init__(self, payload: dict[str, Any]) -> None:
-            self._raw = json.dumps(payload).encode("utf-8")
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
 
-        def read(self) -> bytes:
-            return self._raw
+        def read(self, n: int = -1) -> bytes:
+            return self._buf.read(n)
 
         def __enter__(self) -> _FakeResp:
             return self

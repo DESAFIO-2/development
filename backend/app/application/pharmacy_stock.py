@@ -33,6 +33,12 @@ class PharmacyLocationDTO(BaseModel):
     google_maps_url: str = ""
     covered_ras: list[str] | None = None
     distance_km: float | None = None
+    ra_canonica: str | None = None
+    subarea: str | None = None
+    cep: str | None = None
+    phone: str | None = None
+    unit_category: str | None = None
+    coord_verified: bool | None = None
 
 
 class NearbyPharmaciesResponseDTO(BaseModel):

@@ -44,6 +44,7 @@ _TERMOS_NAO_PESSOA: frozenset[str] = frozenset(
         "ressonancia magnetica",
         "centro especializado",
         "centro especializado em doencas",
+        "assistencia farmaceutica",
         "policlinica",
         "policlinica de planaltina",
         "policlinica de taguatinga",
@@ -108,7 +109,16 @@ class PIIMasker:
     )
     # Palavras com inicial maiúscula que seguem "Seu"/"Sou a" sem ser nome de pessoa.
     _NAO_NOME_APOS_TRATAMENTO: frozenset[str] = frozenset(
-        {"cartao", "remedio", "medicamento", "exame", "pedido", "cadastro", "acesso", "favor"}
+        {
+            "cartao",
+            "remedio",
+            "medicamento",
+            "exame",
+            "pedido",
+            "cadastro",
+            "acesso",
+            "favor",
+        }
     )
 
     def _substituir_nome_livre(self, match: re.Match[str], cont: list[int]) -> str:
@@ -124,7 +134,10 @@ class PIIMasker:
         # explícita ("me chamo", "paciente:") continua sensível mesmo com esse nome.
         if match.group("prefixo_para") and nome_ascii in _TERMOS_NAO_PESSOA:
             return match.group(0)
-        if match.group("prefixo_cap") and nome_ascii.split()[0] in self._NAO_NOME_APOS_TRATAMENTO:
+        if match.group("prefixo_cap") and (
+            nome_ascii.split()[0] in self._NAO_NOME_APOS_TRATAMENTO
+            or nome_ascii == "conselho de classe"
+        ):
             return match.group(0)
         cont[0] += 1
         return f"{prefixo_bruto}[PACIENTE_DESIDENTIFICADO_LGPD]"
@@ -135,11 +148,11 @@ class PIIMasker:
         tipos_detectados: list[str] = []
         total = 0
 
-        if self._PATIENT_NAME_PATTERN.search(sanitizado):
-            sanitizado, count = self._PATIENT_NAME_PATTERN.subn(
-                r"\1: [PACIENTE_DESIDENTIFICADO_LGPD]", sanitizado
-            )
-            total += count
+        sanitizado, rotulados = self._PATIENT_NAME_PATTERN.subn(
+            r"\1: [PACIENTE_DESIDENTIFICADO_LGPD]", sanitizado
+        )
+        if rotulados > 0:
+            total += rotulados
             tipos_detectados.append("PATIENT_NAME")
 
         livres = [0]

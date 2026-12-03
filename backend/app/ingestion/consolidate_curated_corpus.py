@@ -1536,7 +1536,12 @@ def consolidar_normative_chunks(
     )
     # Mantém apenas os 13 chunks originais (evita duplicação em reexecuções idempotentes)
     ids_complementares = {c["chunk_id"] for c in CURATED_COMPLEMENTARY_NORMATIVE_CHUNKS}
-    base_13 = [c for c in chunks_atuais if c["chunk_id"] not in ids_complementares]
+    ported_comp_re = re.compile(r"^CHK-COMP-C\d{2}-[SQ]\d{2}-C\d{2}$")
+    base_13 = [
+        c
+        for c in chunks_atuais
+        if c["chunk_id"] not in ids_complementares and not ported_comp_re.match(str(c["chunk_id"]))
+    ]
 
     consolidados: list[dict[str, Any]] = []
     for c in base_13:
@@ -1693,12 +1698,13 @@ def atualizar_manifesto(
     ).hexdigest()
 
     manifest: dict[str, Any] = {
-        "manifest_version": "2026.5.0",
+        "manifest_version": "2026.6.0",
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "engineering_source": origem["release_version"],
         "engineering_source_commit": origem["origin_main_commit"],
         "engineering_source_manifest_sha256": origem["published_release_manifest_sha256"],
         "engineering_source_corpus_fingerprint": origem["corpus_fingerprint"],
+        "complementares_source": "complementares-v1-aprovado-2026-11-29",
         "canonical_medications_sha256": meds_sha,
         "normative_chunks_sha256": norm_sha,
         "evidence_chunks_v3_sha256": ev_chunks_sha,
@@ -1756,6 +1762,10 @@ def executar_pipeline_consolidacao(raiz: Path = RAIZ_REPO) -> dict[str, Any]:
     caminho_meds.write_text(meds_json, encoding="utf-8", newline="\n")
 
     norm_chunks = consolidar_normative_chunks(caminho_norm)
+    if (raiz / "data" / "staging" / "complementares_v1" / "chunks.jsonl").exists():
+        from app.ingestion.portar_complementares import carregar_complementares_v1
+
+        norm_chunks = [*norm_chunks, *carregar_complementares_v1(raiz)]
     caminho_norm.write_text(
         json.dumps(norm_chunks, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

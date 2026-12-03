@@ -21,6 +21,7 @@ from app.domain.prescription import MedicationItemInput, PrescriptionAuditReques
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.llm import (
     GeminiRESTGeneratorAdapter,
+    GroqRESTGeneratorAdapter,
     OllamaRESTGeneratorAdapter,
     build_generator,
 )
@@ -153,6 +154,12 @@ def test_provedor_ausente_nao_gera_resposta_sintetica() -> None:
     assert r.error_code is not None
     assert r.text == ""
     assert r.provider == "google_gemini_rest"
+    r_groq = GroqRESTGeneratorAdapter(api_key="", model_name="llama-3.3-70b-versatile").generate(
+        "losartana"
+    )
+    assert r_groq.error_code == "CHAVE_NAO_CONFIGURADA"
+    assert r_groq.text == ""
+    assert r_groq.provider == "groq_openai_compat"
     r = OllamaRESTGeneratorAdapter(base_url="ftp://invalid", model_name="model-test").generate(
         "losartana"
     )

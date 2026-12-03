@@ -103,6 +103,23 @@ def test_tabular_matcher_nucleo_concentracao_intercalada_e_sugestao() -> None:
     assert sugestao[0] == "ibuprofeno"
     assert "ibuprofeno" in sugestao[1]
 
+    # DCBs com sal no nome e quebra silábica do STT também disparam sugestão única.
+    sug_los = matcher.sugerir_correcao_ortografica("Preciso retirar losartan na 50mg em ceilandia")
+    assert sug_los is not None
+    assert sug_los[0] == "losartana potássica"
+    assert "losartana" in sug_los[1]
+
+    sug_met = matcher.sugerir_correcao_ortografica("Quero retirar metformna 850 mg")
+    assert sug_met is not None
+    assert sug_met[0] == "cloridrato de metformina"
+    assert "metformina" in sug_met[1]
+
+    sug_ato = matcher.sugerir_correcao_ortografica("Onde pego atorvastatin 20 mg")
+    assert sug_ato is not None
+    assert "atorvastatina" in sug_ato[1]
+
+    assert matcher.sugerir_correcao_ortografica("Preciso retirar documentos em ceilandia") is None
+
 
 def test_associacao_tres_componentes_preserva_pares_e_ordem() -> None:
     from dataclasses import replace

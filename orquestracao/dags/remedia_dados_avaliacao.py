@@ -66,10 +66,14 @@ with DAG(
 ) as dag:
     consultar_infosaude = BashOperator(
         task_id="consultar_infosaude",
-        doc_md="Baixa o estoque CEAF e as farmácias do InfoSaúde-DF numa pasta da execução.",
+        doc_md=(
+            "Baixa o estoque CEAF e as farmácias do InfoSaúde-DF numa pasta da execução, "
+            "mesclando somente em leitura o enriquecimento territorial de df_pharmacies_geolocated."
+        ),
         bash_command=comando(
             f"mkdir -p {PASTA_INFOSAUDE} &&",
             f"{PYTHON} -m app.ingestion.infosaude_sync --output-dir {PASTA_INFOSAUDE}",
+            "--curated-maps data/processed/df_pharmacies_geolocated.json",
         ),
         # Única tarefa com nova tentativa: depende da rede e da API pública.
         retries=2,

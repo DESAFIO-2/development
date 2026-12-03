@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
+
 from app.application.ports import RetrieverPort
 from app.retrieval.lexical_retrievers import BM25Retriever, TFIDFRetriever
 from app.retrieval.schemas import NormativeChunkDTO, RetrievalHitDTO
 from app.retrieval.tabular_matcher import CanonicalMedicationItem, TabularDCBMatcher
 from app.retrieval.text_normalizer import normalizar_texto_pt
+
+_CHILD_FRAGMENT_ID_RE = re.compile(r"^CHK-COMP-C\d+-[SQ]\d+-C\d+$")
 
 
 class HybridRetriever(RetrieverPort):
@@ -53,6 +57,20 @@ class HybridRetriever(RetrieverPort):
             "cedin",
             "dignidade",
             "menstrual",
+            "telecuidado",
+            "domiciliar",
+            "renovacao",
+            "portaria",
+            "cadastro",
+            "cbaf",
+            "cesaf",
+            "ceaf",
+            "pfpb",
+            "documentacao",
+            "representante",
+            "12091",
+            "160",
+            "0800",
         }
     )
 
@@ -125,6 +143,11 @@ class HybridRetriever(RetrieverPort):
                 final_score = 0.35 * lexical_score
             else:
                 final_score = 0.30 * lexical_score
+
+            # Evita que um fragmento filho curto supere normas consolidadas completas por
+            # densidade lexical (reproduzido em GOLD-017 ao portar complementares-v1).
+            if _CHILD_FRAGMENT_ID_RE.match(chunk.chunk_id):
+                final_score *= 0.92
 
             if final_score >= min_score:
                 resultados.append(

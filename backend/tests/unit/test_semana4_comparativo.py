@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from evals.runners.semana4_comparativo import run_comparison
+from pydantic import SecretStr
 
 from app.container import ServiceContainer, build_services
 
@@ -223,3 +224,127 @@ def test_semana4_comparativo_bloqueio_consentimento_entra_como_falha_nao_como_ll
     assert caso["generation_status"] == "FALHA_PROVEDOR"
     assert caso["error_code"] == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
     assert not list((tmp_path / "checkpoints").glob("*.json"))
+
+
+def test_semana4_comparativo_groq_sem_ollama_e_com_consentimento(
+    tmp_path: Path, services: ServiceContainer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from io import BytesIO
+
+    from evals.runners import semana4_comparativo
+
+    from app.core import config
+
+    sentinel = "gsk_sentinela_s4_nao_vazar"
+    monkeypatch.setenv("APP_GROQ_API_KEY", sentinel)
+    monkeypatch.setattr(config.settings, "groq_api_key", SecretStr(sentinel))
+
+    # Sem consentimento: nenhuma chamada externa nem consulta a ollama_identity
+    dir_bloqueado = tmp_path / "bloqueado"
+    with (
+        patch(
+            "evals.runners.semana4_comparativo.ollama_identity",
+            side_effect=AssertionError("groq não deve consultar ollama_identity"),
+        ),
+        patch("urllib.request.urlopen", side_effect=AssertionError("não pode chamar rede")),
+    ):
+        bloqueado = run_comparison(
+            run_dir=dir_bloqueado,
+            models=["llama-3.3-70b-versatile"],
+            base_url="https://api.groq.com/openai/v1/chat/completions",
+            timeout_seconds=10.0,
+            provider="groq",
+            limit=1,
+            autorizar_ia_externa=False,
+            services=services,
+        )
+    assert bloqueado["status_cientifico"] == "COLETA_COM_FALHAS_PROVEDOR"
+    assert (
+        bloqueado["resultados_por_modelo"]["llama-3.3-70b-versatile"][0]["error_code"]
+        == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+    )
+
+    class _FakeResp(BytesIO):
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    dir_ok = tmp_path / "ok"
+    body = {
+        "model": "llama-3.3-70b-versatile",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": ("A Farmácia de Alto Custo de Ceilândia fica na Praça do Cidadão."),
+                },
+            }
+        ],
+    }
+    with (
+        patch(
+            "evals.runners.semana4_comparativo.ollama_identity",
+            side_effect=AssertionError("groq não deve consultar ollama_identity"),
+        ),
+        patch("urllib.request.urlopen", return_value=_FakeResp(json.dumps(body).encode("utf-8"))),
+    ):
+        ok = run_comparison(
+            run_dir=dir_ok,
+            models=["llama-3.3-70b-versatile"],
+            base_url="https://api.groq.com/openai/v1/chat/completions",
+            timeout_seconds=10.0,
+            provider="groq",
+            limit=1,
+            autorizar_ia_externa=True,
+            services=services,
+        )
+    assert ok["provider"] == "groq"
+    assert ok["status_cientifico"] == "COLETA_CONCLUIDA_REVISAO_PENDENTE"
+    caso_ok = ok["resultados_por_modelo"]["llama-3.3-70b-versatile"][0]
+    assert caso_ok["generation_status"] == "GERADO"
+    assert caso_ok["provider"] == "groq_openai_compat"
+    assert sentinel not in (dir_ok / "resultado.json").read_text(encoding="utf-8")
+
+    dir_cli = tmp_path / "cli_status"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "semana4_comparativo.py",
+            "--provider",
+            "groq",
+            "--pilot",
+            "--status-only",
+            "--run-dir",
+            str(dir_cli),
+        ],
+    )
+    assert semana4_comparativo.main() == 0
+    cli_report = json.loads((dir_cli / "resultado.json").read_text(encoding="utf-8"))
+    assert cli_report["provider"] == "groq"
+    assert cli_report["models"] == ["qwen/qwen3.8-27b"]
+
+    dir_gen = tmp_path / "cli_gen"
+    gen_path = Path(__file__).resolve().parents[3] / "evals/datasets/semana4_generalizacao_v1.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "semana4_comparativo.py",
+            "--synthetic-smoke",
+            "--scenarios-file",
+            str(gen_path),
+            "--run-dir",
+            str(dir_gen),
+        ],
+    )
+    assert semana4_comparativo.main() == 0
+    gen_report = json.loads((dir_gen / "resultado.json").read_text(encoding="utf-8"))
+    assert gen_report["casos_planejados"] == 6
+    casos_gen = gen_report["resultados_por_modelo"]["qwen3.5:4b"]
+    assert [c["case_id"] for c in casos_gen][0] == "gen_ceaf_gama_endereco"

@@ -31,12 +31,14 @@ from fastapi.testclient import TestClient
 
 from app.agents.demo_multimodal import (
     SyntheticManifestTranscriber,
+    _cabecalho_consentimento_sintetico,
     _chamar_endpoint,
     _substituir_transcritor,
 )
 from app.application.multimodal import AudioTranscriberPort
 from app.application.ports import adaptador_usa_terceiro_externo
 from app.container import build_services, set_services
+from app.core.config import settings
 from app.infrastructure.multimodal.audio_transcriber import (
     FasterWhisperTranscriberAdapter,
     build_audio_transcriber,
@@ -211,13 +213,25 @@ def main() -> int:
     parser.add_argument("--synthetic-smoke", action="store_true")
     parser.add_argument(
         "--stt-provider",
-        choices=("faster_whisper", "whisper_http"),
+        choices=("faster_whisper", "whisper_http", "groq_whisper"),
         default="faster_whisper",
     )
-    parser.add_argument("--stt-model", default="base")
+    parser.add_argument("--stt-model", default=None)
     parser.add_argument("--stt-base-url", default="http://localhost:8001")
+    parser.add_argument(
+        "--autorizar-ia-externa",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Autoriza explicitamente STT externo via conta sintética com opt-in LGPD "
+            "(padrão: False)."
+        ),
+    )
     args = parser.parse_args()
 
+    stt_model = args.stt_model or (
+        settings.groq_stt_model if args.stt_provider == "groq_whisper" else "base"
+    )
     manifesto_fixtures = _validar_integridade_fixtures(args.fixtures_dir)
     is_real_stt = not args.synthetic_smoke
     modo_rotulo: Literal["REAL_STT", "SYNTHETIC_SMOKE"] = (
@@ -226,13 +240,14 @@ def main() -> int:
     out_dir = args.out_dir or (
         RAIZ
         / "evals/reports/semana5_multimodal"
-        / ("synthetic_smoke" if not is_real_stt else f"{args.stt_provider}_{args.stt_model}")
+        / ("synthetic_smoke" if not is_real_stt else f"{args.stt_provider}_{stt_model}")
     )
 
     identidade = {
         "modo": modo_rotulo,
+        "autorizar_ia_externa": args.autorizar_ia_externa,
         "stt_provider": "synthetic_smoke" if not is_real_stt else args.stt_provider,
-        "stt_model": "manifest-fixture" if not is_real_stt else args.stt_model,
+        "stt_model": "manifest-fixture" if not is_real_stt else stt_model,
         "fixtures_sha256": digest(manifesto_fixtures),
         "sources": source_hashes(RAIZ),
     }
@@ -245,7 +260,7 @@ def main() -> int:
     else:
         transcriber = build_audio_transcriber(
             args.stt_provider,
-            model_name=args.stt_model,
+            model_name=stt_model,
             base_url=args.stt_base_url,
             timeout_seconds=60.0,
         )
@@ -297,13 +312,24 @@ def main() -> int:
     base_services = build_services()
     try:
         with TestClient(app) as client:
+            auth_headers = (
+                _cabecalho_consentimento_sintetico(client)
+                if is_real_stt
+                and args.autorizar_ia_externa
+                and adaptador_usa_terceiro_externo(recording_transcriber)
+                else None
+            )
             _substituir_transcritor(base_services, recording_transcriber)
             try:
                 for nome, pdf_p, audio_p, form_data in plano:
                     recording_transcriber.last_dto = None
                     t0 = time.perf_counter()
                     body = _chamar_endpoint(
-                        client, pdf_path=pdf_p, audio_path=audio_p, data=form_data
+                        client,
+                        pdf_path=pdf_p,
+                        audio_path=audio_p,
+                        data=form_data,
+                        headers=auth_headers,
                     )
                     wall_ms = round((time.perf_counter() - t0) * 1000, 2)
 
@@ -386,6 +412,7 @@ def main() -> int:
         "executado_em_utc": datetime.now(UTC).isoformat(),
         "modo": modo_rotulo,
         "is_real_stt": is_real_stt,
+        "autorizar_ia_externa": args.autorizar_ia_externa,
         "synthetic_fixtures": True,
         "stt_provider": identidade["stt_provider"],
         "stt_model": identidade["stt_model"],

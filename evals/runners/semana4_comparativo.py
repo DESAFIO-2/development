@@ -37,7 +37,12 @@ from app.application.ports import (
     adaptador_usa_terceiro_externo,
 )
 from app.container import ServiceContainer, build_orchestrator, build_services
-from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, OllamaRESTGeneratorAdapter
+from app.core.config import settings
+from app.infrastructure.llm.generator import (
+    PROMPT_VERSION_AGENTS,
+    GroqRESTGeneratorAdapter,
+    OllamaRESTGeneratorAdapter,
+)
 from evals.runners.artifacts import (
     atomic_json,
     atomic_text,
@@ -70,6 +75,8 @@ class Semana4CaseResult:
     context_chunk_ids: list[str]
     agent_trace: list[dict[str, Any]]
     scientific_status: str
+    reported_model: str | None = None
+    effective_model: str | None = None
 
 
 class SyntheticSmokeGenerator(GeneratorPort):
@@ -163,6 +170,8 @@ def _run_case(
             context_chunk_ids=list(response.generation.context_chunk_ids),
             agent_trace=[item.model_dump() for item in response.agent_trace],
             scientific_status=scientific_status,
+            reported_model=response.generation.reported_model,
+            effective_model=response.generation.model,
         )
     except GenerationFailure as exc:
         wall_ms = round((time.perf_counter() - started) * 1000, 2)
@@ -239,7 +248,9 @@ def run_comparison(
     models: list[str],
     base_url: str,
     timeout_seconds: float,
+    provider: str = "ollama",
     limit: int | None = None,
+    scenarios_file: Path | None = None,
     synthetic_smoke: bool = False,
     status_only: bool = False,
     services: ServiceContainer | None = None,
@@ -250,13 +261,25 @@ def run_comparison(
     num_predict: int = DEFAULT_NUM_PREDICT,
     autorizar_ia_externa: bool = False,
 ) -> dict[str, Any]:
+    if provider not in {"ollama", "groq"}:
+        raise ValueError(f"Provedor não suportado em semana4_comparativo: {provider}")
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
-    scenarios = list(DEMO_SCENARIOS[:limit] if limit is not None else DEMO_SCENARIOS)
+    if scenarios_file is not None:
+        loaded = [
+            (str(obj["id"]), dict(obj["payload"]))
+            for linha in scenarios_file.read_text(encoding="utf-8").splitlines()
+            if linha.strip()
+            for obj in (json.loads(linha),)
+        ]
+        scenarios = loaded[:limit] if limit is not None else loaded
+    else:
+        scenarios = list(DEMO_SCENARIOS[:limit] if limit is not None else DEMO_SCENARIOS)
 
     if status_only:
         report: dict[str, Any] = {
             "timestamp_utc": datetime.now(UTC).isoformat(),
+            "provider": provider,
             "prompt_version": prompt_version,
             "base_url": base_url,
             "models": models,
@@ -270,41 +293,55 @@ def run_comparison(
         atomic_text(run_dir / "resultado.md", _render_markdown(report))
         return report
 
-    identity: dict[str, Any] = (
-        {"provider": "synthetic_smoke", "models": list(models)}
-        if synthetic_smoke
-        else ollama_identity(base_url, models)
-    )
-    bind_manifest(
-        run_dir,
-        {
-            "synthetic_smoke": synthetic_smoke,
-            "autorizar_ia_externa": autorizar_ia_externa,
-            "prompt_version": prompt_version,
-            "warmup": warmup,
-            "num_ctx": num_ctx,
-            "num_predict": num_predict,
-            "base_url": base_url,
+    if synthetic_smoke:
+        identity: dict[str, Any] = {"provider": "synthetic_smoke", "models": list(models)}
+    elif provider == "groq":
+        identity = {
+            "provider": "groq_openai_compat",
+            "endpoint": GroqRESTGeneratorAdapter.ENDPOINT_URL,
             "models": list(models),
-            "cases": [[case_id, payload] for case_id, payload in scenarios],
-            "ollama_identity": identity,
-            "source_sha256": source_hashes(RAIZ),
-        },
-    )
+        }
+    else:
+        identity = ollama_identity(base_url, models)
+
+    manifest_data: dict[str, Any] = {
+        "synthetic_smoke": synthetic_smoke,
+        "autorizar_ia_externa": autorizar_ia_externa,
+        "prompt_version": prompt_version,
+        "warmup": warmup if provider == "ollama" else False,
+        "num_ctx": num_ctx if provider == "ollama" else 0,
+        "num_predict": num_predict,
+        "base_url": GroqRESTGeneratorAdapter.ENDPOINT_URL if provider == "groq" else base_url,
+        "models": list(models),
+        "cases": [[case_id, payload] for case_id, payload in scenarios],
+        "source_sha256": source_hashes(RAIZ),
+    }
+    if provider == "ollama":
+        manifest_data["ollama_identity"] = identity
+    else:
+        manifest_data["provider"] = provider
+        manifest_data["provider_identity"] = identity
+    bind_manifest(run_dir, manifest_data)
     resolved_services = services or build_services()
     per_model: dict[str, list[dict[str, Any]]] = {}
     warmup_stats: dict[str, tuple[float | None, str | None]] = {}
 
     for model in models:
-        model_digest = (
-            "synthetic_smoke"
-            if synthetic_smoke
-            else str(identity.get("models", {}).get(model, {}).get("digest", ""))
-        )
-        generator: GeneratorPort = (
-            SyntheticSmokeGenerator(model)
-            if synthetic_smoke
-            else OllamaRESTGeneratorAdapter(
+        if synthetic_smoke:
+            model_digest = "synthetic_smoke"
+            generator: GeneratorPort = SyntheticSmokeGenerator(model)
+        elif provider == "groq":
+            model_digest = "groq_openai_compat"
+            generator = GroqRESTGeneratorAdapter(
+                model_name=model,
+                timeout_seconds=timeout_seconds,
+                prompt_version=prompt_version,
+                skip_input_guardrail=True,
+                max_tokens=num_predict,
+            )
+        else:
+            model_digest = str(identity.get("models", {}).get(model, {}).get("digest", ""))
+            generator = OllamaRESTGeneratorAdapter(
                 base_url=base_url,
                 model_name=model,
                 timeout_seconds=timeout_seconds,
@@ -314,7 +351,6 @@ def run_comparison(
                 num_ctx=num_ctx,
                 num_predict=num_predict,
             )
-        )
         checkpoints = [
             _checkpoint_path(
                 run_dir,
@@ -324,7 +360,7 @@ def run_comparison(
                 synthetic_smoke=synthetic_smoke,
                 model_digest=model_digest,
                 prompt_version=prompt_version,
-                num_ctx=num_ctx,
+                num_ctx=num_ctx if provider == "ollama" else 0,
                 num_predict=num_predict,
             )
             for case_id, payload in scenarios
@@ -366,7 +402,13 @@ def run_comparison(
                 atomic_json(ckpt, item)
             entries.append(item)
         per_model[model] = entries
-        if warmup and needs_execution and not synthetic_smoke and len(models) > 1:
+        if (
+            provider == "ollama"
+            and warmup
+            and needs_execution
+            and not synthetic_smoke
+            and len(models) > 1
+        ):
             _unload_ollama_model(base_url, model, timeout_seconds)
 
     has_provider_failure = any(
@@ -386,11 +428,13 @@ def run_comparison(
             "platform": platform.platform(),
             "python": platform.python_version(),
         },
+        "provider": provider,
         "prompt_version": prompt_version,
-        "warmup": warmup,
+        "warmup": warmup if provider == "ollama" else False,
         "autorizar_ia_externa": autorizar_ia_externa,
-        "base_url": base_url,
-        "ollama_identity": identity,
+        "base_url": GroqRESTGeneratorAdapter.ENDPOINT_URL if provider == "groq" else base_url,
+        "ollama_identity": identity if provider == "ollama" else None,
+        "provider_identity": identity,
         "models": models,
         "casos_planejados": len(scenarios),
         "execucao_real": not synthetic_smoke,
@@ -412,9 +456,11 @@ def run_comparison(
 
 
 def _render_markdown(report: dict[str, Any]) -> str:
+    provedor = str(report.get("provider") or "ollama")
     lines = [
-        "# Comparativo Multiagente Semana 4 (Ollama Local)",
+        f"# Comparativo Multiagente Semana 4 ({provedor})",
         "",
+        f"- **Provedor:** `{provedor}`",
         f"- **Status Científico:** `{report['status_cientifico']}`",
         f"- **Execução Real:** `{report['execucao_real']}`",
         f"- **Prompt Version:** `{report['prompt_version']}`",
@@ -455,9 +501,10 @@ def main() -> int:
         type=Path,
         default=RAIZ / "evals/reports/semana4_comparativo",
     )
-    parser.add_argument("--models", nargs="+", default=list(DEFAULT_MODELS))
+    parser.add_argument("--provider", choices=("ollama", "groq"), default="ollama")
+    parser.add_argument("--models", nargs="+", default=None)
     parser.add_argument("--base-url", default="http://localhost:11434")
-    parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--timeout", type=float, default=None)
     parser.add_argument("--prompt-version", default=PROMPT_VERSION_AGENTS)
     parser.add_argument(
         "--warmup",
@@ -475,6 +522,14 @@ def main() -> int:
         help="Autoriza explicitamente este runner a consultar o provedor (padrão: False).",
     )
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--scenarios-file",
+        type=Path,
+        default=None,
+        help=(
+            "JSONL alternativo (id, payload) para avaliar generalização sem alterar DEMO_SCENARIOS."
+        ),
+    )
     parser.add_argument("--pilot", action="store_true", help="Executa somente os 2 primeiros casos")
     parser.add_argument(
         "--synthetic-smoke",
@@ -488,12 +543,22 @@ def main() -> int:
     )
     args = parser.parse_args()
     limit = 2 if args.pilot else args.limit
+    models = (
+        list(args.models)
+        if args.models
+        else ([settings.groq_model] if args.provider == "groq" else list(DEFAULT_MODELS))
+    )
+    timeout = (
+        args.timeout if args.timeout is not None else (30.0 if args.provider == "groq" else 120.0)
+    )
     report = run_comparison(
         run_dir=args.run_dir,
-        models=list(args.models),
+        models=models,
         base_url=args.base_url,
-        timeout_seconds=args.timeout,
+        timeout_seconds=timeout,
+        provider=args.provider,
         limit=limit,
+        scenarios_file=args.scenarios_file,
         synthetic_smoke=args.synthetic_smoke,
         status_only=args.status_only,
         prompt_version=args.prompt_version,

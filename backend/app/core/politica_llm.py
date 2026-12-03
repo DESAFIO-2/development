@@ -10,6 +10,8 @@ explícitas, porque o padrão determinístico é o único avaliado de ponta a po
 - APP_GEMINI_PLANO_PAGO_CONFIRMADO=true (só com Gemini): a conta é paga e o
   termo de consentimento cobre o envio do texto (já mascarado) a um provedor
   fora do país (LGPD art. 33). Plano gratuito pode usar os prompts (LLM02).
+- APP_GROQ_TERMO_CONFIRMADO=true + APP_GROQ_API_KEY (só com Groq): plano sem
+  retenção para treino, termo cobrindo envio internacional e chave configurada.
 """
 
 from __future__ import annotations
@@ -33,9 +35,48 @@ def validar_politica_llm(cfg: Settings) -> None:
         faltando.append(
             "APP_GEMINI_PLANO_PAGO_CONFIRMADO=true (conta paga e termo cobrindo o envio ao Gemini)"
         )
+    if cfg.agents_provider == "groq":
+        if not cfg.groq_termo_confirmado:
+            faltando.append(
+                "APP_GROQ_TERMO_CONFIRMADO=true "
+                "(plano sem uso de prompts para treino e termo cobrindo o envio à Groq)"
+            )
+        if not cfg.groq_api_key.get_secret_value().strip():
+            faltando.append(
+                "APP_GROQ_API_KEY=<chave> (chave da API Groq obrigatória fora do local)"
+            )
     if faltando:
         raise PoliticaLLMViolada(
             f"APP_AGENTS_PROVIDER={cfg.agents_provider} fora do local exige: "
             + "; ".join(faltando)
             + ". Para servir só o cartão determinístico, use APP_AGENTS_PROVIDER=deterministic."
+        )
+
+
+def validar_politica_stt(cfg: Settings) -> None:
+    """Valida ativação de STT externo fora do ambiente local, independente de geração LLM."""
+    if cfg.ambiente_local or cfg.stt_provider in {"disabled", "faster_whisper"}:
+        return
+    if cfg.stt_provider == "whisper_http" and cfg.stt_local_verificado:
+        return
+    faltando: list[str] = []
+    if not cfg.stt_externo_liberado:
+        faltando.append(
+            "APP_STT_EXTERNO_LIBERADO=true (ativação explícita da capacidade de voz externa)"
+        )
+    if cfg.stt_provider == "groq_whisper":
+        if not cfg.groq_termo_confirmado:
+            faltando.append(
+                "APP_GROQ_TERMO_CONFIRMADO=true "
+                "(plano sem retenção para treino e termo cobrindo envio de áudio à Groq)"
+            )
+        if not cfg.groq_api_key.get_secret_value().strip():
+            faltando.append(
+                "APP_GROQ_API_KEY=<chave> (chave da API Groq obrigatória para STT externo)"
+            )
+    if faltando:
+        raise PoliticaLLMViolada(
+            f"APP_STT_PROVIDER={cfg.stt_provider} fora do local exige: "
+            + "; ".join(faltando)
+            + ". Para desativar transcrição externa, use APP_STT_PROVIDER=disabled."
         )

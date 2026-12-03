@@ -63,3 +63,33 @@ def test_tipo_data_nascimento_e_reportado() -> None:
     res = PIIMasker().mascarar("DN: 05/11/1949")
     assert "DATA_NASCIMENTO" in res.tipos_detectados
     assert "05/11/1949" not in res.texto_sanitizado
+
+
+@pytest.mark.parametrize(
+    ("texto", "trecho_sensivel"),
+    [
+        ("paciente: preencher joao silva", "joao silva"),
+        ("paciente: assinalar maria souza", "maria souza"),
+        ("paciente: preencher com joao silva", "joao silva"),
+        ("seu Conselho Joao Silva", "Joao Silva"),
+        ("para a Assistência Farmacêutica Joao Silva", "Joao Silva"),
+    ],
+)
+def test_prefixos_de_formulario_ou_tratamento_nao_desabilitam_mascara(
+    texto: str, trecho_sensivel: str
+) -> None:
+    res = PIIMasker().mascarar(texto)
+    assert "PATIENT_NAME" in res.tipos_detectados
+    assert trecho_sensivel.lower() not in res.texto_sanitizado.lower()
+    assert "[PACIENTE_DESIDENTIFICADO_LGPD]" in res.texto_sanitizado
+
+
+def test_excecao_estrita_de_servico_e_conselho_de_classe_e_preservada() -> None:
+    assert (
+        PIIMasker().mascarar("Procure seu Conselho de Classe para registro.").texto_sanitizado
+        == "Procure seu Conselho de Classe para registro."
+    )
+    assert (
+        PIIMasker().mascarar("Encaminhar para a Assistência Farmacêutica.").texto_sanitizado
+        == "Encaminhar para a Assistência Farmacêutica."
+    )

@@ -141,6 +141,33 @@ def test_citacao_exige_todos_metadados(citation: str, valid: bool) -> None:
     assert not _verificar_citacao_normativa(citation, ())
 
 
+def test_citacao_sem_paginacao_rejeita_pagina_zero_e_aceita_secao() -> None:
+    hit_sem_pagina = RetrievalHitDTO(
+        "CHK-COMP-C05-S02-C03",
+        1.0,
+        "C05_SES_DF",
+        "CEAF: telecuidado farmacêutico",
+        "Telecuidado",
+        None,
+        "ALTO_CUSTO_CEAF",
+        "Atendimento remoto.",
+    )
+    assert (
+        _verificar_citacao_normativa(
+            "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico — Telecuidado]",
+            (hit_sem_pagina,),
+        )
+        is True
+    )
+    assert (
+        _verificar_citacao_normativa(
+            "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico, p. 0]",
+            (hit_sem_pagina,),
+        )
+        is False
+    )
+
+
 def test_factualidade_desconhecida_e_gabarito_nao_e_contexto() -> None:
     text = "Via de Acesso: FARMACIA_POPULAR. Estoque infinito em Marte."
     result = GenerationResultDTO(text, "test", "test", True)
@@ -231,6 +258,20 @@ def test_status_par_rejeita_mistura_modelos_e_separa_controles() -> None:
     a = GenerationResultDTO("ok", "provider", "model-a", False)
     assert _status_par(a, replace(a, grounded=True)) == "PAR_LLM"
     assert _status_par(a, replace(a, model_name="model-b")) == "PROVEDORES_INCOMPATIVEIS"
+    assert (
+        _status_par(
+            replace(a, reported_model="efetivo-A"),
+            replace(a, reported_model="efetivo-B"),
+        )
+        == "PROVEDORES_INCOMPATIVEIS"
+    )
+    assert (
+        _status_par(
+            replace(a, provider_metadata={"model": "efetivo-A"}),
+            replace(a, provider_metadata={"model": "efetivo-B"}),
+        )
+        == "PROVEDORES_INCOMPATIVEIS"
+    )
     assert _status_par(a, replace(a, execution_kind="abstention")) == "CONTROLE_DETERMINISTICO"
     assert _status_par(a, replace(a, error_code="HTTP_503")) == "FALHA_PROVEDOR"
 
