@@ -190,8 +190,7 @@ def test_fonte_sem_paginacao_nao_emite_pagina_zero() -> None:
     cit = formatar_citacao_evidencia(hit)
     assert "p. 0" not in cit
     assert (
-        cit
-        == "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico — "
+        cit == "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico — "
         "Telecuidado farmacêutico e atendimento remoto]"
     )
     assert formatar_referencia_curta(hit) == (

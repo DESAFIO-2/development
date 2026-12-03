@@ -64,19 +64,34 @@ jobs:
           git commit -m "chore(data): atualiza snapshots InfoSaude-DF (CEAF e estabelecimentos)"
           git push --force-with-lease="refs/heads/$SYNC_BRANCH:$REMOTE_SHA" origin "HEAD:refs/heads/$SYNC_BRANCH"
           if [ -z "$PR_NUMBER" ]; then
-            if ! gh pr create \
+            OUT_LOG=$(mktemp)
+            trap 'rm -f "$OUT_LOG"' EXIT
+            if gh pr create \
               --base main \
               --head chore/infosaude-stock-sync \
               --title "chore(data): atualiza snapshots InfoSaude-DF" \
-              --body "Atualização automática dos snapshots públicos InfoSaúde-DF (ceaf_live_stock.json e df_pharmacies_geolocated.json). Aprove a execução dos workflows gerados pelo GITHUB_TOKEN e valide o CI antes do merge. Após merge, faça rebuild/redeploy da imagem."; then
+              --body "Atualização automática dos snapshots públicos InfoSaúde-DF (ceaf_live_stock.json e df_pharmacies_geolocated.json). Aprove a execução dos workflows gerados pelo GITHUB_TOKEN e valide o CI antes do merge. Após merge, faça rebuild/redeploy da imagem." >"$OUT_LOG" 2>&1; then
+              cat "$OUT_LOG"
+            else
+              cat "$OUT_LOG" >&2
+              if grep -qiE "not permitted to create or approve pull requests|pull request creation.*disabled" "$OUT_LOG"; then
+                {
+                  echo "### Snapshot publicado na branch \`$SYNC_BRANCH\` (PR manual pendente)"
+                  echo ""
+                  echo "- **Estado:** \`PUBLICADO_NA_BRANCH_PR_MANUAL_PENDENTE\`"
+                  echo "- **Motivo (A04):** a política organizacional do GitHub impede o \`GITHUB_TOKEN\` de criar pull requests automaticamente."
+                  echo "- **Publicação manual imediata:** abra o PR pela comparação \`https://github.com/${{ github.repository }}/compare/main...${SYNC_BRANCH}\`."
+                  echo "- **Correção permanente (admin):** em *Settings → Actions → General → Workflow permissions*, habilite *Allow GitHub Actions to create and approve pull requests*."
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::warning::Snapshot publicado em $SYNC_BRANCH; PR manual pendente devido à política organizacional (A04)."
+                exit 0
+              fi
               {
-                echo "### Falha ao abrir PR automático de snapshots (A04)"
+                echo "### Falha ao abrir PR automático de snapshots"
                 echo ""
-                echo "O commit foi publicado em \`$SYNC_BRANCH\`, mas o \`GITHUB_TOKEN\` não pôde criar o PR."
-                echo "- **Correção permanente (admin):** em *Settings → Actions → General → Workflow permissions*, habilite *Allow GitHub Actions to create and approve pull requests*."
-                echo "- **Publicação manual imediata:** abra o PR pela comparação \`https://github.com/${{ github.repository }}/compare/main...${SYNC_BRANCH}\`."
+                echo "O commit foi publicado em \`$SYNC_BRANCH\`, mas \`gh pr create\` falhou por motivo diverso da trava organizacional (A04)."
               } >> "$GITHUB_STEP_SUMMARY"
-              echo "::error::Falha ao criar PR para $SYNC_BRANCH. Verifique a política de criação de PRs pelo Actions ou abra manualmente via compare."
+              echo "::error::Falha inesperada ao criar PR para $SYNC_BRANCH. Consulte o log acima."
               exit 1
             fi
           fi

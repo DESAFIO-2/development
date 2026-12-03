@@ -74,9 +74,7 @@ def _validar_estoque(dados: dict[str, Any], falhas: list[str]) -> int:
         or isinstance(total_declarado, bool)
         or total_declarado != len(itens)
     ):
-        falhas.append(
-            f"total_records ({total_declarado}) diverge de len(items) ({len(itens)})"
-        )
+        falhas.append(f"total_records ({total_declarado}) diverge de len(items) ({len(itens)})")
     for idx, item in enumerate(itens):
         if not isinstance(item, dict):
             falhas.append(f"item de estoque #{idx} não é objeto")
@@ -85,9 +83,7 @@ def _validar_estoque(dados: dict[str, Any], falhas: list[str]) -> int:
             campo for campo in _CAMPOS_ESTOQUE_OBRIGATORIOS if not _nao_vazio(item.get(campo))
         ]
         if faltantes:
-            falhas.append(
-                f"item de estoque #{idx} sem campos obrigatórios: {', '.join(faltantes)}"
-            )
+            falhas.append(f"item de estoque #{idx} sem campos obrigatórios: {', '.join(faltantes)}")
             break
     return len(itens)
 
