@@ -181,7 +181,9 @@ def test_rotas_http_pharmacies_e_ceaf_stock() -> None:
         assert pharm.status_code == 200
         pharm_data = pharm.json()
         assert pharm_data["total"] >= 1
-        assert any(it["cnes"] == "CEAF-CEILANDIA" for it in pharm_data["items"])
+        # CEAF de Ceilândia consolidado pelo CNES oficial 6926967 (sem duplicata CEAF-CEILANDIA).
+        assert any(it["cnes"] == "6926967" for it in pharm_data["items"])
+        assert not any(it["cnes"] == "CEAF-CEILANDIA" for it in pharm_data["items"])
 
         bad_gps = client.get("/api/v1/pharmacies/nearby", params={"lat": -15.8})
         assert bad_gps.status_code == 422
@@ -513,3 +515,77 @@ def test_repository_usa_campo_alternativo_na_leitura_quando_principal_nulo_ou_va
     assert item.origem_abastecimento == ""
     assert item.psicotropico == ""
     assert item.ultima_atualizacao == ""
+
+
+def test_find_nearby_usa_ra_canonica_e_ceaf_expande_abreviacoes_sem_confundir_vias(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "pharmacies": [
+                    {
+                        "cnes": "0010545",
+                        "name": "HRBZ",
+                        "address": "AREA ESPECIAL Nº 2",
+                        "neighborhood_or_ra": "SETOR TRADICIONAL",
+                        "ra_canonica": "Brazlândia",
+                        "subarea": "Setor Tradicional",
+                        "pharmacy_type": "Farmácias da Atenção Secundária",
+                        "cep": "72705-900",
+                        "phone": "(61) 3479-9600",
+                        "coord_verified": False,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "cod_produto": "101",
+                        "desc_produto": "ABATACEPTE 250 MG PÓ P/ SUSP INJ (FR-AMP) GRUPO 1.A",
+                        "unidade": "Asa Sul",
+                        "disp_estoque": "COM ESTOQUE",
+                    },
+                    {
+                        "cod_produto": "102",
+                        "desc_produto": "SALMETEROL + FLUTICASONA 50 + 500 MCG AEROSSOL ORAL",
+                        "unidade": "Asa Sul",
+                        "disp_estoque": "COM ESTOQUE",
+                    },
+                    {
+                        "cod_produto": "103",
+                        "desc_produto": "CALCITONINA 200 UI SPRAY NASAL",
+                        "unidade": "Asa Sul",
+                        "disp_estoque": "COM ESTOQUE",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    repo = LocalPharmacyStockRepository(data_dir=tmp_path)
+    pharm = repo.find_nearby(ra="Brazlândia")
+    assert pharm.total == 1
+    assert pharm.items[0].ra_canonica == "Brazlândia"
+    assert pharm.items[0].cep == "72705-900"
+
+    susp = repo.query_ceaf_stock(q="abatacepte 250mg po para suspensao injetavel")
+    assert susp.total == 1
+    assert susp.items[0].cod_produto == "101"
+
+    # Não inferir equivalência clínica entre spray nasal e aerossol oral.
+    spray = repo.query_ceaf_stock(q="spray")
+    assert [it.cod_produto for it in spray.items] == ["103"]
+    aerossol = repo.query_ceaf_stock(q="aerossol")
+    assert [it.cod_produto for it in aerossol.items] == ["102"]
+
+    # Base real importada (unidades-sus-df-v1): 228 unidades únicas, 30 RAs e zero descartes.
+    real = LocalPharmacyStockRepository().find_nearby(limite=25)
+    assert real.total == 228
+    braz = LocalPharmacyStockRepository().find_nearby(ra="Brazlândia", limite=25)
+    assert any(it.cnes == "0010545" for it in braz.items)
