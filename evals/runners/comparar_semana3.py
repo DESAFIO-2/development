@@ -455,7 +455,7 @@ def main() -> int:
         action="store_true",
         help="Fixture offline: testa encanamento, não qualidade de LLM",
     )
-    parser.add_argument("--provider", choices=("gemini", "ollama"))
+    parser.add_argument("--provider", choices=("gemini", "ollama", "groq"))
     parser.add_argument("--model", help="Identificador exato do modelo (ex.: qwen2.5:14b)")
     parser.add_argument(
         "--base-url", help="URL base do provedor Ollama (ex.: http://localhost:11434)"

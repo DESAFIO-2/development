@@ -1,0 +1,521 @@
+"""Testes offline de contrato, segurança e LGPD para os adaptadores Groq (LLM e STT)."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import struct
+import urllib.error
+import wave
+from email.message import Message
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+import app.container as container_mod
+from app.application.agents import AgentRequest, GenerationFailure
+from app.application.ports import RetrievalHitDTO, adaptador_usa_terceiro_externo
+from app.core.config import Settings
+from app.domain.usuario import VERSAO_TERMO_LGPD
+from app.infrastructure.llm.generator import (
+    PROMPT_VERSION_V3,
+    GroqRESTGeneratorAdapter,
+    build_generator,
+)
+from app.infrastructure.multimodal.audio_transcriber import (
+    GroqWhisperSTTAdapter,
+    build_audio_transcriber,
+)
+from app.main import app
+
+HIT = RetrievalHitDTO(
+    chunk_id="CHK-PFPB-001",
+    score=0.95,
+    source_id="PORTARIA_GM_MS_3677_2024",
+    document_title="Portaria GM/MS nº 3.677/2024",
+    section="Elenco 100% Gratuito",
+    page_number=11,
+    route_category="FARMACIA_POPULAR",
+    text="A losartana potássica 50 mg é gratuita na Farmácia Popular.",
+    matched_dcb="losartana potássica",
+)
+
+
+class _FakeHTTPResponse(io.BytesIO):
+    def __enter__(self) -> _FakeHTTPResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+
+def _wav_pcm(duracao_segundos: float = 1.0, sample_rate: int = 16_000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_f:
+        wav_f.setnchannels(1)
+        wav_f.setsampwidth(2)
+        wav_f.setframerate(sample_rate)
+        wav_f.writeframes(struct.pack("<h", 0) * int(duracao_segundos * sample_rate))
+    return buf.getvalue()
+
+
+def _pdf_digital(linhas: list[str]) -> bytes:
+    ops = ["BT", "/F1 11 Tf", "50 760 Td"]
+    for idx, linha in enumerate(linhas):
+        escapada = linha.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        if idx > 0:
+            ops.append("0 -16 Td")
+        ops.append(f"({escapada}) Tj")
+    ops.append("ET")
+    stream_bytes = "\n".join(ops).encode("cp1252", errors="replace")
+    objetos: list[bytes] = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        (
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n"
+        ),
+        (
+            b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
+            b"/Encoding /WinAnsiEncoding >> endobj\n"
+        ),
+        (
+            f"5 0 obj << /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"\nendstream\nendobj\n"
+        ),
+    ]
+    buf = io.BytesIO()
+    buf.write(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objetos:
+        offsets.append(buf.tell())
+        buf.write(obj)
+    xref_pos = buf.tell()
+    buf.write(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    buf.write(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.write(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.write(
+        f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return buf.getvalue()
+
+
+def test_resolucao_modelo_groq_nao_herda_defaults_locais(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr("gsk_sentinela_container"),
+    )
+    assert cfg.resolver_agents_model() == "llama-3.3-70b-versatile"
+    assert cfg.resolver_stt_model() == "whisper-large-v3-turbo"
+
+    cfg_custom = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        agents_model="llama-3.1-8b-instant",
+        stt_provider="groq_whisper",
+        stt_model="whisper-large-v3",
+        groq_api_key=SecretStr("gsk_sentinela_container"),
+    )
+    assert cfg_custom.resolver_agents_model() == "llama-3.1-8b-instant"
+    assert cfg_custom.resolver_stt_model() == "whisper-large-v3"
+
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+    assert services.audio_transcriber is not None
+    assert isinstance(services.audio_transcriber, GroqWhisperSTTAdapter)
+    assert services.audio_transcriber.model_name == "whisper-large-v3-turbo"
+    assert services.audio_transcriber.api_key == "gsk_sentinela_container"
+    assert adaptador_usa_terceiro_externo(services.audio_transcriber) is True
+
+    gerador = services.agents.generator  # type: ignore[attr-defined]
+    assert isinstance(gerador, GroqRESTGeneratorAdapter)
+    assert gerador.model_name == "llama-3.3-70b-versatile"
+    assert gerador.api_key == "gsk_sentinela_container"
+    assert adaptador_usa_terceiro_externo(gerador) is True
+
+
+def test_container_stt_groq_sem_chave_nao_derruba_boot(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="app.container")
+    cfg = Settings(
+        _env_file=None,
+        environment="producao",
+        agents_provider="deterministic",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr(""),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+    assert isinstance(services.audio_transcriber, GroqWhisperSTTAdapter)
+    assert any(r.message == "stt_groq_sem_chave" for r in caplog.records)
+    with patch("urllib.request.urlopen", side_effect=AssertionError("sem rede sem chave")):
+        res = services.audio_transcriber.transcrever(_wav_pcm(1.0), formato="wav")
+    assert res.error_code == "CHAVE_NAO_CONFIGURADA"
+
+
+def test_groq_llm_sucesso_pii_mascarado_e_citacao_v3() -> None:
+    sentinel = "gsk_sentinela_llm_2026"
+    adapter = build_generator(
+        "groq",
+        api_key=sentinel,
+        model_name="llama-3.3-70b-versatile",
+        prompt_version=PROMPT_VERSION_V3,
+    )
+    assert isinstance(adapter, GroqRESTGeneratorAdapter)
+    body = {
+        "model": "llama-3.3-70b-versatile",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": "Retire na Farmácia Popular [CHK-PFPB-001].",
+                },
+            }
+        ],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32},
+    }
+    captured: list[Any] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHTTPResponse:
+        captured.append(req)
+        return _FakeHTTPResponse(json.dumps(body).encode("utf-8"))
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = adapter.generate("Meu CPF é 123.456.789-00, onde retiro losartana?", (HIT,))
+
+    assert res.error_code is None
+    assert res.provider == "groq_openai_compat"
+    assert res.model_name == "llama-3.3-70b-versatile"
+    assert "Portaria GM/MS nº 3.677/2024, p. 11" in res.text
+    assert res.provider_metadata is not None
+    assert res.provider_metadata["finish_reason"] == "stop"
+    assert res.provider_metadata["total_tokens"] == 32
+
+    req = captured[0]
+    assert req.full_url == GroqRESTGeneratorAdapter.ENDPOINT_URL
+    assert req.get_header("Authorization") == f"Bearer {sentinel}"
+    payload = json.loads(req.data.decode("utf-8"))
+    assert payload["temperature"] == 0.0
+    assert payload["max_tokens"] == 450
+    assert "123.456.789-00" not in json.dumps(payload)
+
+
+def test_groq_llm_truncamento_erros_e_zero_vazamento(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    sentinel = "gsk_sentinela_segredo_nao_vazar"
+
+    sem_chave = GroqRESTGeneratorAdapter(api_key="", model_name="llama-3.3-70b-versatile")
+    with patch("urllib.request.urlopen", side_effect=AssertionError("sem rede")):
+        r_sem = sem_chave.generate("Onde pego losartana?", (HIT,))
+    assert r_sem.error_code == "CHAVE_NAO_CONFIGURADA"
+    assert r_sem.text == ""
+
+    adapter = GroqRESTGeneratorAdapter(api_key=sentinel, model_name="llama-3.3-70b-versatile")
+    trunc_body = {
+        "model": "llama-3.3-70b-versatile",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "length",
+                "message": {"role": "assistant", "content": "Texto cortado"},
+            }
+        ],
+    }
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeHTTPResponse(json.dumps(trunc_body).encode("utf-8")),
+    ):
+        r_trunc = adapter.generate("Onde pego losartana?", (HIT,))
+    assert r_trunc.error_code == "RESPOSTA_TRUNCADA"
+    assert r_trunc.text == "Texto cortado"
+
+    for exc, esperado in (
+        (
+            urllib.error.HTTPError(
+                f"https://api.groq.com/fail?key={sentinel}",
+                429,
+                f"rate limit {sentinel}",
+                Message(),
+                None,
+            ),
+            "HTTP_429",
+        ),
+        (TimeoutError(sentinel), "TRANSPORTE_INDISPONIVEL"),
+        (urllib.error.URLError(sentinel), "TRANSPORTE_INDISPONIVEL"),
+    ):
+        with patch("urllib.request.urlopen", side_effect=exc):
+            err = adapter.generate("Onde pego losartana?", (HIT,))
+        assert err.error_code == esperado
+        assert err.text == ""
+        assert sentinel not in repr(err)
+        assert sentinel not in caplog.text
+
+
+def test_groq_stt_sucesso_erros_duracao_e_zero_vazamento(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="app.multimodal.stt")
+    sentinel = "gsk_sentinela_stt_secret"
+
+    sem_chave = build_audio_transcriber(
+        "groq_whisper", model_name="whisper-large-v3-turbo", api_key=""
+    )
+    assert isinstance(sem_chave, GroqWhisperSTTAdapter)
+    with patch("urllib.request.urlopen", side_effect=AssertionError("sem rede")):
+        r_sem = sem_chave.transcrever(_wav_pcm(1.0), formato="wav")
+    assert r_sem.error_code == "CHAVE_NAO_CONFIGURADA"
+
+    adapter = GroqWhisperSTTAdapter(
+        api_key=sentinel, model_name="whisper-large-v3-turbo", timeout_seconds=15.0
+    )
+    captured: list[Any] = []
+
+    def ok_urlopen(req: Any, timeout: float = 0.0) -> _FakeHTTPResponse:
+        captured.append(req)
+        return _FakeHTTPResponse(
+            json.dumps(
+                {"text": "Onde retiro losartana?", "language": "pt", "duration": 2.4}
+            ).encode("utf-8")
+        )
+
+    with patch("urllib.request.urlopen", side_effect=ok_urlopen):
+        ok = adapter.transcrever(_wav_pcm(1.0), formato="wav")
+    assert ok.error_code is None
+    assert ok.text == "Onde retiro losartana?"
+    assert ok.duration_seconds == 2.4
+    assert ok.provider == "groq_whisper"
+    assert captured[0].full_url == GroqWhisperSTTAdapter.ENDPOINT_URL
+    assert captured[0].get_header("Authorization") == f"Bearer {sentinel}"
+    assert b'name="model"\r\n\r\nwhisper-large-v3-turbo' in captured[0].data
+    assert b'name="response_format"\r\n\r\nverbose_json' in captured[0].data
+
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeHTTPResponse(
+            json.dumps({"text": "longo", "duration": 61.5}).encode("utf-8")
+        ),
+    ):
+        longo = adapter.transcrever(_wav_pcm(1.0), formato="wav")
+    assert longo.error_code == "AUDIO_LONGO_DEMAIS"
+
+    for payload in (
+        b"nao-json",
+        json.dumps({"text": "x", "duration": -1.0}).encode("utf-8"),
+        json.dumps({"text": "x", "duration": True}).encode("utf-8"),
+        b'{"text": "x", "duration": NaN}',
+        b'{"sem_text": 1}',
+    ):
+        with patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(payload)):
+            invalido = adapter.transcrever(_wav_pcm(1.0), formato="wav")
+        assert invalido.error_code == "STT_INDISPONIVEL"
+
+    for exc in (
+        urllib.error.HTTPError(
+            f"https://api.groq.com/fail?token={sentinel}",
+            401,
+            f"unauthorized {sentinel}",
+            Message(),
+            None,
+        ),
+        TimeoutError(sentinel),
+        urllib.error.URLError(sentinel),
+    ):
+        with patch("urllib.request.urlopen", side_effect=exc):
+            err = adapter.transcrever(_wav_pcm(1.0), formato="wav")
+        assert err.error_code == "STT_INDISPONIVEL"
+        assert sentinel not in repr(err)
+        assert sentinel not in caplog.text
+
+
+def test_groq_orquestrador_e_multimodal_bloqueiam_sem_consentimento_lgpd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr("gsk_sentinela_lgpd"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+
+    with patch("urllib.request.urlopen", side_effect=AssertionError("não pode chamar rede")):
+        # 1) Orquestrador direto sem autorizar_ia_externa
+        det = services.agents.executar(
+            AgentRequest.model_validate(
+                {
+                    "itens": [{"nome_digitado": "losartana 50 mg"}],
+                    "pergunta_adicional": "Onde retiro esse remédio?",
+                }
+            ),
+            autorizar_ia_externa=False,
+        )
+        assert det.generation.status == "DETERMINISTICO"
+        with pytest.raises(GenerationFailure) as exc:
+            services.agents.executar(
+                AgentRequest.model_validate(
+                    {
+                        "itens": [{"nome_digitado": "losartana 50 mg"}],
+                        "pergunta_adicional": "Onde retiro esse remédio?",
+                    }
+                ),
+                strict=True,
+                autorizar_ia_externa=False,
+            )
+        assert exc.value.metadata.error_code == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+
+        # 2) Fluxo HTTP autenticado: conta sem opt-in bloqueia STT (inclusive PDF+áudio) e LLM
+        with TestClient(app) as client:
+            container_mod.set_services(services)
+            try:
+                sem_optin = client.post(
+                    "/api/v1/auth/cadastro",
+                    json={
+                        "cpf": "52998224725",
+                        "senha": "SenhaTeste#2026Seguro",
+                        "consentimento": {
+                            "versao_termo": VERSAO_TERMO_LGPD,
+                            "aceito": True,
+                            "escopo_ia_externa": False,
+                        },
+                    },
+                ).json()["access_token"]
+                resp_mm = client.post(
+                    "/api/v1/agents/multimodal",
+                    headers={"Authorization": f"Bearer {sem_optin}"},
+                    files={
+                        "pdf_file": (
+                            "receita.pdf",
+                            _pdf_digital(["1. Losartana 50 mg"]),
+                            "application/pdf",
+                        ),
+                        "audio_file": ("voz.wav", _wav_pcm(1.0), "audio/wav"),
+                    },
+                )
+                assert resp_mm.status_code == 200
+                assert (
+                    resp_mm.json()["motivo_falha_ou_bloqueio"]
+                    == "CONSENTIMENTO_IA_EXTERNA_NECESSARIO"
+                )
+
+                resp_ag = client.post(
+                    "/api/v1/agents/orchestrate",
+                    headers={"Authorization": f"Bearer {sem_optin}"},
+                    json={
+                        "itens": [{"nome_digitado": "losartana 50 mg"}],
+                        "pergunta_adicional": "Onde retiro esse remédio?",
+                    },
+                )
+                assert resp_ag.status_code == 200
+                assert resp_ag.json()["generation"]["status"] == "DETERMINISTICO"
+            finally:
+                container_mod.set_services(None)
+
+
+def test_groq_multimodal_e_agentes_com_optin_ativo_chamam_provedor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr("gsk_sentinela_optin"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+    chamadas_urls: list[str] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHTTPResponse:
+        chamadas_urls.append(req.full_url)
+        if req.full_url == GroqWhisperSTTAdapter.ENDPOINT_URL:
+            return _FakeHTTPResponse(
+                json.dumps(
+                    {
+                        "text": "Onde fica a farmácia de alto custo em Ceilândia?",
+                        "language": "pt",
+                        "duration": 2.0,
+                    }
+                ).encode("utf-8")
+            )
+        return _FakeHTTPResponse(
+            json.dumps(
+                {
+                    "model": "llama-3.3-70b-versatile",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {
+                                "role": "assistant",
+                                "content": (
+                                    "A Farmácia de Alto Custo de Ceilândia atende na "
+                                    "Praça do Cidadão."
+                                ),
+                            },
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+        )
+
+    with (
+        patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        TestClient(app) as client,
+    ):
+        container_mod.set_services(services)
+        try:
+            com_optin = client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": "11144477735",
+                    "senha": "SenhaTeste#2026Seguro",
+                    "consentimento": {
+                        "versao_termo": VERSAO_TERMO_LGPD,
+                        "aceito": True,
+                        "escopo_ia_externa": True,
+                    },
+                },
+            ).json()["access_token"]
+            resp = client.post(
+                "/api/v1/agents/multimodal",
+                headers={"Authorization": f"Bearer {com_optin}"},
+                files={
+                    "pdf_file": (
+                        "receita.pdf",
+                        _pdf_digital(["1. Adalimumabe 40 mg - Solução injetável"]),
+                        "application/pdf",
+                    ),
+                    "audio_file": ("voz.wav", _wav_pcm(1.0), "audio/wav"),
+                },
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["sucesso"] is True
+            assert body["resultado_agentes"]["generation"]["status"] == "GERADO"
+            assert body["resultado_agentes"]["generation"]["provider"] == "groq_openai_compat"
+            assert Path(GroqWhisperSTTAdapter.ENDPOINT_URL).name in chamadas_urls[0]
+            assert GroqWhisperSTTAdapter.ENDPOINT_URL in chamadas_urls
+            assert GroqRESTGeneratorAdapter.ENDPOINT_URL in chamadas_urls
+        finally:
+            container_mod.set_services(None)

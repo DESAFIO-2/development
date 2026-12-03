@@ -15,14 +15,19 @@ from typing import Any, Literal
 from fastapi.testclient import TestClient
 
 from app.application.multimodal import AudioTranscriberPort, AudioTranscriptionDTO
+from app.application.ports import adaptador_usa_terceiro_externo
 from app.container import ServiceContainer, build_multimodal_use_case, build_services, set_services
+from app.core.config import settings
+from app.domain.usuario import VERSAO_TERMO_LGPD
 from app.infrastructure.multimodal.audio_transcriber import build_audio_transcriber
 from app.main import app
 
 RAIZ_MONOREPO = Path(__file__).resolve().parents[3]
 PASTA_FIXTURES = RAIZ_MONOREPO / "evals/datasets/multimodal_sintetico_v1"
 
-DemoSTTProvider = Literal["disabled", "faster_whisper", "whisper_http", "synthetic_smoke"]
+DemoSTTProvider = Literal[
+    "disabled", "faster_whisper", "whisper_http", "groq_whisper", "synthetic_smoke"
+]
 
 
 class SyntheticManifestTranscriber(AudioTranscriberPort):
@@ -75,12 +80,32 @@ def _substituir_transcritor(
     set_services(patched)
 
 
+def _cabecalho_consentimento_sintetico(client: TestClient) -> dict[str, str]:
+    """Cria usuário sintético em memória com opt-in LGPD vigente para runners explícitos."""
+    resp = client.post(
+        "/api/v1/auth/cadastro",
+        json={
+            "cpf": "52998224725",
+            "senha": "RunnerSintetico#2026Seguro",
+            "consentimento": {
+                "versao_termo": VERSAO_TERMO_LGPD,
+                "aceito": True,
+                "escopo_ia_externa": True,
+            },
+        },
+    )
+    resp.raise_for_status()
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 def _chamar_endpoint(
     client: TestClient,
     *,
     pdf_path: Path | None = None,
     audio_path: Path | None = None,
     data: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     files: dict[str, tuple[str, bytes, str]] = {}
     if pdf_path is not None:
@@ -91,6 +116,7 @@ def _chamar_endpoint(
         "/api/v1/agents/multimodal",
         files=files or None,
         data=data or None,
+        headers=headers,
     )
     resp.raise_for_status()
     payload: dict[str, Any] = resp.json()
@@ -102,6 +128,7 @@ def executar_cenarios_demo(
     *,
     fixtures_dir: Path,
     stt_ativo: bool,
+    headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     cenarios: list[tuple[str, Path | None, Path | None, dict[str, str] | None]] = []
     if stt_ativo:
@@ -178,7 +205,9 @@ def executar_cenarios_demo(
     resultados: list[dict[str, Any]] = []
     for nome, pdf_p, audio_p, form_data in cenarios:
         t0 = time.perf_counter()
-        res = _chamar_endpoint(client, pdf_path=pdf_p, audio_path=audio_p, data=form_data)
+        res = _chamar_endpoint(
+            client, pdf_path=pdf_p, audio_path=audio_p, data=form_data, headers=headers
+        )
         wall_ms = round((time.perf_counter() - t0) * 1000, 2)
         resultados.append({"cenario": nome, "wall_ms": wall_ms, "resultado": res})
     return resultados
@@ -218,15 +247,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--stt-provider",
-        choices=("disabled", "faster_whisper", "whisper_http", "synthetic_smoke"),
+        choices=("disabled", "faster_whisper", "whisper_http", "groq_whisper", "synthetic_smoke"),
         default="disabled",
     )
-    parser.add_argument("--stt-model", default="base")
+    parser.add_argument("--stt-model", default=None)
     parser.add_argument("--stt-base-url", default="http://localhost:8001")
     parser.add_argument("--fixtures-dir", type=Path, default=PASTA_FIXTURES)
+    parser.add_argument(
+        "--autorizar-ia-externa",
+        action="store_true",
+        help="Autoriza explicitamente envio ao STT externo via conta sintética com opt-in LGPD.",
+    )
     parser.add_argument("--summary", action="store_true")
     args = parser.parse_args()
 
+    stt_model = args.stt_model or (
+        settings.groq_stt_model if args.stt_provider == "groq_whisper" else "base"
+    )
     manifesto = json.loads(
         (args.fixtures_dir / "manifest_fixtures.json").read_text(encoding="utf-8")
     )
@@ -239,11 +276,11 @@ def main() -> int:
     else:
         transcriber = build_audio_transcriber(
             args.stt_provider,
-            model_name=args.stt_model,
+            model_name=stt_model,
             base_url=args.stt_base_url,
             timeout_seconds=30.0,
         )
-        modelo_usado = args.stt_model
+        modelo_usado = stt_model
 
     app_logger = logging.getLogger("app")
     prev_level = app_logger.level
@@ -252,12 +289,18 @@ def main() -> int:
     try:
         base_services = build_services()
         with TestClient(app) as client:
+            headers = (
+                _cabecalho_consentimento_sintetico(client)
+                if args.autorizar_ia_externa and adaptador_usa_terceiro_externo(transcriber)
+                else None
+            )
             _substituir_transcritor(base_services, transcriber)
             try:
                 cenarios = executar_cenarios_demo(
                     client,
                     fixtures_dir=args.fixtures_dir,
                     stt_ativo=transcriber is not None,
+                    headers=headers,
                 )
             finally:
                 set_services(None)
