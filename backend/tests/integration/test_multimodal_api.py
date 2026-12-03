@@ -359,10 +359,10 @@ def test_whisper_http_transcriber_adapter_mockado_e_erro() -> None:
 
     class _FakeResp:
         def __init__(self, payload: dict[str, Any]) -> None:
-            self._raw = json.dumps(payload).encode("utf-8")
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
 
-        def read(self) -> bytes:
-            return self._raw
+        def read(self, n: int = -1) -> bytes:
+            return self._buf.read(n)
 
         def __enter__(self) -> _FakeResp:
             return self

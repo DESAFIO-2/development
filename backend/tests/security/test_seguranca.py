@@ -314,3 +314,53 @@ def test_audio_vazio_e_wav_longo_recusados() -> None:
     assert not resultado.aceito
     assert resultado.motivos == ("AUDIO_LONGO_DEMAIS",)
     assert resultado.alertas == ("AUDIO_WAV",)
+
+
+def test_audio_wav_adulterado_ou_truncado_rejeitado_e_duracao_local_invalida() -> None:
+    import io
+    import struct
+    import wave
+
+    from app.seguranca.arquivos import (
+        estimar_duracao_wav,
+        verificar_duracao_audio_local,
+    )
+
+    def _wav(duracao_s: float) -> bytearray:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16_000)
+            wf.writeframes(b"\x00\x00" * int(16_000 * duracao_s))
+        return bytearray(buf.getvalue())
+
+    # 59 s e 60 s válidos passam; 61 s válido é barrado.
+    assert validar_audio(bytes(_wav(59.0))).aceito
+    assert verificar_duracao_audio_local(bytes(_wav(59.0)), formato="wav") == 59.0
+    assert validar_audio(bytes(_wav(60.0))).aceito
+    assert verificar_duracao_audio_local(bytes(_wav(60.0)), formato="wav") == 60.0
+    assert not validar_audio(bytes(_wav(61.0))).aceito
+
+    # R1: WAV de 61 s com byte_rate adulterado para simular 0,061 s.
+    adulterado = _wav(61.0)
+    struct.pack_into("<I", adulterado, 28, 32_000 * 1000)
+    assert not validar_audio(bytes(adulterado)).aceito
+    assert estimar_duracao_wav(bytes(adulterado)) is None
+    assert verificar_duracao_audio_local(bytes(adulterado), formato="wav") is None
+
+    # data_size menor que os bytes anexados ao payload.
+    anexado = _wav(1.0) + (b"\x00\x00" * 16_000 * 5)
+    assert not validar_audio(bytes(anexado)).aceito
+    assert verificar_duracao_audio_local(bytes(anexado), formato="wav") is None
+
+    # data_size truncado (arquivo incompleto com <= 60 s declarados).
+    truncado = _wav(5.0)[:-100]
+    assert not validar_audio(bytes(truncado)).aceito
+    assert verificar_duracao_audio_local(bytes(truncado), formato="wav") is None
+
+    # FLAC sem decodificador local não confia apenas no STREAMINFO.
+    flac_fake = (
+        b"fLaC\x80\x00\x00\x22" + b"\x00" * 10 + bytes.fromhex("03e800003e800000") + b"\x00" * 16
+    )
+    assert verificar_duracao_audio_local(flac_fake, formato="flac") is None

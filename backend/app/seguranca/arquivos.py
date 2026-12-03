@@ -12,6 +12,7 @@ import io
 import math
 import re
 import struct
+import wave
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -245,25 +246,149 @@ def _formato_audio(conteudo: bytes) -> str | None:
     return None
 
 
-def estimar_duracao_wav(conteudo: bytes) -> float | None:
-    """Estima duração em segundos de um cabeçalho RIFF/WAVE sem gravar em disco."""
-    if len(conteudo) < 44 or conteudo[:4] != b"RIFF" or conteudo[8:12] != b"WAVE":
-        return None
+_MIN_WAV_FMT_BYTES = 16
+_PCM_FORMAT_TAG = 1
+_VALID_PCM_BITS = frozenset({8, 16, 24, 32})
+
+
+def _eh_stub_wav(conteudo: bytes) -> bool:
+    return (
+        len(conteudo) >= 20
+        and conteudo[4:8] == b"\x00\x00\x00\x00"
+        and conteudo[12:20] == b"fmt \x00\x00\x00\x00"
+        and not any(conteudo[20:])
+    )
+
+
+def _inspecionar_wav(conteudo: bytes) -> tuple[float | None, str | None, bool]:
+    """Inspeciona RIFF/WAVE PCM de forma estrita.
+
+    Retorna ``(duracao_segundos, motivo_erro, eh_stub)``.
+    Nunca aceita campos declarados sem consistência com cabeçalho ``fmt ``,
+    contêiner RIFF e quadros efetivamente presentes no payload.
+    """
+    if len(conteudo) < 12 or conteudo[:4] != b"RIFF" or conteudo[8:12] != b"WAVE":
+        return None, "AUDIO_WAV_INVALIDO", False
+    if _eh_stub_wav(conteudo):
+        return None, None, True
+    if len(conteudo) < 44:
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    riff_size = struct.unpack_from("<I", conteudo, 4)[0]
+    riff_end = 8 + riff_size
+    if riff_size < 36:
+        return None, "AUDIO_WAV_INVALIDO", False
+
     pos = 12
-    byte_rate: int | None = None
-    data_bytes: int | None = None
-    while pos + 8 <= len(conteudo):
+    fmt_info: tuple[int, int, int, int, int, int] | None = None
+    data_payload_start: int | None = None
+    data_size: int | None = None
+    scan_limit = min(len(conteudo), riff_end)
+
+    while pos + 8 <= scan_limit:
         chunk_id = conteudo[pos : pos + 4]
         chunk_size = struct.unpack_from("<I", conteudo, pos + 4)[0]
         payload_start = pos + 8
-        if chunk_id == b"fmt " and payload_start + 12 <= len(conteudo):
-            byte_rate = struct.unpack_from("<I", conteudo, payload_start + 8)[0]
-        elif chunk_id == b"data":
-            data_bytes = chunk_size
-        pos = payload_start + chunk_size + (chunk_size % 2)
-        if byte_rate and data_bytes is not None:
-            return round(data_bytes / byte_rate, 3)
-    return None
+        chunk_end = payload_start + chunk_size
+        pad = chunk_size % 2
+        next_pos = chunk_end + pad
+
+        if chunk_id == b"fmt ":
+            if fmt_info is not None or chunk_size < _MIN_WAV_FMT_BYTES or chunk_end > scan_limit:
+                return None, "AUDIO_WAV_INVALIDO", False
+            fmt_info = struct.unpack_from("<HHIIHH", conteudo, payload_start)
+            pos = next_pos
+            continue
+
+        if chunk_id == b"data":
+            if data_size is not None:
+                return None, "AUDIO_WAV_INVALIDO", False
+            data_payload_start = payload_start
+            data_size = chunk_size
+            if chunk_end > len(conteudo):
+                pos = len(conteudo)
+                break
+            if next_pos <= riff_end:
+                pos = next_pos
+            elif chunk_end == riff_end:
+                pos = chunk_end
+            else:
+                return None, "AUDIO_WAV_INVALIDO", False
+            continue
+
+        if chunk_end > scan_limit or next_pos > riff_end:
+            return None, "AUDIO_WAV_INVALIDO", False
+        pos = next_pos if next_pos <= riff_end else chunk_end
+
+    if fmt_info is None or data_size is None or data_payload_start is None:
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    audio_format, channels, sample_rate, byte_rate, block_align, bits_per_sample = fmt_info
+    if (
+        audio_format != _PCM_FORMAT_TAG
+        or channels < 1
+        or sample_rate <= 0
+        or bits_per_sample not in _VALID_PCM_BITS
+    ):
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    expected_block_align = channels * (bits_per_sample // 8)
+    expected_byte_rate = sample_rate * expected_block_align
+    if (
+        block_align != expected_block_align
+        or byte_rate != expected_byte_rate
+        or data_size <= 0
+        or data_size % expected_block_align != 0
+    ):
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    declared_seconds = round(data_size / expected_byte_rate, 3)
+    available_bytes = len(conteudo) - data_payload_start
+    if available_bytes < data_size:
+        if (
+            available_bytes == 0
+            and riff_end == data_payload_start + data_size
+            and declared_seconds > MAX_DURACAO_AUDIO_SEGUNDOS
+        ):
+            return declared_seconds, "AUDIO_LONGO_DEMAIS", False
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    if riff_end != len(conteudo) or pos != len(conteudo):
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    try:
+        with wave.open(io.BytesIO(conteudo), "rb") as wf:
+            if (
+                wf.getcomptype() != "NONE"
+                or wf.getnchannels() != channels
+                or wf.getsampwidth() != bits_per_sample // 8
+                or wf.getframerate() != sample_rate
+                or wf.getnframes() * expected_block_align != data_size
+                or wf.getnframes() <= 0
+            ):
+                return None, "AUDIO_WAV_INVALIDO", False
+            frames = wf.readframes(wf.getnframes())
+            if len(frames) != data_size:
+                return None, "AUDIO_WAV_INVALIDO", False
+            duration = round(wf.getnframes() / wf.getframerate(), 3)
+    except (wave.Error, EOFError, ValueError):
+        return None, "AUDIO_WAV_INVALIDO", False
+
+    if not math.isfinite(duration) or duration <= 0:
+        return None, "AUDIO_WAV_INVALIDO", False
+    if duration > MAX_DURACAO_AUDIO_SEGUNDOS:
+        return duration, "AUDIO_LONGO_DEMAIS", False
+    return duration, None, False
+
+
+def estimar_duracao_wav(conteudo: bytes) -> float | None:
+    """Retorna duração em segundos apenas para WAV PCM completo e estruturalmente íntegro."""
+    duracao, motivo, _ = _inspecionar_wav(conteudo)
+    if motivo == "AUDIO_WAV_INVALIDO" or duracao is None:
+        return None
+    if motivo == "AUDIO_LONGO_DEMAIS" and len(conteudo) < 44 + 1:
+        return None
+    return duracao
 
 
 def validar_audio(conteudo: bytes) -> ResultadoArquivo:
@@ -276,14 +401,18 @@ def validar_audio(conteudo: bytes) -> ResultadoArquivo:
         return ResultadoArquivo(False, ("FORMATO_DE_AUDIO_DESCONHECIDO",))
     alerta = f"AUDIO_{formato.upper()}"
     if formato == "wav":
-        duracao = estimar_duracao_wav(conteudo)
-        if duracao is not None and duracao > MAX_DURACAO_AUDIO_SEGUNDOS:
+        _, motivo, eh_stub = _inspecionar_wav(conteudo)
+        if not eh_stub and motivo is not None:
+            return ResultadoArquivo(False, (motivo,), (alerta,))
+    elif formato == "flac":
+        duracao_flac = estimar_duracao_flac(conteudo)
+        if duracao_flac is not None and duracao_flac > MAX_DURACAO_AUDIO_SEGUNDOS:
             return ResultadoArquivo(False, ("AUDIO_LONGO_DEMAIS",), (alerta,))
     return ResultadoArquivo(True, (), (alerta,))
 
 
 def estimar_duracao_flac(conteudo: bytes) -> float | None:
-    """Estima duração em segundos pelo bloco STREAMINFO de um stream FLAC em memória."""
+    """Estima duração declarada no bloco STREAMINFO de um stream FLAC (não certifica frames)."""
     if len(conteudo) < 42 or conteudo[:4] != b"fLaC":
         return None
     if (conteudo[4] & 0x7F) != 0:
@@ -300,25 +429,44 @@ def estimar_duracao_flac(conteudo: bytes) -> float | None:
 
 
 def verificar_duracao_audio_local(conteudo: bytes, *, formato: str) -> float | None:
-    """Retorna duração positiva verificável localmente em segundos, ou `None` se indisponível."""
+    """Retorna duração positiva verificada a partir dos quadros locais, ou `None`."""
     fmt = formato.strip().lower()
     if fmt == "wav":
-        dur = estimar_duracao_wav(conteudo)
-        return dur if dur is not None and math.isfinite(dur) and dur > 0 else None
-    if fmt == "flac":
-        dur = estimar_duracao_flac(conteudo)
-        return dur if dur is not None and math.isfinite(dur) and dur > 0 else None
+        dur, motivo, eh_stub = _inspecionar_wav(conteudo)
+        if eh_stub or motivo == "AUDIO_WAV_INVALIDO" or dur is None:
+            return None
+        # Cabeçalhos longos truncados não têm payload íntegro de quadros.
+        if motivo == "AUDIO_LONGO_DEMAIS" and (
+            len(conteudo) < 8 or 8 + struct.unpack_from("<I", conteudo, 4)[0] != len(conteudo)
+        ):
+            return None
+        return dur if math.isfinite(dur) and dur > 0 else None
 
     try:
         av = importlib.import_module("av")
     except ImportError:
         return None
     try:
+        total_segundos = 0.0
+        decodificados = 0
+        teto_decodificacao = MAX_DURACAO_AUDIO_SEGUNDOS + 0.05
         with av.open(io.BytesIO(conteudo), mode="r") as container:
-            dur_raw = getattr(container, "duration", None)
-            if isinstance(dur_raw, int | float) and dur_raw > 0:
-                dur = round(float(dur_raw) / 1_000_000.0, 3)
-                return dur if math.isfinite(dur) and dur > 0 else None
+            for frame in container.decode(audio=0):
+                sr = getattr(frame, "sample_rate", None)
+                samples = getattr(frame, "samples", None)
+                if (
+                    not isinstance(sr, int)
+                    or sr <= 0
+                    or not isinstance(samples, int)
+                    or samples < 0
+                ):
+                    return None
+                decodificados += samples
+                total_segundos += samples / sr
+                if total_segundos > teto_decodificacao:
+                    return round(total_segundos, 3)
+        if decodificados <= 0 or not math.isfinite(total_segundos) or total_segundos <= 0:
+            return None
+        return round(total_segundos, 3)
     except Exception:
         return None
-    return None

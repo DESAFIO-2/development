@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib
 import io
 import json
@@ -18,7 +19,11 @@ from typing import Any, Literal
 from app.application.multimodal import AudioTranscriberPort, AudioTranscriptionDTO
 from app.core.config import settings
 from app.seguranca.arquivos import MAX_DURACAO_AUDIO_SEGUNDOS
-from app.seguranca.http_limits import RespostaHTTPExcedidaError, ler_resposta_limitada
+from app.seguranca.http_limits import (
+    RespostaHTTPExcedidaError,
+    abrir_url_com_deadline,
+    ler_resposta_limitada,
+)
 
 logger = logging.getLogger("app.multimodal.stt")
 
@@ -298,12 +303,7 @@ def _transcrever_whisper_openai_compat(
     )
     try:
         deadline = time.monotonic() + float(timeout_seconds)
-        restante = deadline - time.monotonic()
-        if restante <= 0:
-            raise TimeoutError("DEADLINE_EXCEDIDO")
-        with urllib.request.urlopen(  # nosec B310
-            req, timeout=restante
-        ) as resp:
+        with abrir_url_com_deadline(req, deadline_monotonic=deadline) as resp:
             raw_bytes = ler_resposta_limitada(
                 resp,
                 max_bytes=MAX_STT_RESPONSE_BYTES,
@@ -315,6 +315,7 @@ def _transcrever_whisper_openai_compat(
     except (
         urllib.error.URLError,
         urllib.error.HTTPError,
+        http.client.HTTPException,
         RespostaHTTPExcedidaError,
         TimeoutError,
         json.JSONDecodeError,

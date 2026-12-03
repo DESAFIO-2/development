@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -20,7 +21,11 @@ from app.guardrails.clinical import ClinicalGuardrail
 from app.guardrails.pii import PIIMasker
 from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia
 from app.seguranca.esteira import Canal, delimitar_nao_confiavel
-from app.seguranca.http_limits import RespostaHTTPExcedidaError, ler_resposta_limitada
+from app.seguranca.http_limits import (
+    RespostaHTTPExcedidaError,
+    abrir_url_com_deadline,
+    ler_resposta_limitada,
+)
 
 MAX_LLM_RESPONSE_BYTES = 512 * 1024
 
@@ -241,14 +246,9 @@ class RESTGenerator(GeneratorPort):
             deadline = time.monotonic() + float(self.timeout_seconds)
             contexto = evidences if is_rag else ()
             request = self._request(montar_prompt(question, contexto, self.prompt_version))
-            restante = deadline - time.monotonic()
-            if restante <= 0:
-                return result(error="TRANSPORTE_INDISPONIVEL")
             with (
                 trace_operation("llm"),
-                urllib.request.urlopen(  # nosec B310
-                    request, timeout=restante
-                ) as response,
+                abrir_url_com_deadline(request, deadline_monotonic=deadline) as response,
             ):
                 raw_body = ler_resposta_limitada(
                     response,
@@ -271,7 +271,7 @@ class RESTGenerator(GeneratorPort):
             return result(error=f"HTTP_{exc.code}")
         except RespostaHTTPExcedidaError:
             return result(error="RESPOSTA_MUITO_GRANDE")
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
             return result(error="TRANSPORTE_INDISPONIVEL")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             return result(error="CONFIGURACAO_OU_RESPOSTA_INVALIDA")

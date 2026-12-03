@@ -628,6 +628,19 @@ def test_a3_audio_sem_duracao_verificavel_ou_longo_bloqueado_antes_da_rede(
             )
             assert resp_long.status_code == 200
             assert resp_long.json()["motivo_falha_ou_bloqueio"] == "AUDIO_LONGO_DEMAIS"
+
+            # R1: WAV de 61 s com byte_rate forjado para 32 MB/s não pode chamar rede.
+            forged = bytearray(_wav_pcm(61.0))
+            struct.pack_into("<I", forged, 28, 32_000 * 1000)
+            resp_forged = client.post(
+                "/api/v1/agents/multimodal",
+                headers={"Authorization": f"Bearer {token}"},
+                files={
+                    "audio_file": ("forjado.wav", bytes(forged), "audio/wav"),
+                },
+            )
+            assert resp_forged.status_code == 200
+            assert resp_forged.json()["sucesso"] is False
         finally:
             container_mod.set_services(None)
 
@@ -690,3 +703,210 @@ def test_a4_resposta_gigante_ou_lenta_acima_do_deadline_falha_segura() -> None:
     with patch("urllib.request.urlopen", return_value=_HugeSTTResp()):
         r_huge_stt = stt_ok.transcrever(_wav_pcm(1.0), formato="wav")
     assert r_huge_stt.error_code == "STT_INDISPONIVEL"
+
+
+def test_r2_deadline_http_socket_lento_eof_tardio_e_headers_lentos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import http.client
+    import socket
+    import threading
+    import time
+
+    from app.seguranca.http_limits import ler_resposta_limitada
+
+    # 1) R2: leitura em parcelas lentas (1 byte a cada 10 ms) respeita o orçamento de 40 ms.
+    a, z = socket.socketpair()
+    a.settimeout(0.04)
+
+    def _servir_corpo_lento() -> None:
+        try:
+            z.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n")
+            for _ in range(20):
+                time.sleep(0.01)
+                z.sendall(b"x")
+        except OSError:
+            pass
+        finally:
+            z.close()
+
+    t1 = threading.Thread(target=_servir_corpo_lento)
+    t1.start()
+    resp = http.client.HTTPResponse(a)
+    resp.begin()
+    inicio = time.monotonic()
+    with pytest.raises(TimeoutError, match="DEADLINE_EXCEDIDO"):
+        ler_resposta_limitada(resp, max_bytes=100, deadline_monotonic=inicio + 0.04)
+    decorrido = time.monotonic() - inicio
+    resp.close()
+    a.close()
+    t1.join(timeout=1.0)
+    assert decorrido < 0.12
+
+    # 2) R2: EOF tardio após o prazo não é aceito como leitura completa.
+    class _SlowEOF:
+        def read(self, n: int = -1) -> bytes:
+            time.sleep(0.05)
+            return b""
+
+    with pytest.raises(TimeoutError, match="DEADLINE_EXCEDIDO"):
+        ler_resposta_limitada(_SlowEOF(), max_bytes=100, deadline_monotonic=time.monotonic() + 0.01)
+
+    # 3) R2: TypeError não cai em fallback read() ilimitado.
+    class _BadRead:
+        def read(self) -> bytes:
+            return b"nao_deve_rodar"
+
+    with pytest.raises(TypeError):
+        ler_resposta_limitada(_BadRead(), max_bytes=100, deadline_monotonic=time.monotonic() + 1.0)
+
+    class _PairSock:
+        """Adapta AF_UNIX socketpair ao contrato TCP esperado por HTTPConnection.connect."""
+
+        def __init__(self, inner: socket.socket) -> None:
+            self._inner = inner
+
+        def setsockopt(self, level: int, optname: int, value: int | bytes) -> None:
+            if level == socket.IPPROTO_TCP:
+                return
+            self._inner.setsockopt(level, optname, value)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    def _drenar_ate(srv: socket.socket, marcador: bytes) -> None:
+        srv.settimeout(0.5)
+        acum = bytearray()
+        while marcador not in acum:
+            chunk = srv.recv(65536)
+            if not chunk:
+                break
+            acum.extend(chunk)
+
+    # 4) R2: headers lentos via abrir_url_com_deadline + GroqRESTGeneratorAdapter (socketpair).
+    s_cli, s_srv = socket.socketpair()
+
+    def _servir_headers_lentos() -> None:
+        try:
+            _drenar_ate(s_srv, b'"max_tokens"')
+            s_srv.sendall(b"HTTP/1.1 200 OK\r\n")
+            for idx in range(10):
+                time.sleep(0.015)
+                s_srv.sendall(f"X-Slow-{idx}: 1\r\n".encode("ascii"))
+            s_srv.sendall(b"\r\n{}")
+        except OSError:
+            pass
+        finally:
+            s_srv.close()
+
+    t2 = threading.Thread(target=_servir_headers_lentos)
+    t2.start()
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: _PairSock(s_cli))
+    monkeypatch.setattr(
+        GroqRESTGeneratorAdapter, "ENDPOINT_URL", "http://groq.local/chat/completions"
+    )
+    llm_hdr = GroqRESTGeneratorAdapter(
+        api_key="gsk_sentinela_r2", model_name="qwen/qwen3.8-27b", timeout_seconds=0.05
+    )
+    t0 = time.monotonic()
+    r_hdr = llm_hdr.generate("Onde pego losartana?", (HIT,))
+    hdr_elapsed = time.monotonic() - t0
+    t2.join(timeout=1.0)
+    assert r_hdr.error_code == "TRANSPORTE_INDISPONIVEL"
+    assert 0.04 <= hdr_elapsed < 0.14
+
+    # 5) R2: corpo grande via socketpair real resulta em RESPOSTA_MUITO_GRANDE no adaptador LLM.
+    from app.infrastructure.llm.generator import MAX_LLM_RESPONSE_BYTES
+
+    b_cli, b_srv = socket.socketpair()
+
+    def _servir_corpo_gigante() -> None:
+        try:
+            _drenar_ate(b_srv, b'"max_tokens"')
+            tamanho = MAX_LLM_RESPONSE_BYTES + 2048
+            b_srv.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {tamanho}\r\n\r\n".encode("ascii"))
+            b_srv.sendall(b"z" * tamanho)
+        except OSError:
+            pass
+        finally:
+            b_srv.close()
+
+    t3 = threading.Thread(target=_servir_corpo_gigante)
+    t3.start()
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: _PairSock(b_cli))
+    llm_big = GroqRESTGeneratorAdapter(
+        api_key="gsk_sentinela_r2", model_name="qwen/qwen3.8-27b", timeout_seconds=1.0
+    )
+    r_big = llm_big.generate("Onde pego losartana?", (HIT,))
+    t3.join(timeout=1.0)
+    assert r_big.error_code == "RESPOSTA_MUITO_GRANDE"
+
+    # 6) R2: resposta saudável completa via socketpair real retorna GERADO normalmente.
+    ok_cli, ok_srv = socket.socketpair()
+
+    def _servir_ok_rapido() -> None:
+        try:
+            _drenar_ate(ok_srv, b'"max_tokens"')
+            body_ok = json.dumps(
+                {
+                    "model": "qwen/qwen3.8-27b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "CEAF Ceilândia."},
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            ok_srv.sendall(
+                f"HTTP/1.1 200 OK\r\nContent-Length: {len(body_ok)}\r\n\r\n".encode("ascii")
+                + body_ok
+            )
+        except OSError:
+            pass
+        finally:
+            ok_srv.close()
+
+    t_ok = threading.Thread(target=_servir_ok_rapido)
+    t_ok.start()
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: _PairSock(ok_cli))
+    llm_ok = GroqRESTGeneratorAdapter(
+        api_key="gsk_sentinela_r2", model_name="qwen/qwen3.8-27b", timeout_seconds=1.0
+    )
+    r_ok = llm_ok.generate("Onde pego losartana?", (HIT,))
+    t_ok.join(timeout=1.0)
+    assert r_ok.error_code is None
+    assert r_ok.reported_model == "qwen/qwen3.8-27b"
+    assert "CEAF" in r_ok.text
+
+    # 7) R2: corpo em fatias lentas no adaptador STT via socketpair real respeita timeout.
+    u_cli, u_srv = socket.socketpair()
+
+    def _servir_stt_lento() -> None:
+        try:
+            _drenar_ate(u_srv, b"--\r\n")
+            u_srv.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")
+            for _ in range(20):
+                time.sleep(0.015)
+                u_srv.sendall(b"ab")
+        except OSError:
+            pass
+        finally:
+            u_srv.close()
+
+    t4 = threading.Thread(target=_servir_stt_lento)
+    t4.start()
+    monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: _PairSock(u_cli))
+    monkeypatch.setattr(
+        GroqWhisperSTTAdapter, "ENDPOINT_URL", "http://groq.local/audio/transcriptions"
+    )
+    stt_lento = GroqWhisperSTTAdapter(
+        api_key="gsk_sentinela_r2", model_name="whisper-large-v3-turbo", timeout_seconds=0.05
+    )
+    t1_stt = time.monotonic()
+    r_stt_lento = stt_lento.transcrever(_wav_pcm(0.2), formato="wav")
+    stt_elapsed = time.monotonic() - t1_stt
+    t4.join(timeout=1.0)
+    assert r_stt_lento.error_code == "STT_INDISPONIVEL"
+    assert 0.04 <= stt_elapsed < 0.14
