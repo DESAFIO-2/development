@@ -21,6 +21,7 @@ from app.domain.medication import CoverageRoute, route_from_dispensation
 from app.domain.prescription import PrescriptionAuditRequest
 from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.retrieval.text_normalizer import normalizar_texto_pt
+from app.seguranca.citacoes import formatar_citacao_evidencia, formatar_referencia_curta
 from app.seguranca.contexto import PublicContextRegistry, extract_public_processes
 from app.seguranca.saida import validar_saida
 
@@ -224,10 +225,7 @@ class AuditPrescriptionUseCase(AuditPrescriptionUseCasePort):
                 citacao = f"{med_canonico.source_id} (p. {med_canonico.source_page})"
 
                 if item_hits:
-                    citacao = " ".join(
-                        f"[Fonte: {hit.chunk_id} | {hit.document_title}, p. {hit.page_number}]"
-                        for hit in item_hits
-                    )
+                    citacao = " ".join(formatar_citacao_evidencia(hit) for hit in item_hits)
 
                 itens_roteiro.append(
                     ItemRoteiroCidadao(
@@ -286,10 +284,9 @@ class AuditPrescriptionUseCase(AuditPrescriptionUseCasePort):
                             dias_restantes=d_restantes,
                             alerta_vencimento_proximo=d_restantes <= 15,
                             citacao_normativa=(
-                                f"[Fonte: {hit.chunk_id} | {hit.document_title}, "
-                                f"p. {hit.page_number}]"
+                                formatar_citacao_evidencia(hit)
                                 if self.evidence_repo
-                                else f"{hit.document_title} (Pág. {hit.page_number})"
+                                else formatar_referencia_curta(hit)
                             ),
                         )
                     )

@@ -36,7 +36,28 @@ class Evidencia(Protocol):
     def document_title(self) -> str: ...
 
     @property
-    def page_number(self) -> int: ...
+    def page_number(self) -> int | None: ...
+
+
+def formatar_citacao_evidencia(hit: Evidencia, *, chunk_id: str | None = None) -> str:
+    """Formata citação verificável: página física quando >= 1 ou seção quando não paginada."""
+    cid = chunk_id or hit.chunk_id
+    if hit.page_number is not None and hit.page_number >= 1:
+        return f"[Fonte: {cid} | {hit.document_title}, p. {hit.page_number}]"
+    secao = str(getattr(hit, "section", "") or "").strip()
+    if secao and secao != hit.document_title:
+        return f"[Fonte: {cid} | {hit.document_title} — {secao}]"
+    return f"[Fonte: {cid} | {hit.document_title}]"
+
+
+def formatar_referencia_curta(hit: Evidencia) -> str:
+    """Formata referência curta para roteiros/logs sem inventar 'Pág. 0'."""
+    if hit.page_number is not None and hit.page_number >= 1:
+        return f"{hit.document_title} (Pág. {hit.page_number})"
+    secao = str(getattr(hit, "section", "") or "").strip()
+    if secao and secao != hit.document_title:
+        return f"{hit.document_title} — {secao}"
+    return hit.document_title
 
 
 def ids_citados(texto: str) -> list[str]:
@@ -49,7 +70,7 @@ def ids_citados(texto: str) -> list[str]:
 
 
 def expandir_citacoes(texto: str, evidencias: Iterable[Evidencia]) -> tuple[str, dict[str, int]]:
-    """Completa cada `[CHK-ID]` com título e página e devolve a contagem por situação."""
+    """Completa cada `[CHK-ID]` com título e localização verificável."""
     por_id = {hit.chunk_id: hit for hit in evidencias}
     contagem = {"validas": 0, "fora_do_contexto": 0}
 
@@ -62,7 +83,7 @@ def expandir_citacoes(texto: str, evidencias: Iterable[Evidencia]) -> tuple[str,
                 partes.append(f"[Fonte: {chunk_id} | {ROTULO_FORA_DO_CONTEXTO}]")
             else:
                 contagem["validas"] += 1
-                partes.append(f"[Fonte: {chunk_id} | {hit.document_title}, p. {hit.page_number}]")
+                partes.append(formatar_citacao_evidencia(hit, chunk_id=chunk_id))
         return " ".join(partes)
 
     return CITACAO_POR_ID.sub(completar, texto), contagem

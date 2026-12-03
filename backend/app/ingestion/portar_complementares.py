@@ -113,8 +113,8 @@ def carregar_complementares_v1(
                 "source_id": f"{chunk['source_id']}_{chunk.get('instituicao', 'SUS')}",
                 "document_title": str(secao["title"]),
                 "section": str(secao["section_heading"]),
-                # Fontes web/portarias HTML sem paginação física: 0 preserva ausência.
-                "page_number": 0,
+                # Fontes web/portarias HTML sem paginação física: None evita citação falsa (p. 0).
+                "page_number": None,
                 "text": texto_limpo,
                 "dcb_mentions": dcb_mentions,
                 "route_category": rota,

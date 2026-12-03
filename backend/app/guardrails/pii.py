@@ -118,20 +118,8 @@ class PIIMasker:
             "cadastro",
             "acesso",
             "favor",
-            "conselho",
         }
     )
-    # Rótulos de instruções de preenchimento do formulário LME (Portaria 13/2020), nunca nomes.
-    _INSTRUCAO_FORMULARIO_RE = re.compile(
-        r"^(?:preencher|assinalar|numero\s+do\s+(?:cnes|documento))\b", re.IGNORECASE
-    )
-
-    def _substituir_nome_rotulado(self, match: re.Match[str], cont: list[int]) -> str:
-        valor = unicodedata.normalize("NFKD", match.group(2)).encode("ascii", "ignore").decode()
-        if self._INSTRUCAO_FORMULARIO_RE.search(valor.strip()):
-            return match.group(0)
-        cont[0] += 1
-        return f"{match.group(1)}: [PACIENTE_DESIDENTIFICADO_LGPD]"
 
     def _substituir_nome_livre(self, match: re.Match[str], cont: list[int]) -> str:
         prefixo_bruto = (
@@ -146,7 +134,10 @@ class PIIMasker:
         # explícita ("me chamo", "paciente:") continua sensível mesmo com esse nome.
         if match.group("prefixo_para") and nome_ascii in _TERMOS_NAO_PESSOA:
             return match.group(0)
-        if match.group("prefixo_cap") and nome_ascii.split()[0] in self._NAO_NOME_APOS_TRATAMENTO:
+        if match.group("prefixo_cap") and (
+            nome_ascii.split()[0] in self._NAO_NOME_APOS_TRATAMENTO
+            or nome_ascii == "conselho de classe"
+        ):
             return match.group(0)
         cont[0] += 1
         return f"{prefixo_bruto}[PACIENTE_DESIDENTIFICADO_LGPD]"
@@ -157,13 +148,11 @@ class PIIMasker:
         tipos_detectados: list[str] = []
         total = 0
 
-        rotulados = [0]
-        candidato_rotulado = self._PATIENT_NAME_PATTERN.sub(
-            lambda m: self._substituir_nome_rotulado(m, rotulados), sanitizado
+        sanitizado, rotulados = self._PATIENT_NAME_PATTERN.subn(
+            r"\1: [PACIENTE_DESIDENTIFICADO_LGPD]", sanitizado
         )
-        if rotulados[0] > 0:
-            sanitizado = candidato_rotulado
-            total += rotulados[0]
+        if rotulados > 0:
+            total += rotulados
             tipos_detectados.append("PATIENT_NAME")
 
         livres = [0]

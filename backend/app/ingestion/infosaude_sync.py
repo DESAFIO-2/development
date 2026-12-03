@@ -458,14 +458,35 @@ _CURATED_FIELDS: tuple[str, ...] = (
     "cep",
     "cep_digits",
     "phone",
-    "coord_precision",
-    "coord_source",
-    "coord_verified",
-    "google_maps_embed",
     "contact_email",
     "covered_ras",
     "cnes_data_atualizacao",
 )
+
+_COORD_META_FIELDS: tuple[str, ...] = (
+    "coord_precision",
+    "coord_source",
+    "coord_verified",
+    "google_maps_embed",
+)
+
+
+def _coords_iguais(
+    lat_a: Any,
+    lng_a: Any,
+    lat_b: Any,
+    lng_b: Any,
+    *,
+    tol: float = 1e-6,
+) -> bool:
+    return (
+        lat_a is not None
+        and lng_a is not None
+        and lat_b is not None
+        and lng_b is not None
+        and abs(float(lat_a) - float(lat_b)) <= tol
+        and abs(float(lng_a) - float(lng_b)) <= tol
+    )
 
 
 def mesclar_curadoria_estabelecimentos(
@@ -500,13 +521,27 @@ def mesclar_curadoria_estabelecimentos(
                 valor_curado = curado.get(texto_san)
                 if "\ufffd" in valor_atual and isinstance(valor_curado, str) and valor_curado:
                     atual[texto_san] = valor_curado
-            if (atual.get("latitude") is None or atual.get("longitude") is None) and (
-                curado.get("latitude") is not None and curado.get("longitude") is not None
+            atual_lat, atual_lng = atual.get("latitude"), atual.get("longitude")
+            curado_lat, curado_lng = curado.get("latitude"), curado.get("longitude")
+            if (atual_lat is None or atual_lng is None) and (
+                curado_lat is not None and curado_lng is not None
             ):
-                atual["latitude"] = curado["latitude"]
-                atual["longitude"] = curado["longitude"]
+                atual["latitude"] = curado_lat
+                atual["longitude"] = curado_lng
                 if curado.get("google_maps_url"):
                     atual["google_maps_url"] = curado["google_maps_url"]
+                for campo in _COORD_META_FIELDS:
+                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+                        atual[campo] = curado[campo]
+            elif _coords_iguais(atual_lat, atual_lng, curado_lat, curado_lng):
+                if curado.get("google_maps_url"):
+                    atual["google_maps_url"] = curado["google_maps_url"]
+                for campo in _COORD_META_FIELDS:
+                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+                        atual[campo] = curado[campo]
+            elif atual_lat is not None and atual_lng is not None:
+                atual.setdefault("coord_verified", False)
+                atual.setdefault("coord_source", "infosaude_df")
         mescladas.append(atual)
 
     geolocated_count = sum(

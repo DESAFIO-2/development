@@ -287,3 +287,67 @@ def test_parse_establishments_deduplica_ceaf_oficial_e_preserva_curadoria(
     assert hrbz["latitude"] == -15.67
     assert merged["geolocated_with_lat_lng"] == 4
     assert merged["release_version"] == "unidades-sus-df-v1-aprovado-2026-12-01"
+
+
+def test_coordenadas_novas_nao_herdam_verificacao_de_coordenadas_antigas() -> None:
+    from app.ingestion.infosaude_sync import mesclar_curadoria_estabelecimentos
+
+    curadoria = {
+        "pharmacies": [
+            {
+                "cnes": "0010545",
+                "ra_canonica": "Brazlândia",
+                "latitude": -15.6700,
+                "longitude": -48.2000,
+                "coord_verified": True,
+                "coord_source": "CNES_CURADO",
+                "coord_precision": "rooftop",
+                "google_maps_embed": "https://maps.example/embed-a",
+                "google_maps_url": "https://maps.example/a",
+            },
+            {
+                "cnes": "0010546",
+                "ra_canonica": "Ceilândia",
+                "latitude": -15.8200,
+                "longitude": -48.1100,
+                "coord_verified": True,
+                "coord_source": "CNES_CURADO",
+                "coord_precision": "rooftop",
+                "google_maps_url": "https://maps.example/b",
+            },
+        ]
+    }
+    nova_carga = {
+        "pharmacies": [
+            {
+                "cnes": "0010545",
+                "name": "HRBZ",
+                "latitude": -15.9999,
+                "longitude": -47.9999,
+                "google_maps_url": "https://maps.example/nova-carga",
+            },
+            {
+                "cnes": "0010546",
+                "name": "UBS Ceilândia",
+                "latitude": -15.8200,
+                "longitude": -48.1100,
+                "google_maps_url": "https://maps.example/raw-b",
+            },
+        ]
+    }
+    mesclado = mesclar_curadoria_estabelecimentos(nova_carga, curadoria)
+    alterada = mesclado["pharmacies"][0]
+    assert alterada["ra_canonica"] == "Brazlândia"
+    assert alterada["latitude"] == -15.9999
+    assert alterada["longitude"] == -47.9999
+    assert alterada["coord_verified"] is False
+    assert alterada["coord_source"] == "infosaude_df"
+    assert "coord_precision" not in alterada
+    assert "google_maps_embed" not in alterada
+    assert alterada["google_maps_url"] == "https://maps.example/nova-carga"
+
+    inalterada = mesclado["pharmacies"][1]
+    assert inalterada["coord_verified"] is True
+    assert inalterada["coord_source"] == "CNES_CURADO"
+    assert inalterada["coord_precision"] == "rooftop"
+    assert inalterada["google_maps_url"] == "https://maps.example/b"

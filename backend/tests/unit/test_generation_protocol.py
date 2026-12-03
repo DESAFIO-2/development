@@ -141,6 +141,33 @@ def test_citacao_exige_todos_metadados(citation: str, valid: bool) -> None:
     assert not _verificar_citacao_normativa(citation, ())
 
 
+def test_citacao_sem_paginacao_rejeita_pagina_zero_e_aceita_secao() -> None:
+    hit_sem_pagina = RetrievalHitDTO(
+        "CHK-COMP-C05-S02-C03",
+        1.0,
+        "C05_SES_DF",
+        "CEAF: telecuidado farmacêutico",
+        "Telecuidado",
+        None,
+        "ALTO_CUSTO_CEAF",
+        "Atendimento remoto.",
+    )
+    assert (
+        _verificar_citacao_normativa(
+            "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico — Telecuidado]",
+            (hit_sem_pagina,),
+        )
+        is True
+    )
+    assert (
+        _verificar_citacao_normativa(
+            "[Fonte: CHK-COMP-C05-S02-C03 | CEAF: telecuidado farmacêutico, p. 0]",
+            (hit_sem_pagina,),
+        )
+        is False
+    )
+
+
 def test_factualidade_desconhecida_e_gabarito_nao_e_contexto() -> None:
     text = "Via de Acesso: FARMACIA_POPULAR. Estoque infinito em Marte."
     result = GenerationResultDTO(text, "test", "test", True)

@@ -253,11 +253,16 @@ def test_chunks_sincronizados_com_base_consolidada_e_manifesto() -> None:
     )
 
     norm_chunks = json.loads(caminho_norm.read_text(encoding="utf-8"))
-    assert len(norm_chunks) == 130
+    assert len(norm_chunks) == 126
     assert not any("C10-S01" in str(c["chunk_id"]) for c in norm_chunks)
     for nchk in norm_chunks:
         expected_sha = hashlib.sha256(str(nchk["text"]).encode("utf-8")).hexdigest()
         assert nchk["sha256"] == expected_sha
+        cid = str(nchk["chunk_id"])
+        if cid.startswith("CHK-COMP-C") and cid[10:11].isdigit():
+            assert nchk["page_number"] is None
+        else:
+            assert int(nchk["page_number"]) >= 1
 
     ev_chunks = json.loads(caminho_ev_chunks.read_text(encoding="utf-8"))
     assert len(ev_chunks) == 2114

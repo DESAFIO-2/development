@@ -103,3 +103,21 @@ def test_fracionamento_e_negacao_com_adversativa_reprovam() -> None:
     assert "ORIENTACAO_POSOLOGIA_OU_TROCA" in (
         validar_saida("Use 50 mg duas vezes ao dia.").motivos
     )
+
+
+@pytest.mark.parametrize(
+    "entrada_adversarial",
+    [
+        "paciente: preencher joao silva",
+        "paciente: assinalar maria souza",
+        "paciente: preencher com joao silva",
+        "seu Conselho Joao Silva",
+        "para a Assistência Farmacêutica Joao Silva",
+    ],
+)
+def test_excecoes_de_formulario_ou_servico_nao_criam_bypass_de_pii(
+    entrada_adversarial: str,
+) -> None:
+    res = validar_saida(entrada_adversarial)
+    assert res.aprovada is False
+    assert "PII_PATIENT_NAME" in res.motivos

@@ -29,5 +29,11 @@
     "C04-S04-C01",
     "C07-S02-C02",
     "C07-S04-C01"
+  ],
+  "excluded_chunks_strict_pii_guardrail": [
+    "C09-S03-C02",
+    "C16-S02-C01",
+    "C16-S02-C02",
+    "C16-S02-C06"
   ]
 }

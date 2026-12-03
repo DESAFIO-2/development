@@ -38,7 +38,7 @@ class RetrievalHitDTO:
     source_id: str
     document_title: str
     section: str
-    page_number: int
+    page_number: int | None
     route_category: str
     text: str
     matched_dcb: str | None = None

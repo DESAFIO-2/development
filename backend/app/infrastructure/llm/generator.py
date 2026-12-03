@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.core.telemetry import trace_operation
 from app.guardrails.clinical import ClinicalGuardrail
 from app.guardrails.pii import PIIMasker
-from app.seguranca.citacoes import expandir_citacoes
+from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia
 from app.seguranca.esteira import Canal, delimitar_nao_confiavel
 
 logger = logging.getLogger("app.llm")
@@ -152,7 +152,7 @@ def montar_prompt(
             return f"Trecho de referência {h.chunk_id} (metadados apresentados pelo sistema)"
         if prompt_version == PROMPT_VERSION_V3:
             return f"ID para citar: [{h.chunk_id}]"
-        return f"[Fonte: {h.chunk_id} | {h.document_title}, p. {h.page_number}]"
+        return formatar_citacao_evidencia(h)
 
     contexto = "\n\n".join(
         delimitar_nao_confiavel(

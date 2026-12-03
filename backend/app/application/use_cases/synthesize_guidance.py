@@ -16,7 +16,7 @@ from app.application.use_cases.consult_norms import question_supports_item_fallb
 from app.domain.guidance import CitizenGuidanceCard
 from app.domain.medication import CoverageRoute
 from app.retrieval.text_normalizer import normalizar_texto_pt
-from app.seguranca.citacoes import expandir_citacoes, remover_citacoes
+from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia, remover_citacoes
 from app.seguranca.contexto import PublicContextRegistry
 from app.seguranca.saida import validar_saida
 
@@ -61,7 +61,7 @@ def _focused_generation_candidates(
 
 
 def citation(hit: RetrievalHitDTO) -> str:
-    return f"[Fonte: {hit.chunk_id} | {hit.document_title}, p. {hit.page_number}]"
+    return formatar_citacao_evidencia(hit)
 
 
 def synthesize(
