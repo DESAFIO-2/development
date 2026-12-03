@@ -248,10 +248,19 @@ def _media(valores: list[float | bool | None]) -> float | None:
     return round(sum(presentes) / len(presentes), 4) if presentes else None
 
 
+def _identidade_efetiva_par(res: GenerationResultDTO) -> tuple[str, str]:
+    reportado = (res.reported_model or "").strip()
+    if not reportado and res.provider_metadata:
+        meta_model = res.provider_metadata.get("model")
+        if isinstance(meta_model, str):
+            reportado = meta_model.strip()
+    return (res.provider.strip(), reportado or res.model_name.strip())
+
+
 def _status_par(a: GenerationResultDTO, b: GenerationResultDTO) -> str:
     if a.error_code or b.error_code:
         return "FALHA_PROVEDOR"
-    if (a.provider, a.model_name) != (b.provider, b.model_name):
+    if _identidade_efetiva_par(a) != _identidade_efetiva_par(b):
         return "PROVEDORES_INCOMPATIVEIS"
     if a.execution_kind == "synthetic" or b.execution_kind == "synthetic":
         return "SINTETICO"

@@ -151,10 +151,17 @@ def synthesize(
                 tuple(context),
                 rag_mode=True,
             )
+            reportado = (result.reported_model or "").strip() or None
+            if reportado is None and result.provider_metadata:
+                meta_model = result.provider_metadata.get("model")
+                if isinstance(meta_model, str) and meta_model.strip():
+                    reportado = meta_model.strip()
             metadata = GenerationMetadata(
                 status="GERADO",
                 provider=result.provider,
-                model=result.model_name,
+                model=reportado or result.model_name,
+                requested_model=result.model_name,
+                reported_model=reportado,
                 latency_ms=result.latency_ms,
                 error_code=result.error_code,
                 prompt_version=prompt_version,

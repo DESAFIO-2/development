@@ -1,4 +1,6 @@
-# Registro de portação e fechamento técnico — `data-engineering` (`03/12/2026`)
+# Registro de portação e fechamento técnico — `data-engineering` (`03/12/2026`, fotografia do commit `4148027`)
+
+> **Nota histórica:** este documento registra o estado da branch no commit `4148027` (antes de `952d769`, `132080f` e das correções pós-auditoria `A1`–`A5`). Para os adaptadores Groq (LLM e STT) portados em commits posteriores, consulte [portacao_provedores_groq_2026_12_03.md](portacao_provedores_groq_2026_12_03.md).
 
 ## 1. Referências fixadas (origem e destino)
 
@@ -26,8 +28,8 @@
 
 ## 4. Itens abertos e limites de evidência (sem superdeclaração)
 
-1. **`A04` no GitHub Actions (pendente administração):** a melhoria no `.github/workflows/infosaude-stock-sync.yml` apenas melhora a visibilidade e a falha explícita do workflow; a criação automática de PR pelo `GITHUB_TOKEN` continua dependente da habilitação de *"Allow GitHub Actions to create and approve pull requests"* nas configurações do repositório no GitHub.
-2. **Provedores de `DESAFIO-2/Data-Science` (`aa3b40a2d9` — Fase 4 bloqueada):** a atualização na orquestração Airflow (`orquestracao/dags/remedia_dados_avaliacao.py` e `validar_infosaude.py`) **não** conclui a integração de provedores externos. Em `aa3b40a2d9`, permanecem abertos os bloqueadores `A01–A03` (`audio_engine.py`, `app.py`) e falha no CI (`A05`), portanto ElevenLabs, DeepSeek e Groq não foram portados nem habilitados.
+1. **`A04` no GitHub Actions (estado na fotografia `4148027`):** a melhoria inicial em `.github/workflows/infosaude-stock-sync.yml` apenas melhorava a visibilidade e a falha explícita do workflow (posteriormente ajustada em `952d769` para distinguir bloqueio organizacional via `stderr` e registrar pendência manual sem PAT).
+2. **Provedores de `DESAFIO-2/Data-Science` (`aa3b40a2d9` — estado na fotografia `4148027`):** naquele marco (`4148027`), a atualização na orquestração Airflow não incluía provedores externos. Em etapa posterior (`132080f` e correções `A1`–`A4`), os adaptadores `Groq` LLM e `Groq Whisper` STT foram adaptados no consumidor, mantendo `ElevenLabs`, `DeepSeek` e `FallbackChainGenerator` fora da entrega e preservando bloqueio explícito até avaliação real.
 3. **Infraestrutura pesada e segurança dinâmica (Fase 5 pendente neste host):** `Docker` daemon indisponível localmente, `APP_TESTE_DATABASE_URL` (PostgreSQL real), DAST (ZAP) e pentest externo (Strix) não foram executados neste ambiente local.
 4. **Natureza das avaliações locais:** `benchmark_recuperacao.py` (`golden_set_v1`, `golden_set_v2_consolidado`), `complementares_independente_v1`, `compare-smoke`, `seguranca-smoke` e `avaliar_multimodal --synthetic-smoke` são validações determinísticas/sintéticas de contrato e recuperação; **não** medem qualidade generativa real com LLM externo nem substituem avaliação RAGAS oficial com provedores reais.
 

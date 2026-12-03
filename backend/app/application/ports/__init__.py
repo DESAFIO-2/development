@@ -163,9 +163,22 @@ class GenerationResultDTO:
     error_code: str | None = None
     execution_kind: str = "llm"
     provider_metadata: dict[str, Any] | None = None
+    reported_model: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def modelo_efetivo_geracao(res: GenerationResultDTO) -> str:
+    """Identidade efetiva reportada pelo provedor quando presente; caso contrário, a solicitada."""
+    reportado = (res.reported_model or "").strip()
+    if reportado:
+        return reportado
+    meta = res.provider_metadata or {}
+    meta_model = meta.get("model")
+    if isinstance(meta_model, str) and meta_model.strip():
+        return meta_model.strip()
+    return res.model_name.strip()
 
 
 @dataclass(frozen=True)

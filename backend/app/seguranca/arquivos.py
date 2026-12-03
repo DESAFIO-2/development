@@ -7,7 +7,9 @@ e, quando o PDF usa objetos comprimidos (/ObjStm) ou /OpenAction, inspeciona a
 
 from __future__ import annotations
 
+import importlib
 import io
+import math
 import re
 import struct
 from collections import deque
@@ -278,3 +280,45 @@ def validar_audio(conteudo: bytes) -> ResultadoArquivo:
         if duracao is not None and duracao > MAX_DURACAO_AUDIO_SEGUNDOS:
             return ResultadoArquivo(False, ("AUDIO_LONGO_DEMAIS",), (alerta,))
     return ResultadoArquivo(True, (), (alerta,))
+
+
+def estimar_duracao_flac(conteudo: bytes) -> float | None:
+    """Estima duração em segundos pelo bloco STREAMINFO de um stream FLAC em memória."""
+    if len(conteudo) < 42 or conteudo[:4] != b"fLaC":
+        return None
+    if (conteudo[4] & 0x7F) != 0:
+        return None
+    block_len = int.from_bytes(conteudo[5:8], "big")
+    if block_len < 34:
+        return None
+    info = conteudo[8 : 8 + 34]
+    sample_rate = ((info[10] << 12) | (info[11] << 4) | (info[12] >> 4)) & 0xFFFFF
+    total_samples = ((info[13] & 0x0F) << 32) | int.from_bytes(info[14:18], "big")
+    if sample_rate <= 0 or total_samples <= 0:
+        return None
+    return round(total_samples / sample_rate, 3)
+
+
+def verificar_duracao_audio_local(conteudo: bytes, *, formato: str) -> float | None:
+    """Retorna duração positiva verificável localmente em segundos, ou `None` se indisponível."""
+    fmt = formato.strip().lower()
+    if fmt == "wav":
+        dur = estimar_duracao_wav(conteudo)
+        return dur if dur is not None and math.isfinite(dur) and dur > 0 else None
+    if fmt == "flac":
+        dur = estimar_duracao_flac(conteudo)
+        return dur if dur is not None and math.isfinite(dur) and dur > 0 else None
+
+    try:
+        av = importlib.import_module("av")
+    except ImportError:
+        return None
+    try:
+        with av.open(io.BytesIO(conteudo), mode="r") as container:
+            dur_raw = getattr(container, "duration", None)
+            if isinstance(dur_raw, int | float) and dur_raw > 0:
+                dur = round(float(dur_raw) / 1_000_000.0, 3)
+                return dur if math.isfinite(dur) and dur > 0 else None
+    except Exception:
+        return None
+    return None

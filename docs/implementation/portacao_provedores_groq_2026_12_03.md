@@ -1,4 +1,6 @@
-# Registro de portação — adaptadores Groq (LLM e STT) (`03/12/2026`)
+# Registro de portação — adaptadores Groq (LLM e STT) (`03/12/2026`, fotografia inicial `132080f`)
+
+> **Nota histórica:** o bloco de verificações abaixo reflete a execução registrada no commit `132080f`. As correções dos achados `A1`–`A5` da auditoria integrada foram aplicadas nos commits subsequentes na mesma branch.
 
 ## 1. Referências fixadas (origem e destino)
 
@@ -22,7 +24,7 @@
   - `ruff format --check . ../evals ../observability ../orquestracao`: `193` arquivos formatados.
   - `ruff check . ../evals ../observability ../orquestracao`: aprovado.
   - `mypy app tests ../evals/runners ../evals/baselines ../observability`: aprovado (`180` arquivos).
-  - `backend`: `853 passed, 14 skipped` (skips exclusivos dos testes de contrato PostgreSQL sem `APP_TESTE_DATABASE_URL`).
+  - `backend`: `853 passed, 14 skipped` na fotografia `132080f` (`13` skips por `APP_TESTE_DATABASE_URL` ausente + `1` skip por rollback transacional específico do PostgreSQL).
   - `evals/tests`: `4 passed`; `orquestracao/tests`: `14 passed`; `validar_infosaude.py data/processed`: `857` registros CEAF, `228` farmácias.
   - Runners determinísticos e `--synthetic-smoke`: `validar_datasets.py` (`8/8 OK`), `guardrail_runner.py` (`Recall 100.00%`, `Falso bloqueio 0.00%`), `pii_runner.py` (`Recall 100.00%`, `Preservação 100.00%`), `benchmark_recuperacao.py` (`golden_set_v1` e `golden_set_v2_consolidado` aprovados), `comparar_semana3.py --synthetic-smoke`, `suite_seguranca.py --synthetic-smoke`, `avaliar_multimodal.py --synthetic-smoke` (`8/8 aprovados`) e `semana4_comparativo.py --synthetic-smoke --pilot`.
 - **Pendências explícitas (NÃO executadas nesta entrega):**

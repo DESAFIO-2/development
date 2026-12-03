@@ -20,6 +20,9 @@ from app.guardrails.clinical import ClinicalGuardrail
 from app.guardrails.pii import PIIMasker
 from app.seguranca.citacoes import expandir_citacoes, formatar_citacao_evidencia
 from app.seguranca.esteira import Canal, delimitar_nao_confiavel
+from app.seguranca.http_limits import RespostaHTTPExcedidaError, ler_resposta_limitada
+
+MAX_LLM_RESPONSE_BYTES = 512 * 1024
 
 logger = logging.getLogger("app.llm")
 
@@ -199,6 +202,8 @@ class RESTGenerator(GeneratorPort):
         def result(
             text: str = "", *, error: str | None = None, kind: str = "llm"
         ) -> GenerationResultDTO:
+            raw_rep = metadata.get("model")
+            reported = raw_rep.strip() if isinstance(raw_rep, str) and raw_rep.strip() else None
             return GenerationResultDTO(
                 text=text,
                 provider=self.provider,
@@ -208,6 +213,7 @@ class RESTGenerator(GeneratorPort):
                 error_code=error,
                 execution_kind=kind,
                 provider_metadata=metadata or None,
+                reported_model=reported,
             )
 
         if not self.skip_input_guardrail:
@@ -232,15 +238,24 @@ class RESTGenerator(GeneratorPort):
             )
             return result(error="COTA_DIARIA_ESGOTADA")
         try:
+            deadline = time.monotonic() + float(self.timeout_seconds)
             contexto = evidences if is_rag else ()
             request = self._request(montar_prompt(question, contexto, self.prompt_version))
+            restante = deadline - time.monotonic()
+            if restante <= 0:
+                return result(error="TRANSPORTE_INDISPONIVEL")
             with (
                 trace_operation("llm"),
                 urllib.request.urlopen(  # nosec B310
-                    request, timeout=self.timeout_seconds
+                    request, timeout=restante
                 ) as response,
             ):
-                body = json.loads(response.read().decode("utf-8"))
+                raw_body = ler_resposta_limitada(
+                    response,
+                    max_bytes=MAX_LLM_RESPONSE_BYTES,
+                    deadline_monotonic=deadline,
+                )
+            body = json.loads(raw_body.decode("utf-8"))
             truncado = self._processar_metadados_e_truncamento(body, metadata)
             if truncado is not None:
                 return result(truncado, error="RESPOSTA_TRUNCADA")
@@ -254,6 +269,8 @@ class RESTGenerator(GeneratorPort):
             return result(text.strip())
         except urllib.error.HTTPError as exc:
             return result(error=f"HTTP_{exc.code}")
+        except RespostaHTTPExcedidaError:
+            return result(error="RESPOSTA_MUITO_GRANDE")
         except (urllib.error.URLError, TimeoutError, OSError):
             return result(error="TRANSPORTE_INDISPONIVEL")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):

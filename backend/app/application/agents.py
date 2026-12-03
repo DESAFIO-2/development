@@ -45,6 +45,8 @@ class GenerationMetadata(BaseModel):
     ] = "DETERMINISTICO"
     provider: str | None = None
     model: str | None = None
+    requested_model: str | None = None
+    reported_model: str | None = None
     latency_ms: float = 0.0
     error_code: str | None = None
     fallback_used: bool = False

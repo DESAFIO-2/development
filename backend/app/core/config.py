@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     stt_base_url: str = "http://localhost:8001"
     stt_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     stt_local_verificado: bool = False
+    stt_externo_liberado: bool = False
 
     # Diretório de Dados Processados
     data_processed_dir: Path = DATA_DIR / "processed"

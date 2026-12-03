@@ -18,11 +18,13 @@ from typing import Any, Literal
 from app.application.multimodal import AudioTranscriberPort, AudioTranscriptionDTO
 from app.core.config import settings
 from app.seguranca.arquivos import MAX_DURACAO_AUDIO_SEGUNDOS
+from app.seguranca.http_limits import RespostaHTTPExcedidaError, ler_resposta_limitada
 
 logger = logging.getLogger("app.multimodal.stt")
 
 STTProviderName = Literal["disabled", "faster_whisper", "whisper_http", "groq_whisper"]
 _MAX_PCM16_BYTES = int((MAX_DURACAO_AUDIO_SEGUNDOS + 0.05) * 16_000) * 2
+MAX_STT_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class _AudioLongoDemaisError(ValueError):
@@ -295,16 +297,25 @@ def _transcrever_whisper_openai_compat(
         method="POST",
     )
     try:
+        deadline = time.monotonic() + float(timeout_seconds)
+        restante = deadline - time.monotonic()
+        if restante <= 0:
+            raise TimeoutError("DEADLINE_EXCEDIDO")
         with urllib.request.urlopen(  # nosec B310
-            req, timeout=timeout_seconds
+            req, timeout=restante
         ) as resp:
-            raw_payload = resp.read().decode("utf-8")
-        parsed = json.loads(raw_payload)
+            raw_bytes = ler_resposta_limitada(
+                resp,
+                max_bytes=MAX_STT_RESPONSE_BYTES,
+                deadline_monotonic=deadline,
+            )
+        parsed = json.loads(raw_bytes.decode("utf-8"))
         if not isinstance(parsed, dict) or not isinstance(parsed.get("text"), str):
             raise ValueError("Resposta STT sem campo textual 'text'")
     except (
         urllib.error.URLError,
         urllib.error.HTTPError,
+        RespostaHTTPExcedidaError,
         TimeoutError,
         json.JSONDecodeError,
         ValueError,

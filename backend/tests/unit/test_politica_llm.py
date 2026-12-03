@@ -204,3 +204,57 @@ def test_classificacao_conservadora_adaptadores_llm_e_stt() -> None:
     )
     assert ollama_verificado.provedor_externo is False
     assert stt_verificado is not None and getattr(stt_verificado, "provedor_externo", True) is False
+
+
+def test_politica_stt_isolada_bloqueia_producao_sem_termo_ou_chave(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.politica_llm import validar_politica_stt
+
+    for var in (
+        "APP_GROQ_API_KEY",
+        "APP_STT_EXTERNO_LIBERADO",
+        "APP_GROQ_TERMO_CONFIRMADO",
+        "APP_GERACAO_LIBERADA",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # Em local ou com STT desligado/local verificado, passa mesmo determinístico.
+    validar_politica_stt(Settings(_env_file=None, environment="local", stt_provider="groq_whisper"))
+    validar_politica_stt(Settings(_env_file=None, environment="producao", stt_provider="disabled"))
+    validar_politica_stt(
+        Settings(
+            _env_file=None,
+            environment="producao",
+            stt_provider="whisper_http",
+            stt_local_verificado=True,
+        )
+    )
+
+    # Em produção com geração determinística, groq_whisper exige APP_STT_EXTERNO_LIBERADO,
+    # APP_GROQ_TERMO_CONFIRMADO e APP_GROQ_API_KEY, sem exigir APP_GERACAO_LIBERADA.
+    with pytest.raises(PoliticaLLMViolada) as erro:
+        validar_politica_stt(
+            Settings(
+                _env_file=None,
+                environment="producao",
+                agents_provider="deterministic",
+                stt_provider="groq_whisper",
+            )
+        )
+    msg = str(erro.value)
+    assert "APP_STT_EXTERNO_LIBERADO" in msg
+    assert "APP_GROQ_TERMO_CONFIRMADO" in msg
+    assert "APP_GROQ_API_KEY" in msg
+
+    validar_politica_stt(
+        Settings(
+            _env_file=None,
+            environment="producao",
+            agents_provider="deterministic",
+            stt_provider="groq_whisper",
+            stt_externo_liberado=True,
+            groq_termo_confirmado=True,
+            groq_api_key=SecretStr("gsk_sentinela_stt"),
+        )
+    )

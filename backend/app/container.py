@@ -19,7 +19,7 @@ from app.application.ports import (
 from app.application.use_cases.audit_prescription import AuditPrescriptionUseCase
 from app.application.use_cases.process_multimodal import ProcessMultimodalUseCase
 from app.core.config import settings
-from app.core.politica_llm import validar_politica_llm
+from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
@@ -68,6 +68,7 @@ def build_services() -> ServiceContainer:
     # Antes de carregar o corpus: fora do local, geração por LLM exige declarações
     # explícitas (app/core/politica_llm.py). Falha na subida, não no primeiro pedido.
     validar_politica_llm(settings)
+    validar_politica_stt(settings)
     medication_repo = LocalCanonicalMedicationRepository()
     chunk_repo = LocalNormativeChunkRepository()
     evidence_chunk_repo = LocalEvidenceChunkRepository()

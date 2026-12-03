@@ -75,6 +75,8 @@ class Semana4CaseResult:
     context_chunk_ids: list[str]
     agent_trace: list[dict[str, Any]]
     scientific_status: str
+    reported_model: str | None = None
+    effective_model: str | None = None
 
 
 class SyntheticSmokeGenerator(GeneratorPort):
@@ -168,6 +170,8 @@ def _run_case(
             context_chunk_ids=list(response.generation.context_chunk_ids),
             agent_trace=[item.model_dump() for item in response.agent_trace],
             scientific_status=scientific_status,
+            reported_model=response.generation.reported_model,
+            effective_model=response.generation.model,
         )
     except GenerationFailure as exc:
         wall_ms = round((time.perf_counter() - started) * 1000, 2)

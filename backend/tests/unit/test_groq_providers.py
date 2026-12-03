@@ -149,25 +149,39 @@ def test_resolucao_modelo_groq_nao_herda_defaults_locais(
     assert adaptador_usa_terceiro_externo(gerador) is True
 
 
-def test_container_stt_groq_sem_chave_nao_derruba_boot(
+def test_container_stt_groq_local_sem_chave_nao_derruba_boot_e_producao_bloqueia(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    from app.core.politica_llm import PoliticaLLMViolada
+
     caplog.set_level(logging.WARNING, logger="app.container")
-    cfg = Settings(
+    cfg_local = Settings(
         _env_file=None,
-        environment="producao",
+        environment="local",
         agents_provider="deterministic",
         stt_provider="groq_whisper",
         groq_api_key=SecretStr(""),
     )
-    monkeypatch.setattr(container_mod, "settings", cfg)
+    monkeypatch.setattr(container_mod, "settings", cfg_local)
     services = container_mod.build_services()
     assert isinstance(services.audio_transcriber, GroqWhisperSTTAdapter)
     assert any(r.message == "stt_groq_sem_chave" for r in caplog.records)
     with patch("urllib.request.urlopen", side_effect=AssertionError("sem rede sem chave")):
         res = services.audio_transcriber.transcrever(_wav_pcm(1.0), formato="wav")
     assert res.error_code == "CHAVE_NAO_CONFIGURADA"
+
+    cfg_prod_bloqueado = Settings(
+        _env_file=None,
+        environment="producao",
+        agents_provider="deterministic",
+        stt_provider="groq_whisper",
+        groq_termo_confirmado=False,
+        groq_api_key=SecretStr(""),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg_prod_bloqueado)
+    with pytest.raises(PoliticaLLMViolada, match="APP_STT_EXTERNO_LIBERADO"):
+        container_mod.build_services()
 
 
 def test_groq_llm_sucesso_pii_mascarado_e_citacao_v3() -> None:
@@ -519,3 +533,160 @@ def test_groq_multimodal_e_agentes_com_optin_ativo_chamam_provedor(
             assert GroqRESTGeneratorAdapter.ENDPOINT_URL in chamadas_urls
         finally:
             container_mod.set_services(None)
+
+
+def test_a1_identidade_reportada_preservada_no_dto_e_no_grafo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        agents_model="alias-fixture",
+        groq_api_key=SecretStr("gsk_sentinela_identidade"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+    body = {
+        "model": "modelo-efetivo-fixture",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": "Retire na UBS [CHK-RENAME-001].",
+                },
+            }
+        ],
+    }
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeHTTPResponse(json.dumps(body).encode("utf-8")),
+    ):
+        res = services.agents.executar(
+            AgentRequest(pergunta_adicional="Onde pegar omeprazol na UBS?", itens=[]),
+            autorizar_ia_externa=True,
+        )
+    assert res.generation.requested_model == "alias-fixture"
+    assert res.generation.reported_model == "modelo-efetivo-fixture"
+    assert res.generation.model == "modelo-efetivo-fixture"
+
+
+def test_a3_audio_sem_duracao_verificavel_ou_longo_bloqueado_antes_da_rede(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="deterministic",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr("gsk_sentinela_a3"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+
+    with (
+        patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("não deve chamar rede para duração desconhecida"),
+        ),
+        TestClient(app) as client,
+    ):
+        container_mod.set_services(services)
+        try:
+            token = client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": "52998224725",
+                    "senha": "SenhaTeste#2026Seguro",
+                    "consentimento": {
+                        "versao_termo": VERSAO_TERMO_LGPD,
+                        "aceito": True,
+                        "escopo_ia_externa": True,
+                    },
+                },
+            ).json()["access_token"]
+            resp = client.post(
+                "/api/v1/agents/multimodal",
+                headers={"Authorization": f"Bearer {token}"},
+                files={
+                    "audio_file": ("duvida.mp3", b"ID3\x04\x00" + b"\x00" * 100, "audio/mpeg"),
+                },
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["sucesso"] is False
+            assert body["motivo_falha_ou_bloqueio"] == "AUDIO_DURACAO_NAO_VERIFICAVEL"
+
+            resp_long = client.post(
+                "/api/v1/agents/multimodal",
+                headers={"Authorization": f"Bearer {token}"},
+                files={
+                    "audio_file": ("longo.wav", _wav_pcm(61.0), "audio/wav"),
+                },
+            )
+            assert resp_long.status_code == 200
+            assert resp_long.json()["motivo_falha_ou_bloqueio"] == "AUDIO_LONGO_DEMAIS"
+        finally:
+            container_mod.set_services(None)
+
+
+def test_a4_resposta_gigante_ou_lenta_acima_do_deadline_falha_segura() -> None:
+    from app.infrastructure.llm.generator import MAX_LLM_RESPONSE_BYTES
+    from app.infrastructure.multimodal.audio_transcriber import MAX_STT_RESPONSE_BYTES
+
+    llm = GroqRESTGeneratorAdapter(
+        api_key="gsk_sentinela_a4", model_name="llama-3.3-70b-versatile", timeout_seconds=0.1
+    )
+
+    class _HugeResp:
+        def read(self, n: int = -1) -> bytes:
+            return b"x" * (MAX_LLM_RESPONSE_BYTES + 1024)
+
+        def __enter__(self) -> _HugeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    with patch("urllib.request.urlopen", return_value=_HugeResp()):
+        r_huge = llm.generate("Onde pego losartana?", (HIT,))
+    assert r_huge.error_code == "RESPOSTA_MUITO_GRANDE"
+
+    class _SlowChunkResp:
+        def read(self, n: int = -1) -> bytes:
+            import time as _time
+
+            _time.sleep(0.06)
+            return b'{"text": "a"}'
+
+        def __enter__(self) -> _SlowChunkResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    stt = GroqWhisperSTTAdapter(
+        api_key="gsk_sentinela_a4", model_name="whisper-large-v3-turbo", timeout_seconds=0.05
+    )
+    with patch("urllib.request.urlopen", return_value=_SlowChunkResp()):
+        r_slow = stt.transcrever(_wav_pcm(1.0), formato="wav")
+    assert r_slow.error_code == "STT_INDISPONIVEL"
+
+    class _HugeSTTResp:
+        def read(self, n: int = -1) -> bytes:
+            return b"y" * (MAX_STT_RESPONSE_BYTES + 1024)
+
+        def __enter__(self) -> _HugeSTTResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    stt_ok = GroqWhisperSTTAdapter(
+        api_key="gsk_sentinela_a4", model_name="whisper-large-v3-turbo", timeout_seconds=5.0
+    )
+    with patch("urllib.request.urlopen", return_value=_HugeSTTResp()):
+        r_huge_stt = stt_ok.transcrever(_wav_pcm(1.0), formato="wav")
+    assert r_huge_stt.error_code == "STT_INDISPONIVEL"
