@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # Aplica as correções de segurança do Debian que saíram depois da imagem base
 # (o Trivy no CI bloqueia CVE alta/crítica com correção disponível).
