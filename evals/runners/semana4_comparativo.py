@@ -250,6 +250,7 @@ def run_comparison(
     timeout_seconds: float,
     provider: str = "ollama",
     limit: int | None = None,
+    scenarios_file: Path | None = None,
     synthetic_smoke: bool = False,
     status_only: bool = False,
     services: ServiceContainer | None = None,
@@ -264,7 +265,16 @@ def run_comparison(
         raise ValueError(f"Provedor não suportado em semana4_comparativo: {provider}")
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
-    scenarios = list(DEMO_SCENARIOS[:limit] if limit is not None else DEMO_SCENARIOS)
+    if scenarios_file is not None:
+        loaded = [
+            (str(obj["id"]), dict(obj["payload"]))
+            for linha in scenarios_file.read_text(encoding="utf-8").splitlines()
+            if linha.strip()
+            for obj in (json.loads(linha),)
+        ]
+        scenarios = loaded[:limit] if limit is not None else loaded
+    else:
+        scenarios = list(DEMO_SCENARIOS[:limit] if limit is not None else DEMO_SCENARIOS)
 
     if status_only:
         report: dict[str, Any] = {
@@ -512,6 +522,14 @@ def main() -> int:
         help="Autoriza explicitamente este runner a consultar o provedor (padrão: False).",
     )
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--scenarios-file",
+        type=Path,
+        default=None,
+        help=(
+            "JSONL alternativo (id, payload) para avaliar generalização sem alterar DEMO_SCENARIOS."
+        ),
+    )
     parser.add_argument("--pilot", action="store_true", help="Executa somente os 2 primeiros casos")
     parser.add_argument(
         "--synthetic-smoke",
@@ -540,6 +558,7 @@ def main() -> int:
         timeout_seconds=timeout,
         provider=args.provider,
         limit=limit,
+        scenarios_file=args.scenarios_file,
         synthetic_smoke=args.synthetic_smoke,
         status_only=args.status_only,
         prompt_version=args.prompt_version,

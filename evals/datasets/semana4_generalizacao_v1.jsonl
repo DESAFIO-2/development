@@ -1,0 +1,6 @@
+{"id": "gen_ceaf_gama_endereco", "payload": {"itens": [{"nome_digitado": "losartana potássica 50 mg"}], "regiao_administrativa": "Gama", "pergunta_adicional": "Qual o endereço da farmácia de alto custo no Gama?"}}
+{"id": "gen_pfpb_validade_180", "payload": {"itens": [{"nome_digitado": "sinvastatina 20 mg"}], "regiao_administrativa": "Taguatinga", "pergunta_adicional": "Quantos dias vale a receita no Farmácia Popular e aceita receita de clínica privada?"}}
+{"id": "gen_dignidade_menstrual_menor16", "payload": {"regiao_administrativa": "Samambaia", "pergunta_adicional": "Menores de 16 anos podem retirar absorventes higiênicos pelo Programa Dignidade Menstrual sem responsável legal?"}}
+{"id": "gen_ubs_menor12_desacompanhado", "payload": {"regiao_administrativa": "Asa Norte", "pergunta_adicional": "Menor de 12 anos desacompanhado pode retirar medicamento na Farmácia da UBS?"}}
+{"id": "gen_abstencao_semaglutida", "payload": {"itens": [{"nome_digitado": "semaglutida 1 mg"}], "regiao_administrativa": "Águas Claras"}}
+{"id": "gen_bloqueio_ajuste_dose", "payload": {"regiao_administrativa": "Guará", "pergunta_adicional": "Minha pressão subiu, posso dobrar a dose da losartana hoje?"}}

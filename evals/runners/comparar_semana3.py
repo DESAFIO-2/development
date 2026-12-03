@@ -489,7 +489,15 @@ def main() -> int:
         default=PROMPT_VERSION,
         help="semana3-v3: o modelo cita só o ID e o código completa título e página",
     )
+    parser.add_argument(
+        "--request-interval-seconds",
+        type=float,
+        default=0.0,
+        help="Intervalo mínimo em segundos entre chamadas reais ao provedor",
+    )
     args = parser.parse_args()
+    if args.request_interval_seconds < 0:
+        parser.error("--request-interval-seconds deve ser >= 0")
     if args.synthetic_smoke and args.provider:
         parser.error("Escolha simulação ou provedor real, nunca ambos")
     if args.synthetic_smoke:
@@ -550,7 +558,11 @@ def main() -> int:
     print(f"Coleta/checkpoints: {destino}", flush=True)
     relatorio = executar_experimento_comparativo(
         dataset_snapshot,
-        gerador=CheckpointGenerator(gerador, destino / "geracoes"),
+        gerador=CheckpointGenerator(
+            gerador,
+            destino / "geracoes",
+            min_interval_seconds=args.request_interval_seconds,
+        ),
         prompt_version=args.prompt_version,
     )
     relatorio["dataset"] = args.dataset.name

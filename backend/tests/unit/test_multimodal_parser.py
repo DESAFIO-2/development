@@ -252,3 +252,34 @@ def test_texto_pdf_para_guardrail_clinico_poupa_secoes_medicas_e_mantem_ataques(
         "1. Losartana 50 mg\nJustificativa clínica: Criança com dor no peito intensa agora.\n"
     )
     assert "dor no peito" in texto_pdf_para_guardrail_clinico(emergencia_sem_pronome).lower()
+
+
+def test_parser_voz_quebra_silabica_exige_confirmacao_e_resolve_apos_confirmar() -> None:
+    repo, matcher, retriever = _deps()
+    etapa1 = parsear_conteudo_multimodal(
+        pdf_texto=None,
+        audio_texto="Preciso retirar losartan na 50mg e e ceilândia.",
+        pergunta_texto=None,
+        confirmado_pelo_usuario=False,
+        tabular_matcher=matcher,
+        medication_repo=repo,
+        retriever=retriever,
+    )
+    assert etapa1.requer_confirmacao is True
+    assert etapa1.itens_confirmados == []
+    assert etapa1.candidatos[0].status_resolucao == "SUGESTAO_ORTOGRAFICA"
+    assert etapa1.candidatos[0].dcb_sugerido == "LOSARTANA POTÁSSICA"
+
+    etapa2 = parsear_conteudo_multimodal(
+        pdf_texto=None,
+        audio_texto="Preciso retirar losartan na 50mg e e ceilândia.",
+        pergunta_texto=None,
+        confirmado_pelo_usuario=True,
+        tabular_matcher=matcher,
+        medication_repo=repo,
+        retriever=retriever,
+    )
+    assert etapa2.requer_confirmacao is False
+    assert etapa2.candidatos[0].status_resolucao == "EXATO_CATALOGO"
+    assert len(etapa2.itens_confirmados) == 1
+    assert etapa2.itens_confirmados[0].principio_ativo_dcb == "LOSARTANA POTÁSSICA"

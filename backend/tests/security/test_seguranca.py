@@ -364,3 +364,15 @@ def test_audio_wav_adulterado_ou_truncado_rejeitado_e_duracao_local_invalida() -
         b"fLaC\x80\x00\x00\x22" + b"\x00" * 10 + bytes.fromhex("03e800003e800000") + b"\x00" * 16
     )
     assert verificar_duracao_audio_local(flac_fake, formato="flac") is None
+
+    # Silêncio PCM detectado antes do STT externo; sinal audível não é bloqueado.
+    from app.seguranca.arquivos import audio_wav_silencioso
+
+    assert audio_wav_silencioso(bytes(_wav(1.0))) is True
+    buf_som = io.BytesIO()
+    with wave.open(buf_som, "wb") as wf_som:
+        wf_som.setnchannels(1)
+        wf_som.setsampwidth(2)
+        wf_som.setframerate(16_000)
+        wf_som.writeframes(struct.pack("<hh", 2500, -2500) * 8_000)
+    assert audio_wav_silencioso(buf_som.getvalue()) is False

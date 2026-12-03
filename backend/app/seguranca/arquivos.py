@@ -7,11 +7,13 @@ e, quando o PDF usa objetos comprimidos (/ObjStm) ou /OpenAction, inspeciona a
 
 from __future__ import annotations
 
+import array
 import importlib
 import io
 import math
 import re
 import struct
+import sys
 import wave
 from collections import deque
 from dataclasses import dataclass
@@ -470,3 +472,56 @@ def verificar_duracao_audio_local(conteudo: bytes, *, formato: str) -> float | N
         return round(total_segundos, 3)
     except Exception:
         return None
+
+
+def audio_wav_silencioso(conteudo: bytes, *, limite_rms_normalizado: float = 0.002) -> bool:
+    """Detecta WAV PCM íntegro sem sinal vocal audível (energia RMS abaixo do piso)."""
+    duracao, motivo, eh_stub = _inspecionar_wav(conteudo)
+    if eh_stub or motivo == "AUDIO_WAV_INVALIDO" or duracao is None:
+        return False
+
+    try:
+        with wave.open(io.BytesIO(conteudo), "rb") as wf:
+            sampwidth = wf.getsampwidth()
+            nframes = wf.getnframes()
+            if nframes <= 0 or sampwidth not in (1, 2, 3, 4):
+                return True
+            raw = wf.readframes(nframes)
+    except (wave.Error, EOFError, ValueError):
+        return False
+
+    soma_quadrados = 0
+    total_amostras = 0
+    if sampwidth == 1:
+        total_amostras = len(raw)
+        for byte in raw:
+            val = byte - 128
+            soma_quadrados += val * val
+        escala = 128.0
+    elif sampwidth == 2:
+        arr2 = array.array("h")
+        arr2.frombytes(raw[: len(raw) - (len(raw) % 2)])
+        if sys.byteorder != "little":
+            arr2.byteswap()
+        total_amostras = len(arr2)
+        soma_quadrados = sum(x * x for x in arr2)
+        escala = 32_768.0
+    elif sampwidth == 3:
+        total_amostras = len(raw) // 3
+        for idx in range(0, total_amostras * 3, 3):
+            val = int.from_bytes(raw[idx : idx + 3], "little", signed=True)
+            soma_quadrados += val * val
+        escala = float(1 << 23)
+    else:
+        arr4 = array.array("i")
+        arr4.frombytes(raw[: len(raw) - (len(raw) % 4)])
+        if sys.byteorder != "little":
+            arr4.byteswap()
+        total_amostras = len(arr4)
+        soma_quadrados = sum(x * x for x in arr4)
+        escala = float(1 << 31)
+
+    if total_amostras <= 0:
+        return True
+    rms_norm = math.sqrt(soma_quadrados / total_amostras) / escala
+    return rms_norm < limite_rms_normalizado

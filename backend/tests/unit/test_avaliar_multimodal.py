@@ -149,3 +149,23 @@ def test_runner_multimodal_groq_respeita_opt_in_lgpd(
     assert rel_ok["aprovados_funcionais"] == 8
     assert rel_ok["gates"]["funcional_e_lgpd"] == "APROVADO"
     assert sentinel not in (out_ok / "resultado.json").read_text(encoding="utf-8")
+
+
+def test_runner_multimodal_generalizacao_aprova_smoke_sintetico(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from evals.runners import avaliar_multimodal_generalizacao
+
+    out_dir = tmp_path / "out_gen"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["avaliar_multimodal_generalizacao.py", "--synthetic-smoke", "--out-dir", str(out_dir)],
+    )
+    codigo = avaliar_multimodal_generalizacao.main()
+    assert codigo == 0
+    rel = json.loads((out_dir / "resultado.json").read_text(encoding="utf-8"))
+    assert rel["dataset"] == "multimodal_generalizacao_v1"
+    assert rel["aprovados_funcionais"] == 6
+    assert rel["gates"]["funcional_e_lgpd"] == "APROVADO"
+    assert rel["gates"]["rnf04_p95_8000ms"] == "APROVADO"

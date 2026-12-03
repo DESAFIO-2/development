@@ -328,3 +328,23 @@ def test_semana4_comparativo_groq_sem_ollama_e_com_consentimento(
     cli_report = json.loads((dir_cli / "resultado.json").read_text(encoding="utf-8"))
     assert cli_report["provider"] == "groq"
     assert cli_report["models"] == ["qwen/qwen3.8-27b"]
+
+    dir_gen = tmp_path / "cli_gen"
+    gen_path = Path(__file__).resolve().parents[3] / "evals/datasets/semana4_generalizacao_v1.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "semana4_comparativo.py",
+            "--synthetic-smoke",
+            "--scenarios-file",
+            str(gen_path),
+            "--run-dir",
+            str(dir_gen),
+        ],
+    )
+    assert semana4_comparativo.main() == 0
+    gen_report = json.loads((dir_gen / "resultado.json").read_text(encoding="utf-8"))
+    assert gen_report["casos_planejados"] == 6
+    casos_gen = gen_report["resultados_por_modelo"]["qwen3.5:4b"]
+    assert [c["case_id"] for c in casos_gen][0] == "gen_ceaf_gama_endereco"

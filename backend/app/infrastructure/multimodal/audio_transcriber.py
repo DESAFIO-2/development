@@ -272,6 +272,36 @@ def _validar_base_url(base_url: str) -> str:
     return limpa
 
 
+def _segmentos_indicam_silencio(parsed: dict[str, Any]) -> bool:
+    segments = parsed.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return False
+    metricas: list[tuple[float, float | None]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        raw_prob = seg.get("no_speech_prob")
+        if (
+            isinstance(raw_prob, int | float)
+            and not isinstance(raw_prob, bool)
+            and math.isfinite(float(raw_prob))
+        ):
+            raw_lp = seg.get("avg_logprob")
+            lp = (
+                float(raw_lp)
+                if isinstance(raw_lp, int | float)
+                and not isinstance(raw_lp, bool)
+                and math.isfinite(float(raw_lp))
+                else None
+            )
+            metricas.append((float(raw_prob), lp))
+    if not metricas:
+        return False
+    return all(
+        prob >= 0.80 or (prob >= 0.60 and lp is not None and lp <= -1.0) for prob, lp in metricas
+    )
+
+
 def _transcrever_whisper_openai_compat(
     *,
     endpoint_url: str,
@@ -281,18 +311,22 @@ def _transcrever_whisper_openai_compat(
     timeout_seconds: float,
     conteudo: bytes,
     formato: str,
+    prompt: str | None = None,
     extra_headers: dict[str, str] | None = None,
 ) -> AudioTranscriptionDTO:
     inicio = time.perf_counter()
     ext = "".join(ch for ch in formato.lower() if ch.isalnum()) or "wav"
+    campos = {
+        "model": model_name,
+        "language": language,
+        "response_format": "verbose_json",
+    }
+    if prompt and prompt.strip():
+        campos["prompt"] = prompt.strip()
     body, content_type = _montar_multipart(
         conteudo,
         filename=f"audio.{ext}",
-        campos={
-            "model": model_name,
-            "language": language,
-            "response_format": "verbose_json",
-        },
+        campos=campos,
     )
     headers = {"Content-Type": content_type, **(extra_headers or {})}
     req = urllib.request.Request(
@@ -375,8 +409,9 @@ def _transcrever_whisper_openai_compat(
             latency_ms=latencia_ms,
             error_code="AUDIO_LONGO_DEMAIS",
         )
+    texto_final = "" if _segmentos_indicam_silencio(parsed) else parsed["text"].strip()
     return AudioTranscriptionDTO(
-        text=parsed["text"].strip(),
+        text=texto_final,
         language=str(parsed.get("language") or language),
         duration_seconds=duracao,
         provider=provider_name,
@@ -429,6 +464,7 @@ class GroqWhisperSTTAdapter(AudioTranscriberPort):
         model_name: str | None = None,
         timeout_seconds: float = 30.0,
         language: str = "pt",
+        prompt: str | None = None,
     ) -> None:
         self.api_key = (
             api_key if api_key is not None else settings.groq_api_key.get_secret_value()
@@ -438,6 +474,7 @@ class GroqWhisperSTTAdapter(AudioTranscriberPort):
         ).strip()
         self.timeout_seconds = timeout_seconds
         self.language = language
+        self.prompt = prompt
 
     def transcrever(self, conteudo: bytes, *, formato: str) -> AudioTranscriptionDTO:
         if not self.api_key:
@@ -468,6 +505,7 @@ class GroqWhisperSTTAdapter(AudioTranscriberPort):
             timeout_seconds=self.timeout_seconds,
             conteudo=conteudo,
             formato=formato,
+            prompt=self.prompt,
             extra_headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "User-Agent": "sus-cidadao-backend/0.1",

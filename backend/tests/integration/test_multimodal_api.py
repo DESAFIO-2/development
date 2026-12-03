@@ -84,7 +84,9 @@ def _construir_wav_pcm(duracao_segundos: float = 1.0, sample_rate: int = 16_000)
         wav_f.setnchannels(1)
         wav_f.setsampwidth(2)
         wav_f.setframerate(sample_rate)
-        wav_f.writeframes(struct.pack("<h", 0) * num_frames)
+        wav_f.writeframes(
+            (struct.pack("<hh", 2500, -2500) * (num_frames // 2 + 1))[: num_frames * 2]
+        )
     return buf.getvalue()
 
 

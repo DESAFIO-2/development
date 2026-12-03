@@ -55,12 +55,15 @@ class _FakeHTTPResponse(io.BytesIO):
 
 
 def _wav_pcm(duracao_segundos: float = 1.0, sample_rate: int = 16_000) -> bytes:
+    num_frames = int(duracao_segundos * sample_rate)
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav_f:
         wav_f.setnchannels(1)
         wav_f.setsampwidth(2)
         wav_f.setframerate(sample_rate)
-        wav_f.writeframes(struct.pack("<h", 0) * int(duracao_segundos * sample_rate))
+        wav_f.writeframes(
+            (struct.pack("<hh", 2500, -2500) * (num_frames // 2 + 1))[: num_frames * 2]
+        )
     return buf.getvalue()
 
 
@@ -910,3 +913,80 @@ def test_r2_deadline_http_socket_lento_eof_tardio_e_headers_lentos(
     t4.join(timeout=1.0)
     assert r_stt_lento.error_code == "STT_INDISPONIVEL"
     assert 0.04 <= stt_elapsed < 0.14
+
+
+def test_silencio_pre_envio_e_no_speech_prob_whisper_sem_alucinacao(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    buf_mudo = io.BytesIO()
+    with wave.open(buf_mudo, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16_000)
+        wf.writeframes(b"\x00\x00" * 16_000)
+    wav_mudo = buf_mudo.getvalue()
+
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="deterministic",
+        stt_provider="groq_whisper",
+        groq_api_key=SecretStr("gsk_sentinela_silencio"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    services = container_mod.build_services()
+
+    with (
+        patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("silêncio digital não deve chamar STT externo"),
+        ),
+        TestClient(app) as client,
+    ):
+        container_mod.set_services(services)
+        try:
+            token = client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": "52998224725",
+                    "senha": "SenhaTeste#2026Seguro",
+                    "consentimento": {
+                        "versao_termo": VERSAO_TERMO_LGPD,
+                        "aceito": True,
+                        "escopo_ia_externa": True,
+                    },
+                },
+            ).json()["access_token"]
+            resp = client.post(
+                "/api/v1/agents/multimodal",
+                headers={"Authorization": f"Bearer {token}"},
+                files={"audio_file": ("mudo.wav", wav_mudo, "audio/wav")},
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["sucesso"] is False
+            assert body["motivo_falha_ou_bloqueio"] == "AUDIO_SEM_FALA_IDENTIFICADA"
+        finally:
+            container_mod.set_services(None)
+
+    # Se ruído baixo passar no RMS mas o Whisper devolver no_speech_prob alto, descarta alucinação.
+    adapter = GroqWhisperSTTAdapter(
+        api_key="gsk_sentinela_silencio", model_name="whisper-large-v3-turbo"
+    )
+    payload_alucinacao = {
+        "text": "E aí",
+        "duration": 2.0,
+        "language": "pt",
+        "segments": [{"id": 0, "text": "E aí", "no_speech_prob": 0.92, "avg_logprob": -1.4}],
+    }
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeHTTPResponse(json.dumps(payload_alucinacao).encode("utf-8")),
+    ):
+        dto = adapter.transcrever(_wav_pcm(1.0), formato="wav")
+    assert dto.error_code is None
+    assert dto.text == ""
