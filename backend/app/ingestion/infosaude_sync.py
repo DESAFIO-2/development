@@ -623,9 +623,21 @@ def main() -> int:
         help="Manifesto do snapshot corrente a atualizar junto (ex.: "
         "data/manifests/ceaf_snapshot_current.json)",
     )
+    parser.add_argument(
+        "--curated-maps",
+        type=Path,
+        default=None,
+        help=(
+            "Arquivo JSON curado (somente leitura) para preservar campos CNES/RA ao gravar "
+            "em outra pasta"
+        ),
+    )
     args = parser.parse_args()
     summary = sync_infosaude_files(
-        args.output_dir, sync_maps=not args.no_maps, manifest_path=args.manifest
+        args.output_dir,
+        sync_maps=not args.no_maps,
+        manifest_path=args.manifest,
+        curated_maps_path=args.curated_maps,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

@@ -33,6 +33,12 @@ def main(argv: list[str]) -> int:
         falhas.append("cobertura_ubs_disponivel deveria ser False (CEAF não cobre UBS)")
     if farmacias.total <= 0:
         falhas.append("nenhuma farmácia no snapshot")
+    cnes_legados = {"CEAF-ASA-SUL", "CEAF-CEILANDIA", "CEAF-GAMA"}
+    legados_encontrados = repo.find_nearby(q="CEAF-", limite=25)
+    if any(item.cnes in cnes_legados for item in legados_encontrados.items):
+        falhas.append("CNES legado duplicado de CEAF presente no snapshot")
+    if repo.find_nearby(ra="Brazlândia", limite=5).total <= 0:
+        falhas.append("enriquecimento territorial ra_canonica ausente no snapshot")
     if falhas:
         print("REPROVADO: " + "; ".join(falhas))
         return 1
