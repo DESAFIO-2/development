@@ -129,7 +129,7 @@ def test_generation_resumes_each_arm_and_binds_configuration(tmp_path: Path) -> 
 
 
 def test_checkpoint_pacing_sleeps_only_between_uncached_calls(tmp_path: Path) -> None:
-    class StubGenerator:
+    class StubGenerator(GeneratorPort):
         provider = "stub"
         model_name = "stub-model"
 
