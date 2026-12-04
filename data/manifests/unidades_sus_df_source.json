@@ -8,6 +8,10 @@
   "canonical_dataset_sha256": "7988a97db67b686161a68f57fd0adf849fbe0ff89940c361fdb0a010601b5eac",
   "units_jsonl_sha256": "203a6fb13bc7cb4ab6b7d581ee8a38ad6f0f8625e933f9e05c7440ec83b3c3d5",
   "df_pharmacies_geolocated_sha256": "d8f124d1f7b3bc5597cd652fc5c4b17160eef86b455ac39b88354e816b83781a",
+  "release_file_newlines": "CRLF",
+  "consumer_file_newlines": "LF",
+  "df_pharmacies_geolocated_consumer_sha256": "4f359ea3dd770bc63473f22f4e83e41eb2367e6209d48fd56a4c9fe980662b10",
+  "units_jsonl_normalized_lf_sha256": "31c7efcc6d8315f64a852cada5326329285ab6fa4e34f7e971ed6fec791a5ebd",
   "consumer_path": "data/processed/df_pharmacies_geolocated.json",
   "consumer_endpoint": "GET /api/v1/pharmacies/nearby",
   "counts": {
