@@ -68,5 +68,6 @@ def test_sync_sem_manifesto_nao_cria_arquivo(
 def test_workflow_de_sync_atualiza_e_versiona_o_manifesto() -> None:
     raiz = Path(__file__).resolve().parents[3]
     workflow = (raiz / ".github/workflows/infosaude-stock-sync.yml").read_text(encoding="utf-8")
-    assert "--manifest data/manifests/ceaf_snapshot_current.json" in workflow
+    assert '--manifest "$candidate/manifest.json"' in workflow
+    assert 'cp "$candidate/manifest.json" data/manifests/ceaf_snapshot_current.json' in workflow
     assert "git add" in workflow and "data/manifests/ceaf_snapshot_current.json" in workflow

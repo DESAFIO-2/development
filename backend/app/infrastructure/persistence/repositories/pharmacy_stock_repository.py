@@ -372,10 +372,11 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                     pair[1].distance_km if pair[1].distance_km is not None else float("inf"),
                     -pair[0],
                     pair[1].name,
+                    pair[1].cnes,
                 )
             )
         else:
-            scored.sort(key=lambda pair: (-pair[0], pair[1].name))
+            scored.sort(key=lambda pair: (-pair[0], pair[1].name, pair[1].cnes))
         return NearbyPharmaciesResponseDTO(
             ra=ra or "Distrito Federal",
             total=len(scored),

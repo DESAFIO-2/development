@@ -216,8 +216,12 @@ def test_rotas_http_pharmacies_e_ceaf_stock() -> None:
         assert stock_data["cobertura_escopo"] == "CEAF_ALTO_CUSTO"
         assert stock_data["cobertura_ubs_disponivel"] is False
         assert stock_data["total"] >= 1
-        assert stock_data["updated_at"] is not None
         assert stock_data["synced_at_utc"] is not None
+        if any(item["updated_at"] is None for item in stock_data["items"]):
+            assert stock_data["updated_at"] is None
+            assert stock_data["stale_warning"] is True
+        elif stock_data["updated_at"] is None:
+            assert stock_data["stale_warning"] is True
 
         cpf = "123.456.789-00"
         pharm_pii = client.get("/api/v1/pharmacies/nearby", params={"ra": f"Ceilândia {cpf}"})

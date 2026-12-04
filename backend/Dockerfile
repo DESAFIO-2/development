@@ -17,6 +17,19 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY backend/app ./app
 COPY data/processed/medicamentos_sus_canonical.json data/processed/normative_chunks.json data/processed/evidence_chunks_v3.json data/processed/ceaf_live_stock.json data/processed/df_pharmacies_geolocated.json ./data/processed/
+COPY data/processed/pfpb_v1/release.json data/processed/pfpb_v1/establishments.jsonl ./data/processed/pfpb_v1/
+COPY data/manifests/pfpb_v1_source.json ./data/manifests/
+
+COPY --chmod=0644 data/processed/ubs_live_stock.json ./data/processed/
+COPY --chmod=0644 data/manifests/ubs_snapshot_current.json ./data/manifests/
+
+COPY data/processed/unidades_sus_df_v1/release.json data/processed/unidades_sus_df_v1/units.jsonl ./data/processed/unidades_sus_df_v1/
+COPY data/processed/vocab/df_ra_territorio.json data/processed/vocab/pfpb_ra_aliases.json ./data/processed/vocab/
+COPY data/manifests/unidades_sus_df_source.json ./data/manifests/
+
+COPY data/processed/complementares_parent_child/children.jsonl ./data/processed/complementares_parent_child/
+COPY data/manifests/complementares_source.json data/manifests/complementares_parent_child_source.json data/manifests/complementares_sanitizacao_v1.json ./data/manifests/
+
 ENV APP_DATA_PROCESSED_DIR=/app/data/processed
 
 # Não rodar como root

@@ -10,6 +10,7 @@ Uso: python orquestracao/tarefas/validar_infosaude.py <pasta_do_snapshot>
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -23,6 +24,9 @@ if str(_BACKEND_DIR) not in sys.path:
 from app.application.pharmacy_stock import SnapshotIndisponivelError  # noqa: E402
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (  # noqa: E402
     LocalPharmacyStockRepository,
+)
+from app.infrastructure.persistence.repositories.ubs_stock_repository import (  # noqa: E402
+    LocalUbsStockRepository,
 )
 
 _CNES_LEGADOS = frozenset({"CEAF-ASA-SUL", "CEAF-CEILANDIA", "CEAF-GAMA"})
@@ -155,7 +159,7 @@ def _validar_farmacias(dados: dict[str, Any], falhas: list[str]) -> int:
     return len(farmacias)
 
 
-def validar_snapshot_infosaude(pasta: Path) -> tuple[bool, str]:
+def validar_snapshot_infosaude(pasta: Path, *, exigir_ubs: bool = False) -> tuple[bool, str]:
     """Executa validação estrutural dos JSONs e contrato de leitura do repositório."""
     falhas: list[str] = []
     estoque_json = _carregar_json_dict(pasta / "ceaf_live_stock.json", falhas)
@@ -186,20 +190,29 @@ def validar_snapshot_infosaude(pasta: Path) -> tuple[bool, str]:
         except SnapshotIndisponivelError as exc:
             falhas.append(f"repositório rejeitou snapshot: {exc}")
 
+    sufixo_ubs = ""
+    if exigir_ubs or (pasta / "ubs_live_stock.json").exists():
+        try:
+            ubs = LocalUbsStockRepository(pasta).query(q="", codigo_produto="", cnes="", limite=1)
+            sufixo_ubs = f"; {ubs.total} registros UBS; stale_warning_ubs={ubs.stale_warning}"
+        except SnapshotIndisponivelError as exc:
+            falhas.append(str(exc))
+
     if falhas:
         return False, "REPROVADO: " + "; ".join(falhas)
     return (
         True,
         f"Fonte real validada: {total_estoque} registros CEAF, {total_farmacias} farmácias; "
-        f"stale_warning={stale_warning}",
+        f"stale_warning={stale_warning}{sufixo_ubs}",
     )
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print(__doc__)
-        return 2
-    aprovado, mensagem = validar_snapshot_infosaude(Path(argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pasta", type=Path)
+    parser.add_argument("--exigir-ubs", action="store_true")
+    args = parser.parse_args(argv[1:])
+    aprovado, mensagem = validar_snapshot_infosaude(args.pasta, exigir_ubs=args.exigir_ubs)
     print(mensagem)
     return 0 if aprovado else 1
 

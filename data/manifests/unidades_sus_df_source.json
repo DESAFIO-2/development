@@ -8,6 +8,10 @@
   "canonical_dataset_sha256": "7988a97db67b686161a68f57fd0adf849fbe0ff89940c361fdb0a010601b5eac",
   "units_jsonl_sha256": "203a6fb13bc7cb4ab6b7d581ee8a38ad6f0f8625e933f9e05c7440ec83b3c3d5",
   "df_pharmacies_geolocated_sha256": "d8f124d1f7b3bc5597cd652fc5c4b17160eef86b455ac39b88354e816b83781a",
+  "release_file_newlines": "CRLF",
+  "consumer_file_newlines": "LF",
+  "df_pharmacies_geolocated_consumer_sha256": "4f359ea3dd770bc63473f22f4e83e41eb2367e6209d48fd56a4c9fe980662b10",
+  "units_jsonl_normalized_lf_sha256": "31c7efcc6d8315f64a852cada5326329285ab6fa4e34f7e971ed6fec791a5ebd",
   "consumer_path": "data/processed/df_pharmacies_geolocated.json",
   "consumer_endpoint": "GET /api/v1/pharmacies/nearby",
   "counts": {
@@ -20,5 +24,11 @@
     "with_ra_canonica": 228,
     "with_verified_coords": 183
   },
-  "notes": "Deduplicação dos 3 polos CEAF (231->228), ra_canonica em 228/228 unidades (30 RAs), enriquecimento CNES/DATASUS (180 CEPs, 127 telefones, 9 novas coordenadas de UBS, 183 coordenadas verificadas) e saneamento UTF-8."
+  "notes": "Deduplicação dos 3 polos CEAF (231->228), ra_canonica em 228/228 unidades (30 RAs), enriquecimento CNES/DATASUS (180 CEPs, 127 telefones, 9 novas coordenadas de UBS, 183 coordenadas verificadas) e saneamento UTF-8.",
+  "cep_consumer_artifacts_sha256_lf": {
+    "unidades_sus_df_v1/release.json": "53e03dd9ce5a102e6270353349871ad29907dec14c4c3dedef0f2802fd7bc50a",
+    "unidades_sus_df_v1/units.jsonl": "31c7efcc6d8315f64a852cada5326329285ab6fa4e34f7e971ed6fec791a5ebd",
+    "vocab/df_ra_territorio.json": "229efebbe894a575acdd70bc9935d5f4dfc31ac25bad8218f4a70b057af30133",
+    "vocab/pfpb_ra_aliases.json": "8f7c791df3b126b5dfd0c50e4dde5b4a4a3833f7b0b66c803050e98ff67452a8"
+  }
 }

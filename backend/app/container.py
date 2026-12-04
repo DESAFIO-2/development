@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 
 from app.agents.orchestrator import LangGraphOrchestrator
 from app.application.agents import OrchestratorPort
 from app.application.catalog_labels import medication_labels
+from app.application.cep_lookup import ResolveCepToUbsUseCase
 from app.application.evidence import literal_hit
 from app.application.multimodal import AudioTranscriberPort, PDFExtractorPort
 from app.application.ports import (
@@ -22,6 +24,7 @@ from app.core.config import settings
 from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
+from app.infrastructure.external.cep_client import HttpxCepProvider
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
 from app.infrastructure.multimodal import PyPDFDigitalExtractor, build_audio_transcriber
 from app.infrastructure.persistence.repositories.canonical_medication_repository import (
@@ -33,9 +36,13 @@ from app.infrastructure.persistence.repositories.evidence_chunk_repository impor
 from app.infrastructure.persistence.repositories.normative_chunk_repository import (
     LocalNormativeChunkRepository,
 )
+from app.infrastructure.persistence.repositories.pfpb_repository import LocalPfpbRepository
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
     LocalPharmacyStockRepository,
 )
+from app.infrastructure.persistence.repositories.public_units_catalog import carregar_catalogo_ubs
+from app.infrastructure.persistence.repositories.ubs_stock_repository import LocalUbsStockRepository
+from app.retrieval.complementary_retriever import ComplementaryLexicalRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.seguranca.contexto import PublicContextRegistry, build_public_context
@@ -58,6 +65,9 @@ class ServiceContainer:
     audio_transcriber: AudioTranscriberPort | None
     multimodal_use_case: ProcessMultimodalUseCase
     pharmacy_stock_repo: LocalPharmacyStockRepository | None = None
+    pfpb_repo: LocalPfpbRepository | None = None
+    ubs_stock_repo: LocalUbsStockRepository | None = None
+    complementary_retriever: ComplementaryLexicalRetriever | None = None
 
 
 _cached_services: ServiceContainer | None = None
@@ -89,8 +99,14 @@ def build_services() -> ServiceContainer:
             label for med in medications for label in (*medication_labels(med), med.concentration)
         )
     )
+    complementares = (
+        ComplementaryLexicalRetriever.carregar(settings.data_processed_dir)
+        if settings.complementary_retriever_enabled
+        else None
+    )
     public_context = build_public_context(
         [
+            *(complementares.evidencias_publicas() if complementares else []),
             *(literal_hit(e) for e in evidence_chunk_repo.listar_todos()),
             *(
                 RetrievalHitDTO(
@@ -146,6 +162,8 @@ def build_services() -> ServiceContainer:
             api_key=(
                 settings.groq_api_key.get_secret_value()
                 if settings.agents_provider == "groq"
+                else settings.google_api_key.get_secret_value()
+                if settings.agents_provider == "gemini"
                 else None
             ),
         )
@@ -208,6 +226,9 @@ def build_services() -> ServiceContainer:
         audio_transcriber=audio_transcriber,
         multimodal_use_case=multimodal_use_case,
         pharmacy_stock_repo=pharmacy_stock_repo,
+        pfpb_repo=LocalPfpbRepository(),
+        ubs_stock_repo=LocalUbsStockRepository(),
+        complementary_retriever=complementares,
     )
 
 
@@ -261,3 +282,8 @@ def get_services() -> ServiceContainer:
     if _cached_services is None:
         _cached_services = build_services()
     return _cached_services
+
+
+@lru_cache(maxsize=1)
+def get_cep_lookup() -> ResolveCepToUbsUseCase:
+    return ResolveCepToUbsUseCase(carregar_catalogo_ubs(), HttpxCepProvider())

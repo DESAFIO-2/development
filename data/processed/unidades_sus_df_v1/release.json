@@ -1,0 +1,27 @@
+{
+  "architecture": "unidades-sus-df-medallion-gold",
+  "artifacts": {
+    "df_pharmacies_geolocated.json": "d8f124d1f7b3bc5597cd652fc5c4b17160eef86b455ac39b88354e816b83781a",
+    "units.jsonl": "203a6fb13bc7cb4ab6b7d581ee8a38ad6f0f8625e933f9e05c7440ec83b3c3d5"
+  },
+  "canonical_dataset_sha256": "7988a97db67b686161a68f57fd0adf849fbe0ff89940c361fdb0a010601b5eac",
+  "counts": {
+    "ceaf_merged": 3,
+    "coords_enriched_from_cnes": 9,
+    "deduplicated_total": 228,
+    "input_total": 231,
+    "with_cep_cnes": 180,
+    "with_phone_cnes": 127,
+    "with_ra_canonica": 228,
+    "with_verified_coords": 183
+  },
+  "published_at_utc": "2026-12-01T22:29:09.893634+00:00",
+  "release_fingerprint": "1ad7c423815173e2c02f34539b8e3ff57972c7c8652e918b3cb51773ebc7757e",
+  "release_version": "unidades-sus-df-v1-aprovado-2026-12-01",
+  "schema_version": 1,
+  "source": {
+    "cnes_records_indexed": 212,
+    "input_sha256": "5915b9faf08bb3a4ef199c71a904891f33862309696f5c8ed9a93c128b6b416f",
+    "source_url": "https://info.saude.df.gov.br/como-garantir-seu-medicamento/"
+  }
+}

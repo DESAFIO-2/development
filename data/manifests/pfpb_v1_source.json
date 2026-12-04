@@ -1,0 +1,9 @@
+{
+  "origin_main_commit": "94be88d90f80a95a045d5eca631a91281a524519",
+  "release_fingerprint": "11a6446e3e6cefc4aa35c9ed84f854ae39db218dce8247a4c4803d1815b36e6b",
+  "canonical_dataset_sha256": "fe41787508bd729baac7d2dc37888b15810bbae76752cdc8eb68d900ac737502",
+  "consumer_sha256_lf": {
+    "release.json": "73ffee37504108af69f8a0cbfd49068d50ee3950dbc4117289f2799e39257b0e",
+    "establishments.jsonl": "8cbfbb6e188432292c8aed35ea452622d598f31c0d27bd37fbe875e613068256"
+  }
+}

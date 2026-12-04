@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 _DEFAULT_OLLAMA_AGENTS_MODEL = "qwen3.5:4b"
+_DEFAULT_GEMINI_AGENTS_MODEL = "gemini-2.5-flash"
 _DEFAULT_FASTER_WHISPER_MODEL = "small"
 
 
@@ -27,7 +28,8 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     llm_model_name: str = ""
     ollama_base_url: str = "http://localhost:11434"
-    google_api_key: str = ""
+    google_api_key: SecretStr = SecretStr("")
+    gemini_model: str = _DEFAULT_GEMINI_AGENTS_MODEL
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "qwen/qwen3.8-27b"
 
@@ -35,6 +37,7 @@ class Settings(BaseSettings):
     # Padrão offline/determinístico; local validado com Ollama `qwen3.5:4b`.
     # Mantém GeminiRESTGeneratorAdapter e GroqRESTGeneratorAdapter plugáveis via
     # APP_AGENTS_PROVIDER.
+    complementary_retriever_enabled: bool = False
     agents_provider: Literal["deterministic", "ollama", "gemini", "groq"] = "deterministic"
     agents_model: str = _DEFAULT_OLLAMA_AGENTS_MODEL
     agents_timeout_seconds: float = Field(default=60.0, gt=0, le=120)
@@ -78,6 +81,7 @@ class Settings(BaseSettings):
     # Requisições por minuto, por IP, em cada grupo de rotas.
     rate_limit_geral_por_minuto: int = Field(default=120, ge=1)
     rate_limit_pesado_por_minuto: int = Field(default=20, ge=1)
+    rate_limit_cep_por_minuto: int = Field(default=10, ge=1)
     rate_limit_auth_por_minuto: int = Field(default=5, ge=1)
     # Cabeçalho com o IP real do cliente posto pela borda da plataforma. Vazio usa o
     # IP da conexão. Railway: "X-Real-IP". Só use onde a API NÃO é acessível
@@ -132,12 +136,13 @@ class Settings(BaseSettings):
         )
 
     def resolver_agents_model(self) -> str:
-        """Resolve o modelo efetivo de geração sem herdar o default Ollama no Groq."""
+        """Resolve o modelo efetivo de geração sem herdar default local nem experimental."""
         modelo = self.agents_model.strip()
-        if self.agents_provider == "groq" and (
-            not modelo or modelo == _DEFAULT_OLLAMA_AGENTS_MODEL
-        ):
-            return self.groq_model.strip()
+        if not modelo or modelo == _DEFAULT_OLLAMA_AGENTS_MODEL:
+            if self.agents_provider == "groq":
+                return self.groq_model.strip()
+            if self.agents_provider == "gemini":
+                return self.gemini_model.strip() or _DEFAULT_GEMINI_AGENTS_MODEL
         return modelo
 
     def resolver_stt_model(self) -> str:
