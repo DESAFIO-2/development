@@ -30,7 +30,15 @@ jobs:
       - name: Sincronizar snapshots públicos InfoSaúde-DF (CEAF e Estabelecimentos)
         env:
           PYTHONPATH: backend
-        run: uv run --project backend python -m app.ingestion.infosaude_sync --output-dir data/processed --manifest data/manifests/ceaf_snapshot_current.json
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/infosaude"
+          mkdir -p "$candidate"
+          cp data/manifests/ceaf_snapshot_current.json "$candidate/manifest.json"
+          uv run --project backend python -m app.ingestion.infosaude_sync --output-dir "$candidate" --manifest "$candidate/manifest.json" --curated-maps data/processed/df_pharmacies_geolocated.json
+          uv run --project backend python orquestracao/tarefas/validar_infosaude.py "$candidate"
+          cp "$candidate/ceaf_live_stock.json" "$candidate/df_pharmacies_geolocated.json" data/processed/
+          cp "$candidate/manifest.json" data/manifests/ceaf_snapshot_current.json
       - name: Publicar PR de atualização apenas se houver mudança real nos snapshots
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,19 +116,6 @@ jobs:
       - name: Consultar fonte pública sem publicar snapshots
         env:
           PYTHONPATH: backend
-        run: uv run --project backend python -m app.ingestion.infosaude_sync --output-dir "$RUNNER_TEMP/infosaude"
+        run: uv run --project backend python -m app.ingestion.infosaude_sync --output-dir "$RUNNER_TEMP/infosaude" --curated-maps data/processed/df_pharmacies_geolocated.json
       - name: Validar contratos do consumidor
-        env:
-          PYTHONPATH: backend
-        run: |
-          uv run --project backend python - <<'PY'
-          import os
-          from pathlib import Path
-          from app.infrastructure.persistence.repositories.pharmacy_stock_repository import LocalPharmacyStockRepository
-          repo = LocalPharmacyStockRepository(Path(os.environ["RUNNER_TEMP"]) / "infosaude")
-          stock = repo.query_ceaf_stock()
-          assert stock.total > 0 and stock.synced_at_utc
-          assert stock.cobertura_ubs_disponivel is False
-          assert repo.find_nearby().total > 0
-          print(f"Fonte real validada: {stock.total} registros CEAF; stale_warning={stock.stale_warning}")
-          PY
+        run: uv run --project backend python orquestracao/tarefas/validar_infosaude.py "$RUNNER_TEMP/infosaude"

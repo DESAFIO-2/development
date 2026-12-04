@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -164,15 +165,21 @@ def test_post_powerbi_query_rejeita_http_nao_seguro() -> None:
 
 
 def test_sync_infosaude_files_grava_snapshots_atomicos(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
     with patch(
         "app.ingestion.infosaude_sync.post_powerbi_query",
         side_effect=[_sample_ceaf_dsr(), _sample_establishments_dsr()],
     ):
-        summary = sync_infosaude_files(tmp_path)
+        summary = sync_infosaude_files(tmp_path, manifest_path=manifest_path)
     assert summary["stock_records"] == 2
     assert summary["total_establishments"] == 4
     stock_json = json.loads((tmp_path / "ceaf_live_stock.json").read_text(encoding="utf-8"))
     maps_json = json.loads((tmp_path / "df_pharmacies_geolocated.json").read_text(encoding="utf-8"))
+    manifesto = json.loads(manifest_path.read_bytes())
+    assert (
+        manifesto["sha256"]
+        == hashlib.sha256((tmp_path / "ceaf_live_stock.json").read_bytes()).hexdigest()
+    )
     assert len(stock_json["items"]) == 2
     assert len(maps_json["pharmacies"]) == 4
 
@@ -533,3 +540,29 @@ def test_mesclar_e_idempotente_sobre_base_real_df_pharmacies() -> None:
     assert sum(1 for p in primeira["pharmacies"] if p.get("coord_verified") is False) == 45
     assert all("google_maps_embed" in p for p in primeira["pharmacies"])
     assert sum(1 for p in primeira["pharmacies"] if bool(p.get("google_maps_embed"))) == 3
+
+
+def test_sync_rejeita_coleta_parcial_sem_alterar_arquivos_vigentes(tmp_path: Path) -> None:
+    origem = Path(__file__).resolve().parents[3] / "data/processed/df_pharmacies_geolocated.json"
+    mapas = tmp_path / origem.name
+    mapas.write_bytes(origem.read_bytes())
+    snapshot = tmp_path / "ceaf_live_stock.json"
+    snapshot.write_text("estoque vigente", encoding="utf-8")
+    manifesto = tmp_path / "manifest.json"
+    manifesto.write_text("manifesto vigente", encoding="utf-8")
+    vigente = {p: p.read_bytes() for p in (mapas, snapshot, manifesto)}
+
+    base = json.loads(vigente[mapas])
+    removida = base["pharmacies"].pop()
+    assert len(base["pharmacies"]) == 227
+    with (
+        patch(
+            "app.ingestion.infosaude_sync.post_powerbi_query",
+            side_effect=[_sample_ceaf_dsr(), {}],
+        ),
+        patch("app.ingestion.infosaude_sync.parse_establishments_payload", return_value=base),
+        pytest.raises(ValueError, match=f"ausentes=.*{removida['cnes']}"),
+    ):
+        sync_infosaude_files(tmp_path, manifest_path=manifesto)
+
+    assert {p: p.read_bytes() for p in vigente} == vigente

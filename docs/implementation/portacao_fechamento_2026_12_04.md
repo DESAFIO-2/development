@@ -1,4 +1,4 @@
-# Registro de Portação e Fechamento de Dados (`04/12/2026`)
+# Registro de Portação e Atualização CEAF e Correção Gemini (`04/12/2026`)
 
 > Documento produzido conforme [portacoes.md](../runbooks/portacoes.md), [diretrizes_integridade_ia.md](../runbooks/diretrizes_integridade_ia.md) e [ADR 0004](../adr/0004_integridade_comparativo_semana3.md).
 
@@ -9,7 +9,7 @@
 | `DESAFIO-2/development` (`origin/main`) | `fef1801dc82878c0f46f58374b2cb939e967f29c` | Base de destino (`feat/fechamento-nucleo-dados-20261204`) após PR `#70`. |
 | `DESAFIO-2/development` (`origin/chore/infosaude-stock-sync`) | `b5117759b24544d0f537c1288f4d6ef7fe2d4d4c` | Origem da coleta InfoSaúde-DF de `04/12/2026 09:35:04 UTC`. |
 | `DESAFIO-2/data-engineering` | `5305fae3e9edee443c40be8fa769b2c264009e6a` | Estado auditado após `PR #9` (delta desde portação anterior `94be88d90f80a95a045d5eca631a91281a524519`). |
-| `DESAFIO-2/Data-Science` | `4a8903d147f03bf21cb48101251c3afd0a098be6` | Estado auditado após portação anterior (`aa3b40a2d9304d0743e2c03599420af1`). |
+| `DESAFIO-2/Data-Science` | `4a8903d147f03bf21cb48101251c3afd0a098be6` | Estado auditado após portação anterior (`aa3b40a2d9304d0743e2c0359667143599420af1`). |
 
 ---
 
@@ -48,6 +48,13 @@
 - **Limitação explícita de frescor:** `854/857` registros do painel possuem `ultima_atualizacao` vazia; a consulta `GET /api/v1/ceaf-stock` preserva conservadoramente `stale_warning=True` (`validar_infosaude.py`: `Fonte real validada: 857 registros CEAF, 228 farmácias; stale_warning=True`).
 
 ---
+
+### Saneamento da sincronização antes da integração
+
+- A reconciliação compara os CNES curados com os candidatos após resolver os aliases CEAF. Se faltar alguma unidade curada, a execução falha antes de escrever o estoque, o mapa ou o manifesto e informa os CNES ausentes. Uma remoção legítima requer revisão e atualização explícita da base curada.
+- Os jobs de coleta e de PR usam a base curada versionada e validam o candidato em diretório temporário. O job de coleta só copia os arquivos para publicação após a validação estrutural e o teste de leitura do consumidor.
+- O manifesto de unidades distingue os bytes CRLF da origem da cópia LF do consumidor. O hash LF de `units.jsonl` foi calculado a partir da origem, pois o arquivo ainda não é consumido.
+- A data global do painel informa a coleta. Para 854 de 857 registros, ela não substitui a data ausente de atualização individual: o aviso conservador continua ativo conforme ADR 0009.
 
 ## 4. Handoff Mobile (sem alterações em `mobile/`)
 

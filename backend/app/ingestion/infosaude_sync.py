@@ -554,6 +554,19 @@ def mesclar_curadoria_estabelecimentos(
     if not por_cnes:
         return maps_out
 
+    candidatos = [
+        _CEAF_LEGACY_CNES_ALIASES.get(cnes, cnes)
+        for row in maps_out.get("pharmacies", [])
+        if (cnes := str(row.get("cnes") or "").strip())
+    ]
+    contagem = Counter(candidatos)
+    ausentes = sorted(por_cnes.keys() - contagem.keys())
+    duplicados = sorted(cnes for cnes, total in contagem.items() if total > 1)
+    if ausentes or duplicados:
+        raise ValueError(
+            f"Reconciliação CNES reprovada: ausentes={ausentes}; duplicados={duplicados}"
+        )
+
     mescladas: list[dict[str, Any]] = []
     for row in maps_out.get("pharmacies", []):
         atual = dict(row)
@@ -621,28 +634,21 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             os.unlink(tmp_name)
 
 
-def atualizar_manifesto_atual(
-    manifest_path: Path, snapshot_path: Path, stock_out: dict[str, Any]
-) -> None:
-    """Reescreve o manifesto do snapshot corrente para o arquivo recém-gravado.
-
-    Mantém os campos descritivos (fonte, escopo, endpoint) e troca só o que muda a
-    cada sincronização. Sem isso, o hash registrado fica para trás e o teste que
-    confere manifesto x snapshot quebra a cada atualização automática.
-    """
+def _manifesto_atual(manifest_path: Path, stock_out: dict[str, Any]) -> dict[str, Any]:
     atual: dict[str, Any] = {}
     if manifest_path.exists():
         atual = json.loads(manifest_path.read_text(encoding="utf-8"))
+    snapshot = json.dumps(stock_out, ensure_ascii=False, indent=2) + "\n"
     atual.update(
         {
-            "sha256": hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(snapshot.encode("utf-8")).hexdigest(),
             "panel_updated_at_utc": stock_out["panel_updated_at_utc"],
             "synced_at_utc": stock_out["synced_at_utc"],
             "total_records": stock_out["total_records"],
             "distinct_medications": stock_out["distinct_medications"],
         }
     )
-    _atomic_write_json(manifest_path, atual)
+    return atual
 
 
 def sync_infosaude_files(
@@ -657,33 +663,35 @@ def sync_infosaude_files(
     collected_at = datetime.now(UTC).isoformat()
     raw_stock = post_powerbi_query(CEAF_RESOURCE_KEY, build_ceaf_query_payload(), timeout=timeout)
     stock_out = parse_ceaf_stock_payload(raw_stock, synced_at_utc=collected_at)
-    stock_path = output_dir / "ceaf_live_stock.json"
-    _atomic_write_json(stock_path, stock_out)
-    if manifest_path is not None:
-        atualizar_manifesto_atual(manifest_path, stock_path, stock_out)
-
-    maps_total: int | None = None
+    maps_target = output_dir / "df_pharmacies_geolocated.json"
+    maps_out: dict[str, Any] | None = None
     if sync_maps:
-        maps_target = output_dir / "df_pharmacies_geolocated.json"
         fonte_curada = curated_maps_path or (maps_target if maps_target.exists() else None)
-        curadoria_existente: dict[str, Any] | None = None
-        if fonte_curada is not None and fonte_curada.exists():
-            curadoria_existente = json.loads(fonte_curada.read_text(encoding="utf-8"))
+        curadoria_existente = (
+            json.loads(fonte_curada.read_text(encoding="utf-8")) if fonte_curada else None
+        )
         raw_estab = post_powerbi_query(
             DOC_MAPS_RESOURCE_KEY, build_establishments_query_payload(), timeout=timeout
         )
         maps_out = parse_establishments_payload(raw_estab, synced_at_utc=collected_at)
         if curadoria_existente is not None:
             maps_out = mesclar_curadoria_estabelecimentos(maps_out, curadoria_existente)
+
+    manifesto = _manifesto_atual(manifest_path, stock_out) if manifest_path is not None else None
+    _atomic_write_json(output_dir / "ceaf_live_stock.json", stock_out)
+    if maps_out is not None:
         _atomic_write_json(maps_target, maps_out)
-        maps_total = int(maps_out["total_establishments"])
+    if manifest_path is not None and manifesto is not None:
+        _atomic_write_json(manifest_path, manifesto)
 
     return {
         "panel_updated_at_utc": stock_out["panel_updated_at_utc"],
         "synced_at_utc": stock_out["synced_at_utc"],
         "stock_records": stock_out["total_records"],
         "distinct_medications": stock_out["distinct_medications"],
-        "total_establishments": maps_total,
+        "total_establishments": int(maps_out["total_establishments"])
+        if maps_out is not None
+        else None,
     }
 
 
