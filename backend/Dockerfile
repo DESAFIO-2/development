@@ -27,6 +27,9 @@ COPY data/processed/unidades_sus_df_v1/release.json data/processed/unidades_sus_
 COPY data/processed/vocab/df_ra_territorio.json data/processed/vocab/pfpb_ra_aliases.json ./data/processed/vocab/
 COPY data/manifests/unidades_sus_df_source.json ./data/manifests/
 
+COPY data/processed/complementares_parent_child/children.jsonl ./data/processed/complementares_parent_child/
+COPY data/manifests/complementares_source.json data/manifests/complementares_parent_child_source.json data/manifests/complementares_sanitizacao_v1.json ./data/manifests/
+
 ENV APP_DATA_PROCESSED_DIR=/app/data/processed
 
 # Não rodar como root

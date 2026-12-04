@@ -42,6 +42,7 @@ from app.infrastructure.persistence.repositories.pharmacy_stock_repository impor
 )
 from app.infrastructure.persistence.repositories.public_units_catalog import carregar_catalogo_ubs
 from app.infrastructure.persistence.repositories.ubs_stock_repository import LocalUbsStockRepository
+from app.retrieval.complementary_retriever import ComplementaryLexicalRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.seguranca.contexto import PublicContextRegistry, build_public_context
@@ -66,6 +67,7 @@ class ServiceContainer:
     pharmacy_stock_repo: LocalPharmacyStockRepository | None = None
     pfpb_repo: LocalPfpbRepository | None = None
     ubs_stock_repo: LocalUbsStockRepository | None = None
+    complementary_retriever: ComplementaryLexicalRetriever | None = None
 
 
 _cached_services: ServiceContainer | None = None
@@ -97,8 +99,14 @@ def build_services() -> ServiceContainer:
             label for med in medications for label in (*medication_labels(med), med.concentration)
         )
     )
+    complementares = (
+        ComplementaryLexicalRetriever.carregar(settings.data_processed_dir)
+        if settings.complementary_retriever_enabled
+        else None
+    )
     public_context = build_public_context(
         [
+            *(complementares.evidencias_publicas() if complementares else []),
             *(literal_hit(e) for e in evidence_chunk_repo.listar_todos()),
             *(
                 RetrievalHitDTO(
@@ -220,6 +228,7 @@ def build_services() -> ServiceContainer:
         pharmacy_stock_repo=pharmacy_stock_repo,
         pfpb_repo=LocalPfpbRepository(),
         ubs_stock_repo=LocalUbsStockRepository(),
+        complementary_retriever=complementares,
     )
 
 

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # Padrão offline/determinístico; local validado com Ollama `qwen3.5:4b`.
     # Mantém GeminiRESTGeneratorAdapter e GroqRESTGeneratorAdapter plugáveis via
     # APP_AGENTS_PROVIDER.
+    complementary_retriever_enabled: bool = False
     agents_provider: Literal["deterministic", "ollama", "gemini", "groq"] = "deterministic"
     agents_model: str = _DEFAULT_OLLAMA_AGENTS_MODEL
     agents_timeout_seconds: float = Field(default=60.0, gt=0, le=120)
