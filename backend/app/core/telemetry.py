@@ -22,7 +22,21 @@ REDIGIDO = "REDACTED"
 _ATRIBUTOS_URL_COMPLETA = ("url.full", "http.url", "http.target")
 # Apenas nomes reais de parâmetros aceitos pela API permanecem no trace; chaves
 # arbitrárias enviadas pelo cliente podem carregar dado pessoal (M3 / LGPD art. 11).
-PARAMETROS_QUERY_PERMITIDOS = frozenset({"q", "limite", "ra", "lat", "lng", "unidade"})
+PARAMETROS_QUERY_PERMITIDOS = frozenset(
+    {
+        "q",
+        "limite",
+        "ra",
+        "lat",
+        "lng",
+        "unidade",
+        "rede",
+        "offset",
+        "cnpj",
+        "codigo_produto",
+        "cnes",
+    }
+)
 
 
 def redigir_query(query: str) -> str:

@@ -159,6 +159,9 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
 )
 
 
+UBS_RESOURCE_KEY = "5ccba871-5230-4333-86f6-7fc3a29b5d5b"
+
+
 def decode_powerbi_dsr(ds_block: dict[str, Any]) -> list[list[Any]]:
     """Descomprime o bloco DSR do Power BI aplicando máscaras `R`, `Ø` e `ValueDicts`."""
     ph_list = ds_block.get("PH", [])
@@ -724,7 +727,18 @@ def main() -> int:
             "em outra pasta"
         ),
     )
+    parser.add_argument("--sync-ubs", action="store_true")
+    parser.add_argument(
+        "--ubs-manifest", type=Path, default=Path("data/manifests/ubs_snapshot_current.json")
+    )
     args = parser.parse_args()
+    if args.sync_ubs:
+        from app.ingestion.infosaude_ubs import collect_ubs_snapshot, write_ubs_snapshot
+
+        snapshot = collect_ubs_snapshot()
+        write_ubs_snapshot(args.output_dir, args.ubs_manifest, snapshot)
+        print(json.dumps({k: v for k, v in snapshot.items() if k != "items"}, ensure_ascii=False))
+        return 0
     summary = sync_infosaude_files(
         args.output_dir,
         sync_maps=not args.no_maps,

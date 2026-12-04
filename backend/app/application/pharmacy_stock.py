@@ -39,6 +39,14 @@ class PharmacyLocationDTO(BaseModel):
     phone: str | None = None
     unit_category: str | None = None
     coord_verified: bool | None = None
+    establishment_id: str | None = None
+    rede: Literal["sus_df", "pfpb"] = "sus_df"
+    coordinates_verified: bool | None = None
+    stock_realtime: bool | None = None
+    source_declared_updated_at: str | None = None
+
+
+PharmacyNetwork = Literal["sus_df", "pfpb", "todas"]
 
 
 class NearbyPharmaciesResponseDTO(BaseModel):
@@ -47,6 +55,11 @@ class NearbyPharmaciesResponseDTO(BaseModel):
     ra: str
     total: int
     update_schedule: str | None = None
+    rede: PharmacyNetwork = "sus_df"
+    offset: int = 0
+    limite: int = 8
+    has_more: bool = False
+    next_offset: int | None = None
     items: list[PharmacyLocationDTO] = Field(default_factory=list)
 
 
@@ -100,3 +113,26 @@ class PharmacyStockRepositoryPort(Protocol):
         unidade: str = "",
         limite: int = 15,
     ) -> CeafStockResponseDTO: ...
+
+
+class UbsStockRow(BaseModel):
+    codigo_produto: str = Field(min_length=1)
+    medicamento: str = Field(min_length=1)
+    unidade: str = Field(min_length=1)
+    cnes: str = Field(min_length=1)
+    ra: str = ""
+    quantidade: int = Field(gt=0, strict=True)
+    updated_at: str | None = None
+    stale_warning: bool = True
+
+
+class UbsStockResponse(BaseModel):
+    data_extracao: str | None = None
+    stale_warning: bool = True
+    stale_after_hours: int = STALE_AFTER_HOURS
+    aviso_cobertura: str = (
+        "O snapshot lista saldos positivos de farmácias UBS na data de extração. "
+        "Ausência de linha não confirma saldo zero nem disponibilidade em tempo real."
+    )
+    total: int
+    items: list[UbsStockRow] = Field(default_factory=list)

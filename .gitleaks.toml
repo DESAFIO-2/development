@@ -13,6 +13,7 @@ paths = [
   '''^backend/app/ingestion/infosaude_sync\.py$''',
 ]
 regexes = [
+  '''5ccba871-5230-4333-86f6-7fc3a29b5d5b''',
   '''a665320c-1f2b-43cd-8380-6d39f535daf9''',
   '''d77b9ba0-317a-4041-88a0-3241c35384ac''',
 ]

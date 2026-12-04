@@ -17,6 +17,12 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY backend/app ./app
 COPY data/processed/medicamentos_sus_canonical.json data/processed/normative_chunks.json data/processed/evidence_chunks_v3.json data/processed/ceaf_live_stock.json data/processed/df_pharmacies_geolocated.json ./data/processed/
+COPY data/processed/pfpb_v1/release.json data/processed/pfpb_v1/establishments.jsonl ./data/processed/pfpb_v1/
+COPY data/manifests/pfpb_v1_source.json ./data/manifests/
+
+COPY --chmod=0644 data/processed/ubs_live_stock.json ./data/processed/
+COPY --chmod=0644 data/manifests/ubs_snapshot_current.json ./data/manifests/
+
 ENV APP_DATA_PROCESSED_DIR=/app/data/processed
 
 # Não rodar como root

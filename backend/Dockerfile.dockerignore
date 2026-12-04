@@ -12,3 +12,10 @@ backend/app/**/__pycache__/
 !data/processed/evidence_chunks_v3.json
 !data/processed/ceaf_live_stock.json
 !data/processed/df_pharmacies_geolocated.json
+!data/processed/pfpb_v1/
+!data/processed/pfpb_v1/release.json
+!data/processed/pfpb_v1/establishments.jsonl
+!data/manifests/
+!data/manifests/pfpb_v1_source.json
+!data/processed/ubs_live_stock.json
+!data/manifests/ubs_snapshot_current.json

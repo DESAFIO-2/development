@@ -39,13 +39,15 @@ jobs:
       - name: Instalar dependências
         run: uv sync --locked
       - name: Formatação
-        run: uv run ruff format --check . ../evals ../observability
+        run: uv run ruff format --check . ../evals ../observability ../orquestracao
       - name: Lint
-        run: uv run ruff check . ../evals ../observability
+        run: uv run ruff check . ../evals ../observability ../orquestracao
       - name: Tipos
         run: uv run mypy app tests ../evals/runners ../evals/baselines ../observability
       - name: Testes
         run: uv run pytest
+      - name: Validação dos snapshots InfoSaúde
+        run: uv run python ../orquestracao/tarefas/validar_infosaude.py ../data/processed --exigir-ubs
 
   docker:
     runs-on: ubuntu-latest
