@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -62,6 +63,13 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "google_maps_url": (
             "https://www.google.com/maps/search/?api=1&query=-15.805559821788533,-47.89002923432857"
         ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d286.72761747631563"
+            "!2d-47.89002923432857!3d-15.805559821788533!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935a3adb7bd1d10b%3A0xb17bca81dd027fa6"
+            "!2sFARMACIA%20DE%20MEDICAMENTOS%20EXCEPCIONAIS%20GDF!5e1!3m2!1spt-BR!2sbr"
+            "!4v1766426434963!5m2!1spt-BR!2sbr"
+        ),
         "covered_ras": [
             "Asa Norte",
             "Asa Sul",
@@ -87,16 +95,23 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "address": "EQNN 18/20 Bloco B, Praça do Cidadão, Ceilândia Sul - DF",
         "neighborhood_or_ra": "Ceilândia",
         "ra_canonica": "Ceilândia",
-        "subarea": "Ceilândia Sul",
+        "subarea": None,
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
         "unit_category": "CEAF",
-        "latitude": -15.814780572926943,
-        "longitude": -48.10668412457063,
+        "latitude": -15.81326621527724,
+        "longitude": -48.103544303105835,
         "coord_precision": "infosaude_oficial",
         "coord_source": "infosaude_df",
         "coord_verified": True,
         "google_maps_url": (
-            "https://www.google.com/maps/search/?api=1&query=-15.814780572926943,-48.10668412457063"
+            "https://www.google.com/maps/search/?api=1&query=-15.81326621527724,-48.103544303105835"
+        ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2222.59206681104"
+            "!2d-48.103544303105835!3d-15.81326621527724!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935bcc94d1dd09c7%3A0x277e0824b592cd8"
+            "!2sFarm%C3%A1cia%20de%20Alto%20Custo%20-%20N%C3%BAcleo%20de%20Farm%C3%A1cia%20do%20Componente%20Especializado%20em%20Ceil%C3%A2ndia"
+            "!5e1!3m2!1spt-BR!2sbr!4v1766429117621!5m2!1spt-BR!2sbr"
         ),
         "covered_ras": [
             "Águas Claras",
@@ -121,16 +136,23 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "address": "Praça 1, Setor Leste (ao lado da Rodoviária), Gama - DF",
         "neighborhood_or_ra": "Gama",
         "ra_canonica": "Gama",
-        "subarea": "Setor Leste",
+        "subarea": None,
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
         "unit_category": "CEAF",
-        "latitude": -16.017253118821127,
-        "longitude": -48.06224737829098,
+        "latitude": -16.017227608050273,
+        "longitude": -48.05926166661034,
         "coord_precision": "infosaude_oficial",
         "coord_source": "infosaude_df",
         "coord_verified": True,
         "google_maps_url": (
-            "https://www.google.com/maps/search/?api=1&query=-16.017253118821127,-48.06224737829098"
+            "https://www.google.com/maps/search/?api=1&query=-16.017227608050273,-48.05926166661034"
+        ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d1620.2689645415064"
+            "!2d-48.05926166661034!3d-16.017227608050273!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935981007db4f46d%3A0x6aed65bd356d2a67"
+            "!2sFarm%C3%A1cia%20de%20Alto%20Custo%20do%20Gama!5e1!3m2!1spt-BR!2sbr"
+            "!4v1766425996159!5m2!1spt-BR!2sbr"
         ),
         "covered_ras": ["Gama", "Santa Maria"],
     },
@@ -390,6 +412,24 @@ def parse_ceaf_stock_payload(
     }
 
 
+def _formatar_endereco(logradouro: str, numero: str, complemento: str) -> str:
+    """Compõe endereço evitando repetir número/complemento já presentes ou idênticos."""
+    logr = " ".join(logradouro.split())
+    partes: list[str] = [logr] if logr else []
+    vistos: set[str] = {logr.casefold()} if logr else set()
+    for bruto in (numero, complemento):
+        extra = " ".join(bruto.split())
+        if not extra or extra.casefold() in vistos:
+            continue
+        padrao_token = rf"(?<!\w){re.escape(extra)}(?!\w)"
+        if partes and re.search(padrao_token, " ".join(partes), flags=re.IGNORECASE):
+            vistos.add(extra.casefold())
+            continue
+        partes.append(extra)
+        vistos.add(extra.casefold())
+    return ", ".join(partes)
+
+
 def parse_establishments_payload(
     raw_estab: dict[str, Any], *, synced_at_utc: str | None = None
 ) -> dict[str, Any]:
@@ -416,7 +456,7 @@ def parse_establishments_payload(
         lat = float(row[6]) if row[6] is not None else None
         lng = float(row[7]) if row[7] is not None else None
         ptype = str(row[8] or "")
-        address = ", ".join(part for part in (logradouro, numero, complemento) if part).strip()
+        address = _formatar_endereco(logradouro, numero, complemento)
         if lat is not None and lng is not None:
             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
         else:
@@ -489,6 +529,14 @@ def _coords_iguais(
     )
 
 
+def _aplicar_metadados_coord_curados(atual: dict[str, Any], curado: dict[str, Any]) -> None:
+    if curado.get("google_maps_url"):
+        atual["google_maps_url"] = curado["google_maps_url"]
+    for campo in _COORD_META_FIELDS:
+        if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+            atual[campo] = curado[campo]
+
+
 def mesclar_curadoria_estabelecimentos(
     maps_out: dict[str, Any], curadoria_existente: dict[str, Any]
 ) -> dict[str, Any]:
@@ -521,6 +569,13 @@ def mesclar_curadoria_estabelecimentos(
                 valor_curado = curado.get(texto_san)
                 if "\ufffd" in valor_atual and isinstance(valor_curado, str) and valor_curado:
                     atual[texto_san] = valor_curado
+            endereco_curado = curado.get("address")
+            if (
+                isinstance(endereco_curado, str)
+                and endereco_curado.strip()
+                and "\ufffd" not in endereco_curado
+            ):
+                atual["address"] = endereco_curado
             atual_lat, atual_lng = atual.get("latitude"), atual.get("longitude")
             curado_lat, curado_lng = curado.get("latitude"), curado.get("longitude")
             if (atual_lat is None or atual_lng is None) and (
@@ -528,17 +583,11 @@ def mesclar_curadoria_estabelecimentos(
             ):
                 atual["latitude"] = curado_lat
                 atual["longitude"] = curado_lng
-                if curado.get("google_maps_url"):
-                    atual["google_maps_url"] = curado["google_maps_url"]
-                for campo in _COORD_META_FIELDS:
-                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
-                        atual[campo] = curado[campo]
+                _aplicar_metadados_coord_curados(atual, curado)
             elif _coords_iguais(atual_lat, atual_lng, curado_lat, curado_lng):
-                if curado.get("google_maps_url"):
-                    atual["google_maps_url"] = curado["google_maps_url"]
-                for campo in _COORD_META_FIELDS:
-                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
-                        atual[campo] = curado[campo]
+                _aplicar_metadados_coord_curados(atual, curado)
+            elif atual_lat is None or atual_lng is None:
+                _aplicar_metadados_coord_curados(atual, curado)
             elif atual_lat is not None and atual_lng is not None:
                 atual.setdefault("coord_verified", False)
                 atual.setdefault("coord_source", "infosaude_df")

@@ -351,3 +351,185 @@ def test_coordenadas_novas_nao_herdam_verificacao_de_coordenadas_antigas() -> No
     assert inalterada["coord_source"] == "CNES_CURADO"
     assert inalterada["coord_precision"] == "rooftop"
     assert inalterada["google_maps_url"] == "https://maps.example/b"
+
+
+def test_parse_establishments_evita_duplicar_numero_complemento_no_endereco() -> None:
+    raw = {
+        "results": [
+            {
+                "result": {
+                    "data": {
+                        "dsr": {
+                            "DS": [
+                                {
+                                    "ValueDicts": {},
+                                    "PH": [
+                                        {
+                                            "DM0": [
+                                                {
+                                                    "S": [{} for _ in range(9)],
+                                                    "C": [
+                                                        "7686455",
+                                                        "UBS 11 VICENTE PIRES TAGUATINGA",
+                                                        "RUA 4C LOTE 12 VICENTE PIRES",
+                                                        "12",
+                                                        "12",
+                                                        "VICENTE PIRES",
+                                                        None,
+                                                        None,
+                                                        "UBS",
+                                                    ],
+                                                    "Ø": 0,
+                                                },
+                                                {
+                                                    "S": [{} for _ in range(9)],
+                                                    "C": [
+                                                        "0000001",
+                                                        "UBS EXEMPLO 1",
+                                                        "QNM 14",
+                                                        "10",
+                                                        "10",
+                                                        "CEILANDIA",
+                                                        -15.81,
+                                                        -48.10,
+                                                        "UBS",
+                                                    ],
+                                                    "Ø": 0,
+                                                },
+                                                {
+                                                    "S": [{} for _ in range(9)],
+                                                    "C": [
+                                                        "0000002",
+                                                        "UBS EXEMPLO 2",
+                                                        "QNM 14",
+                                                        "10",
+                                                        "BLOCO A",
+                                                        "CEILANDIA",
+                                                        -15.82,
+                                                        -48.11,
+                                                        "UBS",
+                                                    ],
+                                                    "Ø": 0,
+                                                },
+                                            ]
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        ]
+    }
+    parsed = parse_establishments_payload(raw, synced_at_utc="2026-12-04T12:00:00+00:00")
+    por_cnes = {p["cnes"]: p for p in parsed["pharmacies"]}
+    assert por_cnes["7686455"]["address"] == "RUA 4C LOTE 12 VICENTE PIRES"
+    assert por_cnes["0000001"]["address"] == "QNM 14, 10"
+    assert por_cnes["0000002"]["address"] == "QNM 14, 10, BLOCO A"
+
+
+def test_mesclar_preserva_metadados_sem_coordenadas_e_endereco_curado() -> None:
+    from app.ingestion.infosaude_sync import mesclar_curadoria_estabelecimentos
+
+    curadoria = {
+        "pharmacies": [
+            {
+                "cnes": "7686455",
+                "name": "UBS 11 VICENTE PIRES TAGUATINGA",
+                "address": "RUA 4C LOTE 12 VICENTE PIRES",
+                "neighborhood_or_ra": "VICENTE PIRES",
+                "ra_canonica": "Vicente Pires",
+                "latitude": None,
+                "longitude": None,
+                "coord_precision": None,
+                "coord_source": None,
+                "coord_verified": False,
+                "google_maps_url": "https://maps.example/curado",
+                "google_maps_embed": "",
+            }
+        ]
+    }
+    nova_carga = {
+        "pharmacies": [
+            {
+                "cnes": "7686455",
+                "name": "UBS 11 VICENTE PIRES TAGUATINGA",
+                "address": "RUA 4C LOTE 12 VICENTE PIRES, 12, 12",
+                "neighborhood_or_ra": "VICENTE PIRES",
+                "latitude": None,
+                "longitude": None,
+                "google_maps_url": "https://maps.example/bruto",
+            }
+        ]
+    }
+    mesclado = mesclar_curadoria_estabelecimentos(nova_carga, curadoria)
+    unidade = mesclado["pharmacies"][0]
+    assert unidade["address"] == "RUA 4C LOTE 12 VICENTE PIRES"
+    assert unidade["coord_verified"] is False
+    assert unidade["google_maps_embed"] == ""
+    assert unidade["coord_precision"] is None
+    assert unidade["coord_source"] is None
+    assert unidade["google_maps_url"] == "https://maps.example/curado"
+
+
+def test_mesclar_e_idempotente_sobre_base_real_df_pharmacies() -> None:
+    from app.ingestion.infosaude_sync import (
+        _CEAF_POLOS,
+        mesclar_curadoria_estabelecimentos,
+    )
+
+    raiz = Path(__file__).resolve().parents[3]
+    base_real = json.loads(
+        (raiz / "data/processed/df_pharmacies_geolocated.json").read_text(encoding="utf-8")
+    )
+    raw_pharmacies: list[dict[str, object]] = [dict(p) for p in _CEAF_POLOS]
+    seen = {str(p["cnes"]) for p in raw_pharmacies}
+    for item in base_real["pharmacies"]:
+        cnes = str(item["cnes"])
+        if cnes in seen:
+            continue
+        seen.add(cnes)
+        raw_pharmacies.append(
+            {
+                "cnes": cnes,
+                "name": item["name"],
+                "address": f"{item['address']}, 0",
+                "neighborhood_or_ra": item["neighborhood_or_ra"],
+                "pharmacy_type": item["pharmacy_type"],
+                "latitude": item.get("latitude"),
+                "longitude": item.get("longitude"),
+                "google_maps_url": "https://maps.example/bruto",
+            }
+        )
+    carga_bruta = {
+        "synced_at_utc": "2026-12-04T12:00:00+00:00",
+        "total_establishments": len(raw_pharmacies),
+        "geolocated_with_lat_lng": sum(
+            1 for p in raw_pharmacies if p["latitude"] is not None and p["longitude"] is not None
+        ),
+        "pharmacies": raw_pharmacies,
+    }
+
+    primeira = mesclar_curadoria_estabelecimentos(carga_bruta, base_real)
+    segunda = mesclar_curadoria_estabelecimentos(carga_bruta, primeira)
+
+    assert len(primeira["pharmacies"]) == 228
+    assert primeira["pharmacies"] == segunda["pharmacies"]
+
+    por_cnes_real = {p["cnes"]: p for p in base_real["pharmacies"]}
+    por_cnes_primeira = {p["cnes"]: p for p in primeira["pharmacies"]}
+    assert set(por_cnes_primeira) == set(por_cnes_real)
+    for cnes, orig in por_cnes_real.items():
+        merged = por_cnes_primeira[cnes]
+        assert merged["address"] == orig["address"], cnes
+        assert merged.get("latitude") == orig.get("latitude"), cnes
+        assert merged.get("longitude") == orig.get("longitude"), cnes
+        assert merged.get("coord_verified") == orig.get("coord_verified"), cnes
+        assert merged.get("google_maps_embed") == orig.get("google_maps_embed"), cnes
+        assert merged.get("subarea") == orig.get("subarea"), cnes
+
+    assert sum(1 for p in primeira["pharmacies"] if p.get("coord_verified") is True) == 183
+    assert sum(1 for p in primeira["pharmacies"] if p.get("coord_verified") is False) == 45
+    assert all("google_maps_embed" in p for p in primeira["pharmacies"])
+    assert sum(1 for p in primeira["pharmacies"] if bool(p.get("google_maps_embed"))) == 3
