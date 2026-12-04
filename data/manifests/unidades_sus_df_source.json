@@ -24,5 +24,11 @@
     "with_ra_canonica": 228,
     "with_verified_coords": 183
   },
-  "notes": "Deduplicação dos 3 polos CEAF (231->228), ra_canonica em 228/228 unidades (30 RAs), enriquecimento CNES/DATASUS (180 CEPs, 127 telefones, 9 novas coordenadas de UBS, 183 coordenadas verificadas) e saneamento UTF-8."
+  "notes": "Deduplicação dos 3 polos CEAF (231->228), ra_canonica em 228/228 unidades (30 RAs), enriquecimento CNES/DATASUS (180 CEPs, 127 telefones, 9 novas coordenadas de UBS, 183 coordenadas verificadas) e saneamento UTF-8.",
+  "cep_consumer_artifacts_sha256_lf": {
+    "unidades_sus_df_v1/release.json": "53e03dd9ce5a102e6270353349871ad29907dec14c4c3dedef0f2802fd7bc50a",
+    "unidades_sus_df_v1/units.jsonl": "31c7efcc6d8315f64a852cada5326329285ab6fa4e34f7e971ed6fec791a5ebd",
+    "vocab/df_ra_territorio.json": "229efebbe894a575acdd70bc9935d5f4dfc31ac25bad8218f4a70b057af30133",
+    "vocab/pfpb_ra_aliases.json": "8f7c791df3b126b5dfd0c50e4dde5b4a4a3833f7b0b66c803050e98ff67452a8"
+  }
 }

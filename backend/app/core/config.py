@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     # Requisições por minuto, por IP, em cada grupo de rotas.
     rate_limit_geral_por_minuto: int = Field(default=120, ge=1)
     rate_limit_pesado_por_minuto: int = Field(default=20, ge=1)
+    rate_limit_cep_por_minuto: int = Field(default=10, ge=1)
     rate_limit_auth_por_minuto: int = Field(default=5, ge=1)
     # Cabeçalho com o IP real do cliente posto pela borda da plataforma. Vazio usa o
     # IP da conexão. Railway: "X-Real-IP". Só use onde a API NÃO é acessível

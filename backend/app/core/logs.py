@@ -8,6 +8,7 @@ import json
 import logging
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from urllib.parse import unquote
 
 from opentelemetry import trace
 
@@ -53,6 +54,20 @@ class FormatadorJson(logging.Formatter):
         return json.dumps(dados, ensure_ascii=False)
 
 
+class OmitirAcessoCep(logging.Filter):
+    """O log padrão do Uvicorn inclui path e query; a aplicação já registra a rota."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            caminho = unquote(args[2].partition("?")[0]).rstrip("/")
+            return caminho != "/api/v1/locations/cep"
+        return True
+
+
+_omitir_acesso_cep = OmitirAcessoCep()
+
+
 def configurar_logs(nivel: str = "INFO") -> None:
     """Liga a saída JSON para todos os loggers que começam com `app`."""
     handler = logging.StreamHandler()
@@ -60,3 +75,4 @@ def configurar_logs(nivel: str = "INFO") -> None:
     logger_app = logging.getLogger("app")
     logger_app.handlers = [handler]
     logger_app.setLevel(nivel)
+    logging.getLogger("uvicorn.access").addFilter(_omitir_acesso_cep)

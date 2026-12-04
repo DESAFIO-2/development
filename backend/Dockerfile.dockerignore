@@ -19,3 +19,10 @@ backend/app/**/__pycache__/
 !data/manifests/pfpb_v1_source.json
 !data/processed/ubs_live_stock.json
 !data/manifests/ubs_snapshot_current.json
+!data/processed/unidades_sus_df_v1/
+!data/processed/unidades_sus_df_v1/release.json
+!data/processed/unidades_sus_df_v1/units.jsonl
+!data/processed/vocab/
+!data/processed/vocab/df_ra_territorio.json
+!data/processed/vocab/pfpb_ra_aliases.json
+!data/manifests/unidades_sus_df_source.json

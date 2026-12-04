@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 
 from app.agents.orchestrator import LangGraphOrchestrator
 from app.application.agents import OrchestratorPort
 from app.application.catalog_labels import medication_labels
+from app.application.cep_lookup import ResolveCepToUbsUseCase
 from app.application.evidence import literal_hit
 from app.application.multimodal import AudioTranscriberPort, PDFExtractorPort
 from app.application.ports import (
@@ -22,6 +24,7 @@ from app.core.config import settings
 from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
+from app.infrastructure.external.cep_client import HttpxCepProvider
 from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
 from app.infrastructure.multimodal import PyPDFDigitalExtractor, build_audio_transcriber
 from app.infrastructure.persistence.repositories.canonical_medication_repository import (
@@ -37,6 +40,7 @@ from app.infrastructure.persistence.repositories.pfpb_repository import LocalPfp
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
     LocalPharmacyStockRepository,
 )
+from app.infrastructure.persistence.repositories.public_units_catalog import carregar_catalogo_ubs
 from app.infrastructure.persistence.repositories.ubs_stock_repository import LocalUbsStockRepository
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.tabular_matcher import TabularDCBMatcher
@@ -269,3 +273,8 @@ def get_services() -> ServiceContainer:
     if _cached_services is None:
         _cached_services = build_services()
     return _cached_services
+
+
+@lru_cache(maxsize=1)
+def get_cep_lookup() -> ResolveCepToUbsUseCase:
+    return ResolveCepToUbsUseCase(carregar_catalogo_ubs(), HttpxCepProvider())

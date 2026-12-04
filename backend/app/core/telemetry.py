@@ -35,6 +35,7 @@ PARAMETROS_QUERY_PERMITIDOS = frozenset(
         "cnpj",
         "codigo_produto",
         "cnes",
+        "cep",
     }
 )
 

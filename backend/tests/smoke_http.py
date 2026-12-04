@@ -113,6 +113,14 @@ def executar(base_url: str, *, token: str | None = None) -> None:
     pronto = requisitar(base_url, "/ready")
     assert pronto["status"] == "ok", pronto
     assert pronto["checks"] == {"corpus": "ok", "autenticacao": "ok"}, pronto
+    # CEP fora do DF exercita o catálogo embarcado sem enviar CEP a serviço externo.
+    try:
+        _requisitar(base_url, "/api/v1/locations/cep?cep=01001000")
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 404, exc.code
+        assert exc.headers.get("Cache-Control") == "no-store"
+    else:
+        raise AssertionError("CEP fora do DF retornou UBS")
     resultado = requisitar(base_url, "/api/v1/medications/autocomplete?q=losartana&limite=1")
     assert resultado["total_encontrados"] == 1
     assert resultado["resultados"][0]["via_retirada"] == "FARMACIA_POPULAR"
