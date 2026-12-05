@@ -66,6 +66,7 @@ MAX_CORPO_MULTIMODAL_BYTES = MAX_BYTES_AUDIO + MAX_BYTES_PDF + 1024 * 1024
 GRUPO_GERAL = "geral"
 GRUPO_PESADO = "pesado"
 GRUPO_AUTH = "auth"
+GRUPO_CEP = "cep"
 
 # Rotas caras (LLM, PDF, STT, auditoria completa) têm limite menor.
 ROTAS_PESADAS = frozenset(
@@ -162,6 +163,8 @@ def grupo_da_rota(path: str) -> str | None:
         return None
     if path.startswith(PREFIXO_AUTH) and path not in ROTAS_AUTH_AUTENTICADAS:
         return GRUPO_AUTH
+    if path == "/api/v1/locations/cep":
+        return GRUPO_CEP
     if path in ROTAS_PESADAS:
         return GRUPO_PESADO
     return GRUPO_GERAL

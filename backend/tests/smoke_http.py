@@ -113,11 +113,42 @@ def executar(base_url: str, *, token: str | None = None) -> None:
     pronto = requisitar(base_url, "/ready")
     assert pronto["status"] == "ok", pronto
     assert pronto["checks"] == {"corpus": "ok", "autenticacao": "ok"}, pronto
+    # CEP fora do DF exercita o catálogo embarcado sem enviar CEP a serviço externo.
+    try:
+        _requisitar(base_url, "/api/v1/locations/cep?cep=01001000")
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 404, exc.code
+        assert exc.headers.get("Cache-Control") == "no-store"
+    else:
+        raise AssertionError("CEP fora do DF retornou UBS")
     resultado = requisitar(base_url, "/api/v1/medications/autocomplete?q=losartana&limite=1")
     assert resultado["total_encontrados"] == 1
     assert resultado["resultados"][0]["via_retirada"] == "FARMACIA_POPULAR"
     pharm = requisitar(base_url, "/api/v1/pharmacies/nearby?ra=Ceilandia&limite=2")
     assert pharm["total"] >= 1
+    if token:
+        for rota in (
+            "/api/v1/pharmacies/nearby",
+            "/api/v1/pharmacies/pfpb",
+            "/api/v1/ceaf-stock",
+            "/api/v1/ubs-stock",
+        ):
+            try:
+                _requisitar(base_url, rota)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 401, (rota, exc.code)
+            else:
+                raise AssertionError(f"{rota} aceitou consulta sem sessão")
+    pfpb = requisitar(base_url, "/api/v1/pharmacies/pfpb?offset=1&limite=1")
+    assert pfpb["total"] == 328 and pfpb["next_offset"] == 2
+    assert pfpb["items"][0]["distance_km"] is None
+    assert pfpb["items"][0]["stock_realtime"] is False
+    assert pfpb["items"][0]["coordinates_verified"] is False
+    ambas = requisitar(base_url, "/api/v1/pharmacies/nearby?rede=todas&limite=1")
+    assert ambas["total"] >= pfpb["total"] and ambas["has_more"]
+    ubs = requisitar(base_url, "/api/v1/ubs-stock?limite=1")
+    assert ubs["total"] > 0 and ubs["data_extracao"]
+    assert ubs["items"][0]["quantidade"] > 0
     stock = requisitar(base_url, "/api/v1/ceaf-stock?q=adalimumabe&unidade=Ceilandia&limite=2")
     assert stock["cobertura_escopo"] == "CEAF_ALTO_CUSTO"
     assert stock["cobertura_ubs_disponivel"] is False

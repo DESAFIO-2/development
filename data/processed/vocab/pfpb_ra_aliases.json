@@ -1,0 +1,202 @@
+{
+  "version": "pfpb-ra-aliases-v1",
+  "status": "candidate_rules_require_record_review",
+  "policy": "Exact aliases only; generic neighborhoods remain null; no CEP range inference without documented territorial source.",
+  "aliases": {
+    "aguas claras": {
+      "ra": "Águas Claras"
+    },
+    "arniqueira": {
+      "ra": "Arniqueira"
+    },
+    "brazlandia": {
+      "ra": "Brazlândia"
+    },
+    "candangolandia": {
+      "ra": "Candangolândia"
+    },
+    "ceilandia": {
+      "ra": "Ceilândia"
+    },
+    "cruzeiro": {
+      "ra": "Cruzeiro"
+    },
+    "gama": {
+      "ra": "Gama"
+    },
+    "guara": {
+      "ra": "Guará"
+    },
+    "itapoa": {
+      "ra": "Itapoã"
+    },
+    "jardim botanico": {
+      "ra": "Jardim Botânico"
+    },
+    "lago norte": {
+      "ra": "Lago Norte"
+    },
+    "lago sul": {
+      "ra": "Lago Sul"
+    },
+    "nucleo bandeirante": {
+      "ra": "Núcleo Bandeirante"
+    },
+    "paranoa": {
+      "ra": "Paranoá"
+    },
+    "park way": {
+      "ra": "Park Way"
+    },
+    "planaltina": {
+      "ra": "Planaltina"
+    },
+    "recanto das emas": {
+      "ra": "Recanto das Emas"
+    },
+    "riacho fundo ii": {
+      "ra": "Riacho Fundo II"
+    },
+    "riacho fundo": {
+      "ra": "Riacho Fundo"
+    },
+    "samambaia": {
+      "ra": "Samambaia"
+    },
+    "santa maria": {
+      "ra": "Santa Maria"
+    },
+    "sao sebastiao": {
+      "ra": "São Sebastião"
+    },
+    "sobradinho ii": {
+      "ra": "Sobradinho II"
+    },
+    "sobradinho": {
+      "ra": "Sobradinho"
+    },
+    "sol nascente/por do sol": {
+      "ra": "Sol Nascente/Pôr do Sol"
+    },
+    "sudoeste/octogonal": {
+      "ra": "Sudoeste/Octogonal"
+    },
+    "taguatinga": {
+      "ra": "Taguatinga"
+    },
+    "varjao": {
+      "ra": "Varjão"
+    },
+    "vicente pires": {
+      "ra": "Vicente Pires"
+    },
+    "plano piloto": {
+      "ra": "Plano Piloto"
+    },
+    "scia/estrutural": {
+      "ra": "SCIA/Estrutural"
+    },
+    "fercal": {
+      "ra": "Fercal"
+    },
+    "sia": {
+      "ra": "SIA"
+    },
+    "arapoanga": {
+      "ra": "Arapoanga"
+    },
+    "agua quente": {
+      "ra": "Água Quente"
+    },
+    "taguatinga norte": {
+      "ra": "Taguatinga",
+      "subarea": "Norte"
+    },
+    "taguatinga norte (taguatinga)": {
+      "ra": "Taguatinga",
+      "subarea": "Norte"
+    },
+    "taguatinga sul": {
+      "ra": "Taguatinga",
+      "subarea": "Sul"
+    },
+    "taguatinga sul (taguatinga)": {
+      "ra": "Taguatinga",
+      "subarea": "Sul"
+    },
+    "ceilandia norte": {
+      "ra": "Ceilândia",
+      "subarea": "Norte"
+    },
+    "ceilandia norte (ceilandia)": {
+      "ra": "Ceilândia",
+      "subarea": "Norte"
+    },
+    "ceilandia sul": {
+      "ra": "Ceilândia",
+      "subarea": "Sul"
+    },
+    "ceilandia sul (ceilandia)": {
+      "ra": "Ceilândia",
+      "subarea": "Sul"
+    },
+    "samambaia norte": {
+      "ra": "Samambaia",
+      "subarea": "Norte"
+    },
+    "samambaia norte (samambaia)": {
+      "ra": "Samambaia",
+      "subarea": "Norte"
+    },
+    "samambaia sul": {
+      "ra": "Samambaia",
+      "subarea": "Sul"
+    },
+    "samambaia sul (samambaia)": {
+      "ra": "Samambaia",
+      "subarea": "Sul"
+    },
+    "asa norte": {
+      "ra": "Plano Piloto",
+      "subarea": "Asa Norte"
+    },
+    "asa sul": {
+      "ra": "Plano Piloto",
+      "subarea": "Asa Sul"
+    },
+    "setor noroeste": {
+      "ra": "Plano Piloto",
+      "subarea": "Setor Noroeste"
+    },
+    "vila planalto": {
+      "ra": "Plano Piloto",
+      "subarea": "Vila Planalto"
+    },
+    "setor militar urbano": {
+      "ra": "Plano Piloto",
+      "subarea": "Setor Militar Urbano"
+    },
+    "esplanada dos ministerios": {
+      "ra": "Plano Piloto",
+      "subarea": "Esplanada dos Ministérios"
+    },
+    "sudoeste": {
+      "ra": "Sudoeste/Octogonal",
+      "subarea": "Sudoeste"
+    },
+    "area octogonal": {
+      "ra": "Sudoeste/Octogonal",
+      "subarea": "Área Octogonal"
+    },
+    "octogonal": {
+      "ra": "Sudoeste/Octogonal",
+      "subarea": "Octogonal"
+    },
+    "n. bandeirante": {
+      "ra": "Núcleo Bandeirante"
+    },
+    "estrutural": {
+      "ra": "SCIA/Estrutural"
+    }
+  }
+}

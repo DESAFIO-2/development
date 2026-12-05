@@ -18,6 +18,7 @@ from app.api.health import router as health_router
 from app.api.middleware import aplicar_cabecalhos_seguranca, registrar_requisicao
 from app.api.protecao import (
     GRUPO_AUTH,
+    GRUPO_CEP,
     GRUPO_GERAL,
     GRUPO_PESADO,
     LimiteCorpoMiddleware,
@@ -25,6 +26,7 @@ from app.api.protecao import (
     avisar_proxy_nao_configurado,
 )
 from app.api.routes.agents import router as agents_router
+from app.api.routes.locations import router as locations_router
 from app.api.routes.multimodal import router as multimodal_router
 from app.api.routes.pharmacies import router as pharmacies_router
 from app.api.routes.prescriptions import router as prescriptions_router
@@ -175,6 +177,7 @@ if settings.rate_limit_ligado:
         limites={
             GRUPO_GERAL: settings.rate_limit_geral_por_minuto,
             GRUPO_PESADO: settings.rate_limit_pesado_por_minuto,
+            GRUPO_CEP: settings.rate_limit_cep_por_minuto,
             GRUPO_AUTH: settings.rate_limit_auth_por_minuto,
         },
         cabecalho_ip=settings.cabecalho_ip_cliente,
@@ -195,5 +198,6 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(prescriptions_router)
 app.include_router(pharmacies_router)
+app.include_router(locations_router)
 app.include_router(agents_router)
 app.include_router(multimodal_router)

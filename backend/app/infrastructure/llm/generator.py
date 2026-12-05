@@ -300,7 +300,9 @@ class GeminiRESTGeneratorAdapter(RESTGenerator):
         prompt_version: str = PROMPT_VERSION,
         skip_input_guardrail: bool = False,
     ) -> None:
-        self.api_key = (api_key if api_key is not None else settings.google_api_key).strip()
+        self.api_key = (
+            api_key if api_key is not None else settings.google_api_key.get_secret_value()
+        ).strip()
         self.model_name = model_name if model_name is not None else settings.llm_model_name
         self.timeout_seconds = timeout_seconds
         self.prompt_version = _validar_versao(prompt_version)
@@ -538,6 +540,7 @@ def build_generator(
     escolhido = (provider or settings.llm_provider).strip().lower()
     if escolhido == "gemini":
         gemini = GeminiRESTGeneratorAdapter(
+            api_key=api_key,
             model_name=model_name,
             timeout_seconds=timeout_seconds if timeout_seconds is not None else 15.0,
             prompt_version=prompt_version,

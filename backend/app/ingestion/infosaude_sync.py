@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -62,6 +63,13 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "google_maps_url": (
             "https://www.google.com/maps/search/?api=1&query=-15.805559821788533,-47.89002923432857"
         ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d286.72761747631563"
+            "!2d-47.89002923432857!3d-15.805559821788533!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935a3adb7bd1d10b%3A0xb17bca81dd027fa6"
+            "!2sFARMACIA%20DE%20MEDICAMENTOS%20EXCEPCIONAIS%20GDF!5e1!3m2!1spt-BR!2sbr"
+            "!4v1766426434963!5m2!1spt-BR!2sbr"
+        ),
         "covered_ras": [
             "Asa Norte",
             "Asa Sul",
@@ -87,16 +95,23 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "address": "EQNN 18/20 Bloco B, Praça do Cidadão, Ceilândia Sul - DF",
         "neighborhood_or_ra": "Ceilândia",
         "ra_canonica": "Ceilândia",
-        "subarea": "Ceilândia Sul",
+        "subarea": None,
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
         "unit_category": "CEAF",
-        "latitude": -15.814780572926943,
-        "longitude": -48.10668412457063,
+        "latitude": -15.81326621527724,
+        "longitude": -48.103544303105835,
         "coord_precision": "infosaude_oficial",
         "coord_source": "infosaude_df",
         "coord_verified": True,
         "google_maps_url": (
-            "https://www.google.com/maps/search/?api=1&query=-15.814780572926943,-48.10668412457063"
+            "https://www.google.com/maps/search/?api=1&query=-15.81326621527724,-48.103544303105835"
+        ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2222.59206681104"
+            "!2d-48.103544303105835!3d-15.81326621527724!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935bcc94d1dd09c7%3A0x277e0824b592cd8"
+            "!2sFarm%C3%A1cia%20de%20Alto%20Custo%20-%20N%C3%BAcleo%20de%20Farm%C3%A1cia%20do%20Componente%20Especializado%20em%20Ceil%C3%A2ndia"
+            "!5e1!3m2!1spt-BR!2sbr!4v1766429117621!5m2!1spt-BR!2sbr"
         ),
         "covered_ras": [
             "Águas Claras",
@@ -121,20 +136,30 @@ _CEAF_POLOS: tuple[dict[str, Any], ...] = (
         "address": "Praça 1, Setor Leste (ao lado da Rodoviária), Gama - DF",
         "neighborhood_or_ra": "Gama",
         "ra_canonica": "Gama",
-        "subarea": "Setor Leste",
+        "subarea": None,
         "pharmacy_type": "Farmácias do Componente Especializado (Alto Custo - CEAF)",
         "unit_category": "CEAF",
-        "latitude": -16.017253118821127,
-        "longitude": -48.06224737829098,
+        "latitude": -16.017227608050273,
+        "longitude": -48.05926166661034,
         "coord_precision": "infosaude_oficial",
         "coord_source": "infosaude_df",
         "coord_verified": True,
         "google_maps_url": (
-            "https://www.google.com/maps/search/?api=1&query=-16.017253118821127,-48.06224737829098"
+            "https://www.google.com/maps/search/?api=1&query=-16.017227608050273,-48.05926166661034"
+        ),
+        "google_maps_embed": (
+            "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d1620.2689645415064"
+            "!2d-48.05926166661034!3d-16.017227608050273!2m3!1f0!2f0!3f0!3m2!1i1024!2i768"
+            "!4f13.1!3m3!1m2!1s0x935981007db4f46d%3A0x6aed65bd356d2a67"
+            "!2sFarm%C3%A1cia%20de%20Alto%20Custo%20do%20Gama!5e1!3m2!1spt-BR!2sbr"
+            "!4v1766425996159!5m2!1spt-BR!2sbr"
         ),
         "covered_ras": ["Gama", "Santa Maria"],
     },
 )
+
+
+UBS_RESOURCE_KEY = "5ccba871-5230-4333-86f6-7fc3a29b5d5b"
 
 
 def decode_powerbi_dsr(ds_block: dict[str, Any]) -> list[list[Any]]:
@@ -390,6 +415,24 @@ def parse_ceaf_stock_payload(
     }
 
 
+def _formatar_endereco(logradouro: str, numero: str, complemento: str) -> str:
+    """Compõe endereço evitando repetir número/complemento já presentes ou idênticos."""
+    logr = " ".join(logradouro.split())
+    partes: list[str] = [logr] if logr else []
+    vistos: set[str] = {logr.casefold()} if logr else set()
+    for bruto in (numero, complemento):
+        extra = " ".join(bruto.split())
+        if not extra or extra.casefold() in vistos:
+            continue
+        padrao_token = rf"(?<!\w){re.escape(extra)}(?!\w)"
+        if partes and re.search(padrao_token, " ".join(partes), flags=re.IGNORECASE):
+            vistos.add(extra.casefold())
+            continue
+        partes.append(extra)
+        vistos.add(extra.casefold())
+    return ", ".join(partes)
+
+
 def parse_establishments_payload(
     raw_estab: dict[str, Any], *, synced_at_utc: str | None = None
 ) -> dict[str, Any]:
@@ -416,7 +459,7 @@ def parse_establishments_payload(
         lat = float(row[6]) if row[6] is not None else None
         lng = float(row[7]) if row[7] is not None else None
         ptype = str(row[8] or "")
-        address = ", ".join(part for part in (logradouro, numero, complemento) if part).strip()
+        address = _formatar_endereco(logradouro, numero, complemento)
         if lat is not None and lng is not None:
             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
         else:
@@ -489,6 +532,14 @@ def _coords_iguais(
     )
 
 
+def _aplicar_metadados_coord_curados(atual: dict[str, Any], curado: dict[str, Any]) -> None:
+    if curado.get("google_maps_url"):
+        atual["google_maps_url"] = curado["google_maps_url"]
+    for campo in _COORD_META_FIELDS:
+        if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
+            atual[campo] = curado[campo]
+
+
 def mesclar_curadoria_estabelecimentos(
     maps_out: dict[str, Any], curadoria_existente: dict[str, Any]
 ) -> dict[str, Any]:
@@ -506,6 +557,19 @@ def mesclar_curadoria_estabelecimentos(
     if not por_cnes:
         return maps_out
 
+    candidatos = [
+        _CEAF_LEGACY_CNES_ALIASES.get(cnes, cnes)
+        for row in maps_out.get("pharmacies", [])
+        if (cnes := str(row.get("cnes") or "").strip())
+    ]
+    contagem = Counter(candidatos)
+    ausentes = sorted(por_cnes.keys() - contagem.keys())
+    duplicados = sorted(cnes for cnes, total in contagem.items() if total > 1)
+    if ausentes or duplicados:
+        raise ValueError(
+            f"Reconciliação CNES reprovada: ausentes={ausentes}; duplicados={duplicados}"
+        )
+
     mescladas: list[dict[str, Any]] = []
     for row in maps_out.get("pharmacies", []):
         atual = dict(row)
@@ -521,6 +585,13 @@ def mesclar_curadoria_estabelecimentos(
                 valor_curado = curado.get(texto_san)
                 if "\ufffd" in valor_atual and isinstance(valor_curado, str) and valor_curado:
                     atual[texto_san] = valor_curado
+            endereco_curado = curado.get("address")
+            if (
+                isinstance(endereco_curado, str)
+                and endereco_curado.strip()
+                and "\ufffd" not in endereco_curado
+            ):
+                atual["address"] = endereco_curado
             atual_lat, atual_lng = atual.get("latitude"), atual.get("longitude")
             curado_lat, curado_lng = curado.get("latitude"), curado.get("longitude")
             if (atual_lat is None or atual_lng is None) and (
@@ -528,17 +599,11 @@ def mesclar_curadoria_estabelecimentos(
             ):
                 atual["latitude"] = curado_lat
                 atual["longitude"] = curado_lng
-                if curado.get("google_maps_url"):
-                    atual["google_maps_url"] = curado["google_maps_url"]
-                for campo in _COORD_META_FIELDS:
-                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
-                        atual[campo] = curado[campo]
+                _aplicar_metadados_coord_curados(atual, curado)
             elif _coords_iguais(atual_lat, atual_lng, curado_lat, curado_lng):
-                if curado.get("google_maps_url"):
-                    atual["google_maps_url"] = curado["google_maps_url"]
-                for campo in _COORD_META_FIELDS:
-                    if campo in curado and (atual.get(campo) is None or atual.get(campo) == ""):
-                        atual[campo] = curado[campo]
+                _aplicar_metadados_coord_curados(atual, curado)
+            elif atual_lat is None or atual_lng is None:
+                _aplicar_metadados_coord_curados(atual, curado)
             elif atual_lat is not None and atual_lng is not None:
                 atual.setdefault("coord_verified", False)
                 atual.setdefault("coord_source", "infosaude_df")
@@ -572,28 +637,21 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             os.unlink(tmp_name)
 
 
-def atualizar_manifesto_atual(
-    manifest_path: Path, snapshot_path: Path, stock_out: dict[str, Any]
-) -> None:
-    """Reescreve o manifesto do snapshot corrente para o arquivo recém-gravado.
-
-    Mantém os campos descritivos (fonte, escopo, endpoint) e troca só o que muda a
-    cada sincronização. Sem isso, o hash registrado fica para trás e o teste que
-    confere manifesto x snapshot quebra a cada atualização automática.
-    """
+def _manifesto_atual(manifest_path: Path, stock_out: dict[str, Any]) -> dict[str, Any]:
     atual: dict[str, Any] = {}
     if manifest_path.exists():
         atual = json.loads(manifest_path.read_text(encoding="utf-8"))
+    snapshot = json.dumps(stock_out, ensure_ascii=False, indent=2) + "\n"
     atual.update(
         {
-            "sha256": hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(snapshot.encode("utf-8")).hexdigest(),
             "panel_updated_at_utc": stock_out["panel_updated_at_utc"],
             "synced_at_utc": stock_out["synced_at_utc"],
             "total_records": stock_out["total_records"],
             "distinct_medications": stock_out["distinct_medications"],
         }
     )
-    _atomic_write_json(manifest_path, atual)
+    return atual
 
 
 def sync_infosaude_files(
@@ -605,36 +663,45 @@ def sync_infosaude_files(
     curated_maps_path: Path | None = None,
 ) -> dict[str, Any]:
     """Sincroniza estoque CEAF e (opcionalmente) estabelecimentos para `output_dir`."""
+    # Curadoria pedida e ausente: falha antes de qualquer chamada ao painel. Seguir
+    # sem ela publicaria estabelecimentos sem as coordenadas e endereços curados.
+    if sync_maps and curated_maps_path is not None and not curated_maps_path.is_file():
+        raise FileNotFoundError(
+            f"Curadoria de estabelecimentos não encontrada: {curated_maps_path}. "
+            "Restaure o arquivo curado ou rode sem --curated-maps."
+        )
     collected_at = datetime.now(UTC).isoformat()
     raw_stock = post_powerbi_query(CEAF_RESOURCE_KEY, build_ceaf_query_payload(), timeout=timeout)
     stock_out = parse_ceaf_stock_payload(raw_stock, synced_at_utc=collected_at)
-    stock_path = output_dir / "ceaf_live_stock.json"
-    _atomic_write_json(stock_path, stock_out)
-    if manifest_path is not None:
-        atualizar_manifesto_atual(manifest_path, stock_path, stock_out)
-
-    maps_total: int | None = None
+    maps_target = output_dir / "df_pharmacies_geolocated.json"
+    maps_out: dict[str, Any] | None = None
     if sync_maps:
-        maps_target = output_dir / "df_pharmacies_geolocated.json"
         fonte_curada = curated_maps_path or (maps_target if maps_target.exists() else None)
-        curadoria_existente: dict[str, Any] | None = None
-        if fonte_curada is not None and fonte_curada.exists():
-            curadoria_existente = json.loads(fonte_curada.read_text(encoding="utf-8"))
+        curadoria_existente = (
+            json.loads(fonte_curada.read_text(encoding="utf-8")) if fonte_curada else None
+        )
         raw_estab = post_powerbi_query(
             DOC_MAPS_RESOURCE_KEY, build_establishments_query_payload(), timeout=timeout
         )
         maps_out = parse_establishments_payload(raw_estab, synced_at_utc=collected_at)
         if curadoria_existente is not None:
             maps_out = mesclar_curadoria_estabelecimentos(maps_out, curadoria_existente)
+
+    manifesto = _manifesto_atual(manifest_path, stock_out) if manifest_path is not None else None
+    _atomic_write_json(output_dir / "ceaf_live_stock.json", stock_out)
+    if maps_out is not None:
         _atomic_write_json(maps_target, maps_out)
-        maps_total = int(maps_out["total_establishments"])
+    if manifest_path is not None and manifesto is not None:
+        _atomic_write_json(manifest_path, manifesto)
 
     return {
         "panel_updated_at_utc": stock_out["panel_updated_at_utc"],
         "synced_at_utc": stock_out["synced_at_utc"],
         "stock_records": stock_out["total_records"],
         "distinct_medications": stock_out["distinct_medications"],
-        "total_establishments": maps_total,
+        "total_establishments": int(maps_out["total_establishments"])
+        if maps_out is not None
+        else None,
     }
 
 
@@ -667,7 +734,18 @@ def main() -> int:
             "em outra pasta"
         ),
     )
+    parser.add_argument("--sync-ubs", action="store_true")
+    parser.add_argument(
+        "--ubs-manifest", type=Path, default=Path("data/manifests/ubs_snapshot_current.json")
+    )
     args = parser.parse_args()
+    if args.sync_ubs:
+        from app.ingestion.infosaude_ubs import collect_ubs_snapshot, write_ubs_snapshot
+
+        snapshot = collect_ubs_snapshot()
+        write_ubs_snapshot(args.output_dir, args.ubs_manifest, snapshot)
+        print(json.dumps({k: v for k, v in snapshot.items() if k != "items"}, ensure_ascii=False))
+        return 0
     summary = sync_infosaude_files(
         args.output_dir,
         sync_maps=not args.no_maps,
