@@ -663,6 +663,13 @@ def sync_infosaude_files(
     curated_maps_path: Path | None = None,
 ) -> dict[str, Any]:
     """Sincroniza estoque CEAF e (opcionalmente) estabelecimentos para `output_dir`."""
+    # Curadoria pedida e ausente: falha antes de qualquer chamada ao painel. Seguir
+    # sem ela publicaria estabelecimentos sem as coordenadas e endereços curados.
+    if sync_maps and curated_maps_path is not None and not curated_maps_path.is_file():
+        raise FileNotFoundError(
+            f"Curadoria de estabelecimentos não encontrada: {curated_maps_path}. "
+            "Restaure o arquivo curado ou rode sem --curated-maps."
+        )
     collected_at = datetime.now(UTC).isoformat()
     raw_stock = post_powerbi_query(CEAF_RESOURCE_KEY, build_ceaf_query_payload(), timeout=timeout)
     stock_out = parse_ceaf_stock_payload(raw_stock, synced_at_utc=collected_at)

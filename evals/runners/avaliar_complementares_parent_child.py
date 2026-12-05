@@ -3,6 +3,13 @@
 Top 3 para cada ranking. Um pai acerta se cobrir um ID relevante. Recall é a
 união de filhos relevantes cobertos dividida pelos filhos relevantes do caso.
 MRR e precisão@1 dos pais usam a posição do pai, e não a posição dos filhos.
+
+Orçamento (ADR 0004): 3 pais cobrem todos os filhos das suas seções, então
+devolvem mais texto que 3 filhos. `bm25_filhos_mesmo_orcamento` refaz o BM25 de
+filhos com o mesmo número de filhos que os pais cobriram no caso, e
+`orcamento_filhos` dá o tamanho médio do resultado de cada modo. Ganho de
+`pais_promovidos` sobre `bm25_filhos` só conta como melhora de recuperação se
+também aparecer contra `bm25_filhos_mesmo_orcamento`.
 """
 
 from __future__ import annotations
@@ -67,19 +74,37 @@ def executar_avaliacao_parent_child() -> dict[str, Any]:
             "pais": [{"id": p.evidencia.chunk_id, "child_ids": p.child_ids} for p in pais],
         }
         relevantes = set(caso["relevant_chunk_ids"])
+        cobertos_pais = set().union(*[set(p.child_ids) for p in pais])
+        orcamento = len(cobertos_pais)
+        ids_mesmo_orcamento = (
+            [h.chunk_id for h in retriever.filhos(caso["query"], top_k=orcamento)]
+            if orcamento
+            else []
+        )
+        detalhe["orcamento_filhos"] = {
+            "bm25_filhos": len(ids_filhos),
+            "pais_promovidos": orcamento,
+            "bm25_filhos_mesmo_orcamento": len(ids_mesmo_orcamento),
+        }
         if relevantes:
             detalhe["bm25_filhos"] = _medir([{h} for h in ids_filhos], relevantes)
             detalhe["pais_promovidos"] = _medir([set(p.child_ids) for p in pais], relevantes)
+            detalhe["bm25_filhos_mesmo_orcamento"] = _medir(
+                [{h} for h in ids_mesmo_orcamento], relevantes
+            )
         else:
             detalhe["absteve_filhos"] = not ids_filhos
             detalhe["absteve_pais"] = not pais
         detalhes.append(detalhe)
     agregados = {}
-    for modo in ("bm25_filhos", "pais_promovidos"):
+    for modo in ("bm25_filhos", "pais_promovidos", "bm25_filhos_mesmo_orcamento"):
         positivos = [d[modo] for d in detalhes if modo in d]
         agregados[modo] = {
             nome: round(mean(m[nome] for m in positivos), 4) for nome in positivos[0]
         }
+        agregados[modo]["orcamento_medio_filhos"] = round(
+            mean(d["orcamento_filhos"][modo] for d in detalhes if modo in d), 2
+        )
     return {
         "total_casos": len(casos),
         "positivos": baseline["positivos"],

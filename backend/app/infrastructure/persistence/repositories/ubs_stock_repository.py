@@ -15,12 +15,27 @@ from app.infrastructure.persistence.repositories.pharmacy_stock_repository impor
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
 
+def _casa_palavra(token: str, palavras: frozenset[str]) -> bool:
+    """O termo começa uma palavra do nome ("dipir" -> "dipirona", "500" -> "500mg").
+
+    Antes era "aparece em qualquer lugar do nome": "500" casava com "1500" e "5000".
+    Um número não casa com um número maior que começa igual.
+    """
+    for palavra in palavras:
+        if not palavra.startswith(token):
+            continue
+        resto = palavra[len(token) :]
+        if not (token.isdigit() and resto[:1].isdigit()):
+            return True
+    return False
+
+
 class LocalUbsStockRepository:
     def __init__(self, data_dir: Path | None = None) -> None:
         self.data_dir = data_dir or settings.data_processed_dir
         self._index: dict[str, list[UbsStockRow]] | None = None
         self._date: str | None = None
-        self._names: dict[str, str] = {}
+        self._names: dict[str, frozenset[str]] = {}
 
     def _load(self) -> dict[str, list[UbsStockRow]]:
         if self._index is not None:
@@ -48,7 +63,11 @@ class LocalUbsStockRepository:
         for row in rows:
             index[row.codigo_produto].append(row)
         self._names = {
-            key: " ".join({normalizar_texto_pt(row.medicamento) for row in matches})
+            key: frozenset(
+                palavra
+                for row in matches
+                for palavra in normalizar_texto_pt(row.medicamento).split()
+            )
             for key, matches in index.items()
         }
         self._date = stock["data_extracao"]
@@ -57,12 +76,13 @@ class LocalUbsStockRepository:
 
     def query(self, *, q: str, codigo_produto: str, cnes: str, limite: int) -> UbsStockResponse:
         index = self._load()
-        tokens = normalizar_texto_pt(q).split()
+        # Uma letra solta casaria com quase tudo; equivale a não filtrar pelo nome.
+        tokens = [t for t in normalizar_texto_pt(q).split() if len(t) > 1]
         codes = [codigo_produto] if codigo_produto else sorted(index)
         rows = [
             row
             for code in codes
-            if all(token in self._names.get(code, "") for token in tokens)
+            if all(_casa_palavra(token, self._names.get(code, frozenset())) for token in tokens)
             for row in index.get(code, [])
             if not cnes or row.cnes == cnes
         ]

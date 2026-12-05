@@ -77,12 +77,16 @@ class ResolveCepToUbsUseCase:
 
         local = await self.provider.consultar(cep)
         resultado = self._sugerir(cep, local)
-        if resultado is not None:
+        if resultado is None:
+            return None
+        # Sem resposta dos provedores (timeout/erro), a faixa de CEP é um paliativo:
+        # não fica 24 h no cache, senão a sugestão grossa vence a referência
+        # territorial mesmo depois que os serviços voltam.
+        if not (local is None and resultado.fonte == "faixa_cep"):
             self._cache[chave] = (self.relogio() + self.ttl, resultado)
             while len(self._cache) > self.max_cache:
                 self._cache.popitem(last=False)
-            return resultado.model_copy(deep=True)
-        return None
+        return resultado.model_copy(deep=True)
 
     def _sugerir(self, cep: str, local: LocalizacaoCep | None) -> CepLookupResponse | None:
         if local and local.cnes_referencia:
