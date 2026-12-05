@@ -1,10 +1,10 @@
 {
   "snapshot_path": "data/processed/ceaf_live_stock.json",
-  "sha256": "03abd0b5887dc00aee4852f282e3398853cdb6c14e1516591d6be82278f91dab",
+  "sha256": "52d19fec5cad3c5df3f987eddee5daff3605f9aea105261e9923ebb77ad7c0e8",
   "source_url": "https://info.saude.df.gov.br/saude-do-cidadao/painel-infosaude-farmacias-de-alto-custo/estoque-de-medicamentos/",
   "source_script": "backend/app/ingestion/infosaude_sync.py",
-  "panel_updated_at_utc": "2026-11-25T17:51:59+00:00",
-  "synced_at_utc": "2026-11-25T19:05:59.878064+00:00",
+  "panel_updated_at_utc": "2026-12-04T23:01:36+00:00",
+  "synced_at_utc": "2026-12-05T00:49:07.986174+00:00",
   "total_records": 857,
   "distinct_medications": 294,
   "consumer_endpoint": "GET /api/v1/ceaf-stock",
