@@ -14,9 +14,12 @@ def test_curadoria_ausente_falha_antes_do_painel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     chamadas: list[Any] = []
-    monkeypatch.setattr(
-        infosaude_sync, "post_powerbi_query", lambda *a, **k: chamadas.append(a) or {}
-    )
+
+    def painel_falso(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        chamadas.append(args)
+        return {}
+
+    monkeypatch.setattr(infosaude_sync, "post_powerbi_query", painel_falso)
     ausente = tmp_path / "nao-existe.json"
 
     with pytest.raises(FileNotFoundError, match="Curadoria de estabelecimentos não encontrada"):
