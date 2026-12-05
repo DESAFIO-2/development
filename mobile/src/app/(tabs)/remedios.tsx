@@ -1,22 +1,18 @@
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Platform, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Vazio } from '@/components/layout/form-screen';
 import { Screen } from '@/components/layout/screen';
 import { Icon } from '@/components/ui/icon';
-import { Button, IconButton, LinearGradient, Pill, PulseDot } from '@/components/ui/primitives';
+import { Button, LinearGradient, Pill, PulseDot } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
-import { porHorario, type RegistroDose, type Remedio, situacaoDose, textoMinutos } from '@/state/dados';
+import { porHorario, type Remedio } from '@/state/dados';
 import { accentBorder, shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
-import { dispararAlertaDose } from '@/utils/alarms';
 
 type Filtro = 'all' | 'priority' | 'continuous';
-
-const ESTOQUE_BAIXO = 5;
 
 function Ribbon() {
   return (
@@ -45,104 +41,62 @@ function Metrica({ icon, valor, label, destaque }: { icon: string; valor: number
   );
 }
 
+/**
+ * Cartão enxuto: nome, dose e o "Tomei" (ação do dia a dia). Horário, estoque e
+ * as outras ações ficam no detalhe. Abrir e Tomei são áreas irmãs, não aninhadas,
+ * para o leitor de tela achar o botão.
+ */
 function RemedioCard({
   r,
-  registro,
+  tomadaHoje,
+  onAbrir,
   onTomei,
-  onTestar,
-  onRemover,
 }: {
   r: Remedio;
-  registro?: RegistroDose;
+  tomadaHoje: boolean;
+  onAbrir: () => void;
   onTomei: () => void;
-  onTestar: () => void;
-  onRemover: () => void;
 }) {
-  const s = situacaoDose(r, registro);
-  const tomada = s.situacao === 'tomada';
-  const status =
-    s.situacao === 'tomada'
-      ? `tomada às ${registro?.hora} ✓`
-      : s.situacao === 'adiada'
-        ? 'adiada 15 min'
-        : s.situacao === 'atrasada'
-          ? `atrasada ${textoMinutos(s.minutos)}`
-          : textoMinutos(s.minutos);
-  const corStatus = tomada ? 'text-secondary' : s.situacao === 'atrasada' ? 'text-error' : 'text-on-surface-variant';
-  const estoqueBaixo = r.estoque !== undefined && r.estoque <= ESTOQUE_BAIXO;
-
+  const abrir = `${r.nome}${r.dose ? `, ${r.dose}` : ''}. Toque para ver os detalhes.`;
   return (
     <View
-      className="gap-3 overflow-hidden rounded-xl bg-surface-container-lowest p-4"
+      className="flex-row items-center gap-2 overflow-hidden rounded-xl bg-surface-container-lowest py-3 pl-4 pr-2"
       style={[r.prioridade ? shadow.lg : shadow.sm, accentBorder(r.prioridade ? 0.3 : 0.22)]}>
       {r.prioridade && <Ribbon />}
-      <View className="flex-row items-start justify-between gap-2 pt-1">
-        <View className="flex-1 flex-row items-center gap-3">
-          <View
-            className={`h-12 w-12 items-center justify-center rounded-xl ${r.prioridade ? 'bg-tertiary-container' : 'bg-surface-container-high'}`}>
-            <Icon name="pill" size={24} color={r.prioridade ? 'tertiary-fixed' : 'primary'} />
-          </View>
-          <View className="flex-1">
-            <Pill label={r.prioridade ? 'Alta prioridade' : 'Uso contínuo'} tone={r.prioridade ? 'gold' : 'neutral'} upper />
-            <Txt v="title-md" className="mt-0.5 text-primary">
-              {r.nome}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={abrir}
+        onPress={onAbrir}
+        className="flex-1 flex-row items-center gap-3 py-1 active:opacity-70">
+        <View className="flex-1">
+          <Txt v="title-md" className="text-primary">
+            {r.nome}
+          </Txt>
+          {!!r.dose && (
+            <Txt v="body-md" w="medium" className="text-on-surface-variant">
+              {r.dose}
             </Txt>
-            {(r.dose || r.instrucao) && (
-              <Txt v="body-sm" w="medium" className="text-on-surface-variant">
-                {[r.dose, r.instrucao].filter(Boolean).join(' • ')}
-              </Txt>
-            )}
-          </View>
-        </View>
-        <View className="items-end">
-          <Txt v="label-sm" upper className="text-on-surface-variant">
-            Todo dia
-          </Txt>
-          <Txt v="headline-sm" className="text-primary">
-            {r.horario}
-          </Txt>
-          <Txt v="label-sm" w="medium" className={corStatus}>
-            {status}
-          </Txt>
-        </View>
-      </View>
-
-      {r.estoque !== undefined && (
-        <View className={`flex-row items-center justify-between rounded-lg p-3 ${estoqueBaixo ? 'bg-error-container/40' : 'bg-surface-container-low'}`}>
-          <View className="flex-1 flex-row items-center gap-2">
-            <Icon name={estoqueBaixo ? 'warning' : 'inventory_2'} size={18} color={estoqueBaixo ? 'error' : 'secondary'} />
-            <Txt v="body-sm" className="text-on-surface">
-              {r.estoque === 0 ? 'Acabou em casa' : `Restam ${r.estoque} em casa`}
-            </Txt>
-          </View>
-          {estoqueBaixo && (
-            <Pressable onPress={() => router.navigate('/farmacias')} hitSlop={8}>
-              <Txt v="label-sm" className="text-primary underline">
-                Onde retirar
-              </Txt>
-            </Pressable>
           )}
         </View>
-      )}
-
-      <View className="flex-row items-center gap-2">
-        <Button
-          label={tomada ? 'Registrado!' : 'Tomei agora'}
-          icon={tomada ? 'verified' : 'done_all'}
-          variant="success"
-          className="flex-1"
-          disabled={tomada}
-          onPress={onTomei}
-        />
-        <IconButton icon="notifications_active" label={`Testar alarme de ${r.nome}`} size={44} className="bg-surface-container-high" onPress={onTestar} />
-        <IconButton icon="delete_outline" label={`Remover ${r.nome}`} size={44} color="error" className="bg-surface-container-high" onPress={onRemover} />
-      </View>
+      </Pressable>
+      <Button
+        label={tomadaHoje ? 'Tomado' : 'Tomei'}
+        icon={tomadaHoje ? 'verified' : 'done_all'}
+        variant="success"
+        size="sm"
+        disabled={tomadaHoje}
+        accessibilityLabel={tomadaHoje ? `${r.nome} já tomado hoje` : `Registrar que tomei ${r.nome} agora`}
+        onPress={onTomei}
+      />
+      <Pressable accessibilityRole="button" accessibilityLabel={abrir} onPress={onAbrir} hitSlop={8} className="p-1 active:opacity-70">
+        <Icon name="chevron_right" size={24} color="on-surface-variant" />
+      </Pressable>
     </View>
   );
 }
 
 export default function Remedios() {
-  const { remedios, doses, carregado, lembretesAtivos, registrarDose, removerRemedio, toast } = useApp();
+  const { remedios, doses, carregado, registrarDose } = useApp();
   const [filtro, setFiltro] = useState<Filtro>('all');
 
   const lista = porHorario(remedios).filter(
@@ -159,28 +113,6 @@ export default function Remedios() {
     { id: 'priority', label: `Alta prioridade (${qtd.prioridade})` },
     { id: 'continuous', label: `Uso contínuo (${qtd.todos - qtd.prioridade})` },
   ];
-
-  async function testarAlarme(r: Remedio) {
-    if (!lembretesAtivos) {
-      toast('Lembretes estão desativados em Perfil. Ative-os lá para receber notificações.', 'notifications_off');
-      return;
-    }
-    if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    const ok = await dispararAlertaDose({ id: r.id, nome: r.nome, dose: r.dose, horario: r.horario }, 5);
-    toast(
-      ok
-        ? `Alarme de teste de ${r.nome} chega em 5 segundos (celular e pulseira).`
-        : 'Não foi possível agendar. Verifique se as notificações estão permitidas.',
-      ok ? 'volume_up' : 'notifications_off',
-    );
-  }
-
-  function confirmarRemocao(r: Remedio) {
-    Alert.alert(`Remover ${r.nome}?`, 'O alarme diário dele também para de tocar.', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Remover', style: 'destructive', onPress: () => removerRemedio(r.id) },
-    ]);
-  }
 
   return (
     <Screen>
@@ -254,10 +186,9 @@ export default function Remedios() {
               <RemedioCard
                 key={r.id}
                 r={r}
-                registro={doses[r.id]}
+                tomadaHoje={doses[r.id]?.estado === 'tomada'}
+                onAbrir={() => router.push({ pathname: '/remedio/[id]', params: { id: r.id } })}
                 onTomei={() => registrarDose(r.id)}
-                onTestar={() => testarAlarme(r)}
-                onRemover={() => confirmarRemocao(r)}
               />
             ))}
             {lista.length === 0 && (
