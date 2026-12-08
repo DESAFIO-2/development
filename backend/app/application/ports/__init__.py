@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.domain.guidance import CitizenGuidanceCard
 from app.domain.prescription import PrescriptionAuditRequest
+
+AgencyPolarity = Literal["informational_lookup", "patient_specific_action", "emergency"]
+EmergencyCategory = Literal["EMERGENCIA_SAMU", "EMERGENCIA_INTOXICACAO", "EMERGENCIA_CVV"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +21,8 @@ class ClinicalCheckDTO:
     motivo: str
     alerta_emergencia: bool
     mensagem_acolhedora: str
+    polaridade: AgencyPolarity = "informational_lookup"
+    categoria_emergencia: EmergencyCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -278,6 +283,8 @@ def adaptador_usa_terceiro_externo(adaptador: object | None) -> bool:
 
 
 __all__ = [
+    "AgencyPolarity",
+    "EmergencyCategory",
     "ClinicalCheckDTO",
     "PIIMaskingDTO",
     "RetrievalHitDTO",

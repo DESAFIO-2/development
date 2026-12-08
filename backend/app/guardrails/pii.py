@@ -12,8 +12,85 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Literal
 
 from app.application.ports import PIIMaskingDTO
+
+CnsTipo = Literal["definitivo", "provisorio"]
+
+_CID10_CODE_RE = re.compile(r"^[A-Z]\d{2}(?:\.\d{1,2})?$")
+_CID10_TEXT_RE = re.compile(r"(?i)\bCID(?:-?10)?[:\s#-]*([A-Z]\d{2}(?:\.\d{1,2})?)\b")
+
+
+def validar_cpf_mod11(valor: str) -> bool:
+    """Valida CPF pelos dígitos verificadores oficiais (Módulo 11)."""
+    digitos = re.sub(r"\D", "", valor)
+    if len(digitos) != 11 or len(set(digitos)) == 1:
+        return False
+    soma1 = sum(int(d) * peso for d, peso in zip(digitos[:9], range(10, 1, -1), strict=True))
+    resto1 = (soma1 * 10) % 11
+    dv1 = 0 if resto1 == 10 else resto1
+    if int(digitos[9]) != dv1:
+        return False
+    soma2 = sum(int(d) * peso for d, peso in zip(digitos[:10], range(11, 1, -1), strict=True))
+    resto2 = (soma2 * 10) % 11
+    dv2 = 0 if resto2 == 10 else resto2
+    return int(digitos[10]) == dv2
+
+
+def classificar_cns(valor: str) -> CnsTipo | None:
+    """Valida CNS (Módulo 11) distinguindo definitivo ([1-2]..00[0-1]d) de provisório ([7-9]..)."""
+    digitos = re.sub(r"\D", "", valor)
+    if len(digitos) != 15:
+        return None
+    primeiro = digitos[0]
+    if primeiro in {"1", "2"}:
+        pis = digitos[:11]
+        soma = sum(int(d) * peso for d, peso in zip(pis, range(15, 4, -1), strict=True))
+        resto = soma % 11
+        dv = 0 if resto == 0 else 11 - resto
+        if dv == 10:
+            soma_ajustada = soma + 2
+            resto_ajustado = soma_ajustada % 11
+            dv_ajustado = 0 if resto_ajustado == 0 else 11 - resto_ajustado
+            esperado = f"{pis}001{dv_ajustado}"
+        else:
+            esperado = f"{pis}000{dv}"
+        return "definitivo" if digitos == esperado else None
+    if primeiro in {"7", "8", "9"}:
+        soma = sum(int(d) * peso for d, peso in zip(digitos, range(15, 0, -1), strict=True))
+        return "provisorio" if soma % 11 == 0 else None
+    return None
+
+
+def validar_cns_mod11(valor: str) -> bool:
+    """Retorna True se o Cartão Nacional de Saúde (definitivo ou provisório) passar no Mod-11."""
+    return classificar_cns(valor) is not None
+
+
+def validar_cid10(codigo: str) -> bool:
+    """Valida formato e capítulo oficial CID-10 DATASUS/OMS (A00–T99, V00–Z99 e U04–U99)."""
+    norm = codigo.strip().upper()
+    if not _CID10_CODE_RE.fullmatch(norm):
+        return False
+    letra = norm[0]
+    numero = int(norm[1:3])
+    if letra == "U":
+        return numero >= 4
+    return True
+
+
+def extrair_cids_para_roteamento_local(texto: str) -> tuple[str, ...]:
+    """Extrai CIDs-10 válidos para roteamento local em memória (nunca logar ou exportar)."""
+    encontrados: list[str] = []
+    vistos: set[str] = set()
+    for match in _CID10_TEXT_RE.finditer(texto):
+        codigo = match.group(1).upper()
+        if validar_cid10(codigo) and codigo not in vistos:
+            vistos.add(codigo)
+            encontrados.append(codigo)
+    return tuple(encontrados)
+
 
 _TERMOS_NAO_PESSOA: frozenset[str] = frozenset(
     {
@@ -68,15 +145,15 @@ class PIIMasker:
         r"(?i)\b(?:RG|identidade|carteira\s+de\s+identidade|registro\s+geral)"
         r"\s*(?:n[º°o.]\s*)?[:#-]?\s*\d{1,2}\.?\d{3}\.?\d{3}(?:-?[\dX])?\b"
     )
-    # Só data PERTO de "nascimento": a data de emissão da receita é usada no cálculo
-    # de validade e não pode ser mascarada.
+    # Só data PERTO de "nascimento": data de emissão da receita e durações administrativas
+    # ("validade de 180 dias", "há 3 dias") não podem ser mascaradas.
     _NASCIMENTO_PATTERN = re.compile(
         r"(?i)\b(?P<rotulo>(?:data\s+de\s+)?nascimento|nascid[oa]\s+em|nasci\s+em|nasc\.?|dn)"
         r"(?P<sep>\s*[:\-]?\s*)"
         r"(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4})"
     )
     _CRM_PATTERN = re.compile(r"(?i)\bCRM(?:[-/\s]*[A-Z]{2})?[:\s#-]*\d{4,7}\b")
-    _CID10_PATTERN = re.compile(r"(?i)\bCID(?:-?10)?[:\s#-]*[A-TV-Z]\d{2}(?:\.\d{1,2})?\b")
+    _CID10_PATTERN = _CID10_TEXT_RE
     _CEP_PATTERN = re.compile(r"(?i)(?:\bCEP[:\s#-]*)?\b\d{2}\.?\d{3}-\d{3}\b")
     _ADDRESS_PATTERN = re.compile(
         r"(?i)\b(?:endere[cç]o\s*:\s*[^\n;]{4,80}"
@@ -142,8 +219,19 @@ class PIIMasker:
         cont[0] += 1
         return f"{prefixo_bruto}[PACIENTE_DESIDENTIFICADO_LGPD]"
 
+    def _substituir_cid10(
+        self, match: re.Match[str], mapa_tokens: dict[str, str], cont: list[int]
+    ) -> str:
+        codigo = match.group(1).upper()
+        token = mapa_tokens.get(codigo)
+        if token is None:
+            token = f"[CID_{len(mapa_tokens) + 1}]"
+            mapa_tokens[codigo] = token
+        cont[0] += 1
+        return token
+
     def mascarar(self, texto: str) -> PIIMaskingDTO:
-        """Sanitiza PII no texto informado."""
+        """Sanitiza PII fail-closed (CPF/CNS sempre mascarados; Mod-11 apenas para validação)."""
         sanitizado = texto
         tipos_detectados: list[str] = []
         total = 0
@@ -172,12 +260,20 @@ class PIIMasker:
             total += count
             tipos_detectados.append("DATA_NASCIMENTO")
 
+        cid_count = [0]
+        cid_tokens: dict[str, str] = {}
+        sanitizado = self._CID10_PATTERN.sub(
+            lambda m: self._substituir_cid10(m, cid_tokens, cid_count), sanitizado
+        )
+        if cid_count[0] > 0:
+            total += cid_count[0]
+            tipos_detectados.append("CID10")
+
         padroes: tuple[tuple[re.Pattern[str], str, str], ...] = (
             (self._CNS_PATTERN, "[CNS_MASCARADO_LGPD]", "CNS_CARTAO_SUS"),
             (self._CPF_PATTERN, "[CPF_MASCARADO_LGPD]", "CPF"),
             (self._RG_PATTERN, "[RG_MASCARADO_LGPD]", "RG"),
             (self._CRM_PATTERN, "[CRM_MASCARADO_LGPD]", "CRM"),
-            (self._CID10_PATTERN, "[CID_MASCARADO_LGPD]", "CID10"),
             (self._CEP_PATTERN, "[CEP_MASCARADO_LGPD]", "CEP"),
             (self._ADDRESS_PATTERN, "[ENDERECO_MASCARADO_LGPD]", "ADDRESS"),
             (self._EMAIL_PATTERN, "[EMAIL_MASCARADO_LGPD]", "EMAIL"),
