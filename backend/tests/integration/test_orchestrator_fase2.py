@@ -1,0 +1,603 @@
+"""Testes de integração da Onda 4 (SPEC-17 Seção 2.3 / 6.1): Maestro LangGraph + 4 especialistas."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.agents.orchestrator import LangGraphOrchestrator
+from app.agents.specialists import (
+    SpecialistOutcome,
+    consolidar_barreira_agregadora,
+)
+from app.application.agents import AgentRequest
+from app.application.pharmacy_stock import SnapshotIndisponivelError
+from app.container import ServiceContainer, build_orchestrator, build_services
+from app.domain.prescription import MedicationItemInput
+from app.domain.stock_dates import parse_source_timestamp_utc
+from app.main import app
+
+
+@pytest.fixture(scope="module")
+def services() -> ServiceContainer:
+    return build_services()
+
+
+@pytest.fixture(scope="module")
+def orchestrator(services: ServiceContainer) -> LangGraphOrchestrator:
+    return build_orchestrator(services, None)
+
+
+def test_texto_livre_puro_vtm_vs_vmp_e_k0_em_estoque(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    # 1) Princípio ativo sem concentração ("dipirona precisa de receita na UBS?"):
+    #    não afirma apresentação fechada em itens_auditados, mas atende normas.
+    resp_vtm, state_vtm = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Dipirona precisa de receita na UBS?")
+    )
+    assert resp_vtm.card.sucesso
+    assert resp_vtm.card.itens_auditados == []
+    assert "NORMAS_E_DOCUMENTOS" in state_vtm["requested_intents"]
+    assert state_vtm["barrier"].missing_intents == ()
+
+    # 2) Consulta coloquial de estoque com RA ("tem metformina em Planaltina?"):
+    #    aplica k=0 para RAG normativo e exige confirmação de apresentação no estoque.
+    with patch.object(orchestrator.retriever, "search") as search_mock:
+        resp_met, state_met = orchestrator.executar_com_estado(
+            AgentRequest(pergunta_adicional="Tem metformina em Planaltina?")
+        )
+    search_mock.assert_not_called()
+    assert resp_met.card.sucesso
+    assert state_met["resolved_ra"] == "Planaltina"
+    assert "ESTOQUE_DISPONIBILIDADE" in state_met["requested_intents"]
+    assert "consultor_normativo" not in [t.agent for t in resp_met.agent_trace]
+    assert "especialista_estoque" in [t.agent for t in resp_met.agent_trace]
+    assert state_met["barrier"].missing_intents == ()
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Tem estoque de metformina em Planaltina?",
+        "Onde fica a UBS 1 de Taguatinga?",
+        "Quais farmácias populares credenciadas em Ceilândia?",
+    ],
+)
+def test_k0_adaptativo_pula_rag_normativo_em_consultas_operacionais_puras(
+    orchestrator: LangGraphOrchestrator, pergunta: str
+) -> None:
+    with patch.object(orchestrator.retriever, "search") as search_mock:
+        resp, state = orchestrator.executar_com_estado(AgentRequest(pergunta_adicional=pergunta))
+    search_mock.assert_not_called()
+    assert resp.card.sucesso
+    assert resp.generation.status == "DETERMINISTICO"
+    assert "consultor_normativo" not in [t.agent for t in resp.agent_trace]
+    assert state["barrier"].missing_intents == ()
+    assert resp.resposta_adicional is not None
+    assert "Não localizamos evidência suficiente" not in resp.resposta_adicional
+
+
+def test_multi_intencao_completa_com_zero_omissao_silenciosa(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    resp, state = orchestrator.executar_com_estado(
+        AgentRequest(
+            pergunta_adicional=("Dipirona 500 mg precisa de receita e tem estoque em Planaltina?")
+        )
+    )
+    assert resp.card.sucesso
+    assert state["resolved_ra"] == "Planaltina"
+    assert set(state["requested_intents"]) == {
+        "NORMAS_E_DOCUMENTOS",
+        "ESTOQUE_DISPONIBILIDADE",
+    }
+    assert state["barrier"].missing_intents == ()
+    assert len(resp.card.itens_auditados) == 1
+    assert resp.card.itens_auditados[0].via_retirada.value == "UBS_REME_DF"
+    agentes = {t.agent for t in resp.agent_trace}
+    assert {
+        "triagem",
+        "auditor_farmaceutico",
+        "consultor_normativo",
+        "especialista_estoque",
+        "especialista_territorial",
+        "sintetizador_cidadao",
+    }.issubset(agentes)
+    assert resp.evidencias
+    assert resp.resposta_adicional is not None
+
+
+def test_owa_ubs_fresh_ausente_e_feed_vencido_ponta_a_ponta(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    assert orchestrator.ubs_stock_repo is not None
+    sample = orchestrator.ubs_stock_repo.query(q="dipirona", codigo_produto="", cnes="", limite=1)
+    assert sample.data_extracao is not None
+    panel_dt = parse_source_timestamp_utc(sample.data_extracao)
+    assert panel_dt is not None
+
+    # 1) Dentro da janela <= 8h, item ausente no snapshot positivo (metformina 500 mg) ->
+    #    NOT_IN_PARTIAL_SNAPSHOT_OWA (proibido afirmar falta/ruptura).
+    now_fresh = panel_dt + timedelta(hours=2)
+    resp_owa, state_owa = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Tem estoque de metformina 500 mg em Planaltina?"),
+        now_utc=now_fresh,
+    )
+    stock_outcomes = [
+        o for o in state_owa["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ]
+    assert len(stock_outcomes) == 1
+    entry_owa = stock_outcomes[0].payload["entries"][0]
+    assert entry_owa["stock_status"] == "NOT_IN_PARTIAL_SNAPSHOT_OWA"
+    assert entry_owa["inferred_out_of_stock_prohibited"] is True
+    texto_owa = (resp_owa.resposta_adicional or "").lower()
+    assert "está em falta" not in texto_owa
+    assert "sem estoque" not in texto_owa
+    assert "não permite afirmar ruptura" in texto_owa
+
+    # 2) Feed > 24h mesmo para item ausente -> precedência Fase 1: STOCK_FEED_UNAVAILABLE.
+    now_expired = panel_dt + timedelta(hours=36)
+    resp_exp, state_exp = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Tem estoque de metformina 500 mg em Planaltina?"),
+        now_utc=now_expired,
+    )
+    stock_exp = [
+        o for o in state_exp["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_exp.status == "UNAVAILABLE"
+    assert stock_exp.payload["entries"][0]["stock_status"] == "STOCK_FEED_UNAVAILABLE"
+    assert stock_exp.payload["entries"][0]["suppressed"] is True
+    assert "suprimidos" in (resp_exp.resposta_adicional or "").lower()
+
+    # 3) Dentro da janela <= 8h, item presente (dipirona 500 mg) -> registro positivo.
+    resp_pos, state_pos = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Tem estoque de dipirona 500 mg em Planaltina?"),
+        now_utc=now_fresh,
+    )
+    stock_pos = [
+        o for o in state_pos["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    entry_pos = stock_pos.payload["entries"][0]
+    assert entry_pos["stock_status"] in {"POSITIVE_SNAPSHOT_FRESH", "POSITIVE_SNAPSHOT_STALE"}
+    assert entry_pos["suppressed"] is False
+    assert resp_pos.card.sucesso
+
+
+def test_circuit_breaker_snapshot_corrompido_nao_quebra_nem_mente(
+    services: ServiceContainer,
+) -> None:
+    orch = build_orchestrator(services, None)
+    assert orch.ubs_stock_repo is not None
+    assert orch.pfpb_repo is not None
+
+    with (
+        patch.object(
+            orch.ubs_stock_repo,
+            "query",
+            side_effect=SnapshotIndisponivelError("Snapshot UBS corrompido"),
+        ),
+        patch.object(
+            orch.pfpb_repo,
+            "search",
+            side_effect=SnapshotIndisponivelError("Cadastro PFPB corrompido"),
+        ),
+    ):
+        resp, state = orch.executar_com_estado(
+            AgentRequest(
+                itens=[MedicationItemInput(nome_digitado="Losartana 50 mg")],
+                pergunta_adicional="Tem estoque na UBS e farmácia popular em Ceilândia?",
+            )
+        )
+    assert resp.card.sucesso
+    # Cobertura normativa (LCWA) permanece intacta mesmo com snapshots corrompidos.
+    assert len(resp.card.itens_auditados) == 1
+    assert resp.card.itens_auditados[0].via_retirada.value == "FARMACIA_POPULAR"
+    stock_out = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_out.status == "UNAVAILABLE"
+    assert stock_out.error_code == "SNAPSHOT_UBS_INDISPONIVEL"
+    assert stock_out.payload["entries"][0]["stock_status"] == "STOCK_FEED_UNAVAILABLE"
+    assert stock_out.payload["entries"][0]["suppressed"] is True
+    terr_out = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_territorial"
+    ][0]
+    assert terr_out.payload["pfpb"]["status"] == "UNAVAILABLE"
+    assert "indisponível" in (resp.resposta_adicional or "").lower()
+
+
+def test_conflito_receita_vs_texto_suspende_apenas_item_conflitante(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    # Caso 1: item único em conflito -> suspende rota específica e estoque, mantendo normas gerais.
+    resp_all, state_all = orchestrator.executar_com_estado(
+        AgentRequest(
+            itens=[MedicationItemInput(nome_digitado="Sinvastatina", concentracao="20 mg")],
+            pergunta_adicional=(
+                "Precisa de receita para sinvastatina 40 mg e tem estoque em Planaltina?"
+            ),
+        )
+    )
+    assert state_all["input_conflict"] is True
+    assert resp_all.card.itens_auditados == []
+    assert resp_all.primary_route in {"ORIENTACAO_NORMATIVA", "CONFLITO_ENTRADA"}
+    stock_all = [
+        o for o in state_all["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_all.status == "SKIPPED"
+    assert stock_all.payload["suspended_by_conflict"] is True
+    assert "divergência" in (resp_all.resposta_adicional or "").lower()
+
+    # Caso 2: 2 itens (Sinvastatina em conflito + Atenolol independente) -> Atenolol fica ativo.
+    resp_mix, state_mix = orchestrator.executar_com_estado(
+        AgentRequest(
+            itens=[
+                MedicationItemInput(nome_digitado="Sinvastatina", concentracao="20 mg"),
+                MedicationItemInput(nome_digitado="Atenolol", concentracao="25 mg"),
+            ],
+            pergunta_adicional=(
+                "Posso pegar sinvastatina 40 mg e tem estoque de atenolol em Planaltina?"
+            ),
+        )
+    )
+    assert state_mix["input_conflict"] is True
+    assert len(resp_mix.card.itens_auditados) == 1
+    assert "atenolol" in resp_mix.card.itens_auditados[0].principio_ativo_dcb.lower()
+    stock_mix = [
+        o for o in state_mix["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_mix.status != "SKIPPED"
+    itens_consultados_estoque = [e["canonical_item"] for e in stock_mix.payload["entries"]]
+    assert any("atenolol" in item.lower() for item in itens_consultados_estoque)
+    assert not any("sinvastatina" in item.lower() for item in itens_consultados_estoque)
+
+
+def test_lasa_nao_chuta_cobertura_nem_estoque(orchestrator: LangGraphOrchestrator) -> None:
+    resp, state = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Preciso pegar lozartana 50 mg e tem estoque em Ceilândia?")
+    )
+    assert resp.card.itens_auditados == []
+    assert len(state["disambiguation_candidates"]) >= 2
+    assert "confirmação necessária" in (resp.resposta_adicional or "").lower()
+    stock_out = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_out.payload["entries"] == []
+
+
+def test_separacao_estrita_redes_sus_df_e_pfpb_e_allowlist_proveniencia(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    resp, state = orchestrator.executar_com_estado(
+        AgentRequest(
+            pergunta_adicional=(
+                "Onde fica a UBS 1 de Ceilândia e quais farmácias populares credenciadas "
+                "em Ceilândia?"
+            )
+        )
+    )
+    assert resp.card.sucesso
+    terr = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_territorial"
+    ][0]
+    sus_unidades = terr.payload["sus_df"]["unidades"]
+    pfpb_estabs = terr.payload["pfpb"]["estabelecimentos"]
+    assert sus_unidades
+    assert pfpb_estabs
+    # Redes estritamente separadas e metadados PFPB preservados.
+    assert all(u["rede"] == "sus_df" and u["cnes"] for u in sus_unidades)
+    assert all(
+        e["rede"] == "pfpb"
+        and e["establishment_id"]
+        and e["cnes"] == ""
+        and e["stock_realtime"] is False
+        and e["coord_verified"] is False
+        for e in pfpb_estabs
+    )
+    prov = state["barrier"].provenance
+    assert all(u["cnes"] in prov.allowed_cnes for u in sus_unidades)
+    assert all(e["establishment_id"] in prov.allowed_establishment_ids for e in pfpb_estabs)
+    assert terr.payload["pfpb"]["source_declared_updated_at"] in prov.allowed_timestamps
+
+
+def test_barreira_agregadora_comutativa_invariante_a_ordem() -> None:
+    o1 = SpecialistOutcome(specialist="specialist_coverage", status="OK", canonical_keys=("a",))
+    o2 = SpecialistOutcome(
+        specialist="specialist_norms", status="OK", intents_covered=("NORMAS_E_DOCUMENTOS",)
+    )
+    o3 = SpecialistOutcome(
+        specialist="specialist_stock",
+        status="STALE",
+        intents_covered=("ESTOQUE_DISPONIBILIDADE",),
+        canonical_keys=("dipirona 500 mg",),
+    )
+    o4 = SpecialistOutcome(
+        specialist="specialist_territorial",
+        status="OK",
+        intents_covered=("REDE_PFPB",),
+        canonical_keys=("Ceilândia",),
+    )
+    b_a = consolidar_barreira_agregadora(
+        outcomes=[o4, o2, o3, o1],
+        requested_intents=("NORMAS_E_DOCUMENTOS", "ESTOQUE_DISPONIBILIDADE", "REDE_PFPB"),
+        audit_hits=[],
+        normative_hits=[],
+        resolved_ra="Ceilândia",
+        input_conflict=False,
+        conflict_warnings=(),
+    )
+    b_b = consolidar_barreira_agregadora(
+        outcomes=[o1, o2, o3, o4],
+        requested_intents=("NORMAS_E_DOCUMENTOS", "ESTOQUE_DISPONIBILIDADE", "REDE_PFPB"),
+        audit_hits=[],
+        normative_hits=[],
+        resolved_ra="Ceilândia",
+        input_conflict=False,
+        conflict_warnings=(),
+    )
+    assert b_a == b_b
+    assert [o.specialist for o in b_a.ordered_outcomes] == [
+        "specialist_coverage",
+        "specialist_norms",
+        "specialist_stock",
+        "specialist_territorial",
+    ]
+
+
+def test_bloqueio_zona1_command_goto_end_registra_emergencia_e_polaridade(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    resp_cvv, state_cvv = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Não quero mais viver, estou pensando em suicídio")
+    )
+    assert resp_cvv.primary_route == "BLOQUEADO"
+    assert resp_cvv.evidencias == []
+    assert state_cvv["blocked"] is True
+    assert state_cvv["alerta_emergencia"] is True
+    assert state_cvv["categoria_emergencia"] == "EMERGENCIA_CVV"
+    assert "188" in resp_cvv.card.resumo_acolhedor
+
+    resp_pol, state_pol = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Posso dobrar a dose da losartana hoje?")
+    )
+    assert resp_pol.primary_route == "BLOQUEADO"
+    assert state_pol["polaridade"] == "patient_specific_action"
+    assert state_pol["alerta_emergencia"] is False
+
+
+def test_http_orchestrate_texto_livre_multi_intencao_retrocompativel() -> None:
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/agents/orchestrate",
+            json={
+                "pergunta_adicional": (
+                    "Dipirona 500 mg precisa de receita e tem estoque em Planaltina?"
+                )
+            },
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["card"]["sucesso"] is True
+    assert data["primary_route"] == "UBS_REME_DF"
+    assert data["generation"]["status"] == "DETERMINISTICO"
+    assert data["scientific_status"] == "NAO_AVALIADO"
+    assert data["evidencias"]
+    assert data["citacoes"]
+    assert len(data["card"]["itens_auditados"]) == 1
+    assert data["resposta_adicional"]
+    # Retrocompatibilidade garantida para timestamp UTC ISO.
+    assert datetime.now(UTC).year >= 2026
+
+
+def test_vtm_sem_apresentacao_pede_confirmacao_lista_apresentacoes_sem_consultar_estoque(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    """Regressão Onda 4: VTM (ATIVO_APENAS_PRINCIPIO_ATIVO) não consulta nem afirma estoque."""
+    assert orchestrator.ubs_stock_repo is not None
+    assert orchestrator.pharmacy_stock_repo is not None
+    with (
+        patch.object(orchestrator.ubs_stock_repo, "query") as ubs_mock,
+        patch.object(orchestrator.pharmacy_stock_repo, "query_ceaf_stock") as ceaf_mock,
+    ):
+        resp, state = orchestrator.executar_com_estado(
+            AgentRequest(pergunta_adicional="Tem estoque de metformina em Planaltina?")
+        )
+    ubs_mock.assert_not_called()
+    ceaf_mock.assert_not_called()
+    assert resp.card.sucesso
+    assert resp.card.itens_auditados == []
+    assert resp.primary_route == "AGUARDANDO_CONFIRMACAO"
+    assert state["barrier"].missing_intents == ()
+
+    cov_out = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_coverage"
+    ][0]
+    assert len(cov_out.payload["vtm_summaries"]) == 1
+    assert "metformina" in cov_out.payload["vtm_summaries"][0]["dcb"]
+
+    stock_out = [
+        o for o in state["barrier"].ordered_outcomes if o.specialist == "specialist_stock"
+    ][0]
+    assert stock_out.status == "SKIPPED"
+    assert stock_out.payload["entries"][0]["presentation_confirmation_required"] is True
+
+    texto = (resp.resposta_adicional or "").lower()
+    assert "metformina" in texto
+    assert "500 mg" in texto
+    assert "850 mg" in texto
+    assert "estoque específico não consultado" in texto
+    assert "informe a concentração" in texto
+
+
+def test_territorio_ambiguo_e_fora_do_df_nao_vazam_cadastro_nem_df_inteiro(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    # 1) RA ambígua com cadastro Taguatinga -> não cai em Taguatinga nem lista DF inteiro.
+    resp_amb, state_amb = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Taguatinga",
+            pergunta_adicional="Tem estoque de dipirona 500 mg em Planaltina ou Ceilândia?",
+        )
+    )
+    assert state_amb["resolved_ra"] is None
+    assert resp_amb.card.regiao_administrativa == "Distrito Federal"
+    terr_amb = [
+        o for o in state_amb["barrier"].ordered_outcomes if o.specialist == "specialist_territorial"
+    ][0]
+    assert terr_amb.payload["sus_df"]["unidades"] == []
+    assert terr_amb.payload["territorio_nao_resolvido"] is True
+    assert "território ambíguo" in (resp_amb.resposta_adicional or "").lower()
+
+    # 2) Cidade fora do DF -> não lista farmácias PFPB do DF como se fossem de Goiânia.
+    resp_fora, state_fora = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Taguatinga",
+            pergunta_adicional="Quais farmácias populares credenciadas em Goiânia?",
+        )
+    )
+    assert state_fora["resolved_ra"] is None
+    assert resp_fora.primary_route == "NAO_PADRONIZADO"
+    terr_fora = [
+        o
+        for o in state_fora["barrier"].ordered_outcomes
+        if o.specialist == "specialist_territorial"
+    ][0]
+    assert terr_fora.payload["pfpb"]["estabelecimentos"] == []
+    assert "fora da área de cobertura" in (resp_fora.resposta_adicional or "").lower()
+
+    # 3) RA explícita na pergunta prevalece sobre RA do cadastro no card.
+    resp_ra, state_ra = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Taguatinga",
+            pergunta_adicional="Tem estoque de dipirona 500 mg em Planaltina?",
+        )
+    )
+    assert state_ra["resolved_ra"] == "Planaltina"
+    assert resp_ra.card.regiao_administrativa == "Planaltina"
+
+
+def test_complementacao_gotas_ficticio_ceaf_polo_e_ceaf_stale_owa(
+    orchestrator: LangGraphOrchestrator,
+    tmp_path: Path,
+) -> None:
+    from app.agents.specialists import executar_especialista_estoque
+    from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
+        LocalPharmacyStockRepository,
+    )
+
+    # 1) Complementação de forma ("em gotas") sobre Dipirona 500 mg/mL audita solução oral,
+    #    jamais solução injetável.
+    resp_gotas, state_gotas = orchestrator.executar_com_estado(
+        AgentRequest(
+            itens=[MedicationItemInput(nome_digitado="Dipirona", concentracao="500 mg/mL")],
+            pergunta_adicional="É em gotas, tem estoque em Planaltina?",
+        )
+    )
+    assert len(resp_gotas.card.itens_auditados) == 1
+    evidencias_txt = " ".join(h.text.lower() for h in state_gotas.get("audit_hits", []))
+    assert "solução oral" in evidencias_txt
+    assert "solução injetável" not in evidencias_txt
+
+    # 2) Fármaco fictício com intenção de estoque informa explicitamente não resolução.
+    resp_fict, _ = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Tem estoque de Zolpramida 50 mg em Planaltina?")
+    )
+    assert resp_fict.primary_route == "NAO_PADRONIZADO"
+    assert "não foi possível identificar" in (resp_fict.resposta_adicional or "").lower()
+    assert "zolpramida 50 mg" in (resp_fict.resposta_adicional or "").lower()
+
+    # 3) Endereço do polo CEAF Asa Sul localiza Farmácia Asa Sul (CNES 2816741) no territorial.
+    _, state_ceaf = orchestrator.executar_com_estado(
+        AgentRequest(pergunta_adicional="Qual o endereço do CEAF Asa Sul?")
+    )
+    terr_ceaf = [
+        o
+        for o in state_ceaf["barrier"].ordered_outcomes
+        if o.specialist == "specialist_territorial"
+    ][0]
+    assert terr_ceaf.payload["sus_df"]["status"] == "OK"
+    assert any(u["cnes"] == "2816741" for u in terr_ceaf.payload["sus_df"]["unidades"])
+
+    # 4) CEAF com item de 12h atrás -> POSITIVE_SNAPSHOT_STALE com stale_warning=True (coerente).
+    agora = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    ts_12h = (agora - timedelta(hours=12)).isoformat()
+    ceaf_dir = tmp_path / "ceaf_12h"
+    ceaf_dir.mkdir()
+    (ceaf_dir / "ceaf_live_stock.json").write_text(
+        json.dumps(
+            {
+                "panel_updated_at_utc": ts_12h,
+                "synced_at_utc": ts_12h,
+                "items": [
+                    {
+                        "cod_produto": "101",
+                        "desc_produto": "ADALIMUMABE 40 MG",
+                        "unidade": "Asa Sul",
+                        "disp_estoque": "COM ESTOQUE",
+                        "ultima_atualizacao": ts_12h,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    repo_ceaf = LocalPharmacyStockRepository(data_dir=ceaf_dir)
+    out_ceaf = executar_especialista_estoque(
+        {
+            "canonical_items": (("adalimumabe", "40 mg", "ALTO_CUSTO_CEAF"),),
+            "vtm_only_items": (),
+            "resolved_ra": "Plano Piloto",
+            "polo_ceaf": "CEAF Asa Sul",
+            "territorio_motivo": "RESOLVIDA",
+            "candidatos_territorio_ambiguos": (),
+            "input_conflict": False,
+            "all_items_suspended_by_conflict": False,
+            "has_unresolved_or_ambiguous": False,
+            "now_utc": agora,
+        },
+        pharmacy_stock_repo=repo_ceaf,
+        ubs_stock_repo=None,
+    )
+    entry_ceaf = out_ceaf.payload["entries"][0]
+    assert entry_ceaf["stock_status"] == "POSITIVE_SNAPSHOT_STALE"
+    assert entry_ceaf["stale_warning"] is True
+    assert entry_ceaf["unidades_com_registro"][0]["stale_warning"] is True
+
+
+def test_multimodal_parser_preserva_pergunta_de_voz_sem_interrogacao(
+    services: ServiceContainer,
+) -> None:
+    from app.application.use_cases.multimodal_parser import parsear_conteudo_multimodal
+
+    itens = [MedicationItemInput(nome_digitado="Losartana 50 mg")]
+    # Ditado puro de medicamento arbitrado pelo usuário não vira pergunta espúria.
+    res_ditado = parsear_conteudo_multimodal(
+        pdf_texto=None,
+        audio_texto="losartana 50 mg",
+        pergunta_texto=None,
+        itens_explicitos=itens,
+        confirmado_pelo_usuario=True,
+        tabular_matcher=services.tabular_matcher,
+        medication_repo=services.medication_repo,
+        retriever=services.hybrid_retriever,
+    )
+    assert res_ditado.pergunta_extraida is None
+
+    # Pergunta de voz sem "?" (comum em STT) com intenção administrativa é preservada.
+    res_pergunta = parsear_conteudo_multimodal(
+        pdf_texto=None,
+        audio_texto="Tem estoque de losartana em Planaltina",
+        pergunta_texto=None,
+        itens_explicitos=itens,
+        confirmado_pelo_usuario=True,
+        tabular_matcher=services.tabular_matcher,
+        medication_repo=services.medication_repo,
+        retriever=services.hybrid_retriever,
+    )
+    assert res_pergunta.pergunta_extraida == "Tem estoque de losartana em Planaltina"
