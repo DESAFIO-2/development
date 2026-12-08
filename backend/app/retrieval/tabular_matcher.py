@@ -6,6 +6,21 @@ import re
 
 from app.application.catalog_labels import label_key, medication_labels
 from app.application.ports import CanonicalMedicationItem
+from app.retrieval.pharmacotechnical_rules import (
+    CONTROLLED_FORMS,
+    CONTROLLED_RELEASE_PROFILES,
+    CONTROLLED_SALTS,
+    LASA_LOOKUP,
+    LASA_PAIRS,
+    NON_NUMERIC_CONCENTRATIONS,
+    MatchStage,
+    MedicationResolution,
+    ResolutionStatus,
+    extrair_forma_controlada,
+    extrair_perfil_liberacao,
+    extrair_sal_controlado,
+)
+from app.retrieval.phonetics_ptbr import distancia_edicao, metaphone_ptbr, similaridade_bigramas
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
 
@@ -351,5 +366,474 @@ class TabularDCBMatcher:
                     sugestoes.add((nome_original, corrigida))
         return next(iter(sugestoes)) if len(sugestoes) == 1 else None
 
+    @staticmethod
+    def extrair_sal_controlado(texto: str) -> str | None:
+        return extrair_sal_controlado(texto)
 
-__all__ = ["CanonicalMedicationItem", "TabularDCBMatcher"]
+    @staticmethod
+    def extrair_forma_controlada(texto: str) -> str | None:
+        return extrair_forma_controlada(texto)
+
+    @staticmethod
+    def extrair_perfil_liberacao(texto: str) -> str | None:
+        return extrair_perfil_liberacao(texto)
+
+    @classmethod
+    def _nome_sem_sal(cls, nome: str) -> tuple[str, ...]:
+        return tuple(
+            t
+            for t in normalizar_texto_pt(nome).split()
+            if t not in cls._IGNORED_SALTS
+            and t not in CONTROLLED_SALTS
+            and t not in {"de", "do", "da"}
+        )
+
+    @classmethod
+    def _sal_compativel(cls, sal_consulta: str | None, med: CanonicalMedicationItem) -> bool:
+        if sal_consulta is None:
+            return True
+        sal_catalogo = cls.extrair_sal_controlado(med.dcb_name)
+        return sal_catalogo == sal_consulta
+
+    @classmethod
+    def _forma_controlada_compativel(
+        cls, forma_consulta: str | None, med: CanonicalMedicationItem
+    ) -> bool:
+        if forma_consulta is None:
+            return True
+        forma_cat_norm = normalizar_texto_pt(med.pharmaceutical_form)
+        if not forma_cat_norm or forma_cat_norm == "forma nao informada":
+            return False
+        if cls._forma_compativel(forma_consulta, med.pharmaceutical_form):
+            return True
+        forma_cat_ctrl = cls.extrair_forma_controlada(med.pharmaceutical_form)
+        if forma_cat_ctrl is not None and forma_cat_ctrl == forma_consulta:
+            return True
+        if forma_consulta == "nasal":
+            return "nasal" in forma_cat_norm or "nasal" in normalizar_texto_pt(med.notes)
+        if forma_consulta == "inalacao oral":
+            return "inalacao" in forma_cat_norm or "aerossol" in forma_cat_norm
+        if forma_consulta == "injetavel":
+            return "injetavel" in forma_cat_norm
+        if forma_consulta == "oftalmica":
+            return "oftalmic" in forma_cat_norm or "colirio" in forma_cat_norm
+        return False
+
+    @classmethod
+    def _perfil_liberacao_compativel(
+        cls, perfil_consulta: str | None, med: CanonicalMedicationItem
+    ) -> bool:
+        if perfil_consulta is None:
+            return True
+        forma_norm = normalizar_texto_pt(med.pharmaceutical_form)
+        perfil_catalogo = cls.extrair_perfil_liberacao(
+            f"{med.dcb_name} {med.pharmaceutical_form} {med.notes}"
+        )
+        if perfil_consulta == "prolongada":
+            return perfil_catalogo == "prolongada"
+        if perfil_consulta == "imediata":
+            # Não assumir liberação imediata quando a forma no catálogo não foi informada.
+            return (
+                bool(forma_norm)
+                and forma_norm != "forma nao informada"
+                and perfil_catalogo != "prolongada"
+            )
+        return True
+
+    @classmethod
+    def _tem_concentracao_numerica(cls, concentracao: str) -> bool:
+        return normalizar_texto_pt(concentracao) not in NON_NUMERIC_CONCENTRATIONS
+
+    def _candidatos_foneticos_restritos(
+        self, consulta: str
+    ) -> list[tuple[str, str, int, tuple[str, str] | None]]:
+        """Estágio aproximado restrito a DCBs >= 5 letras, edição <= 20% e <= 2, nunca em doses."""
+        norm_query = normalizar_texto_pt(consulta)
+        nomes_unicos = self._indice_nucleos_unicos()
+        # Inclui também núcleos de 5 letras fora de _indice_nucleos_unicos (que começa em 6).
+        por_nucleo_5: dict[str, set[str]] = {}
+        for med in self.medications:
+            norm_dcb = normalizar_texto_pt(med.dcb_name)
+            if any(ch.isdigit() for ch in norm_dcb):
+                continue
+            dcb_tokens = [t for t in norm_dcb.split() if len(t) > 2]
+            core = [t for t in dcb_tokens if t not in self._IGNORED_SALTS] or dcb_tokens
+            if len(core) == 1 and re.fullmatch(r"[a-z]{5,}", core[0]):
+                por_nucleo_5.setdefault(core[0], set()).add(med.dcb_name)
+        for nucleo, dcbs in por_nucleo_5.items():
+            if nucleo not in nomes_unicos:
+                nomes_unicos[nucleo] = sorted(dcbs, key=len)[0]
+
+        candidatos: dict[str, tuple[str, str, int, tuple[str, str] | None]] = {}
+        tokens_alpha = [
+            tok
+            for tok in re.findall(r"\b[a-z]{5,}\b", norm_query)
+            if tok not in CONTROLLED_SALTS
+            and tok not in CONTROLLED_FORMS
+            and tok not in CONTROLLED_RELEASE_PROFILES
+        ]
+        # Inclui também pares adjacentes colados para quebra silábica (ex.: "losartan na").
+        palavras = norm_query.split()
+        for t1, t2 in zip(palavras, palavras[1:], strict=False):
+            if t1.isalpha() and t2.isalpha() and len(t1) >= 5 and 1 <= len(t2) <= 3:
+                tokens_alpha.append(t1 + t2)
+
+        for token in tokens_alpha:
+            meta_tok = metaphone_ptbr(token)
+            # Token igual a membro LASA ausente no catálogo (ex.: "hidroxizina" quando
+            # "hidralazina" existe) aciona guarda LASA explicitamente sem chutar.
+            par_direto = LASA_LOOKUP.get(token)
+            if par_direto is not None:
+                for membro in par_direto:
+                    if membro in nomes_unicos and membro != token:
+                        candidatos[membro] = (membro, nomes_unicos[membro], 0, par_direto)
+            for nucleo, dcb_orig in nomes_unicos.items():
+                if token == nucleo:
+                    continue
+                dist = distancia_edicao(token, nucleo)
+                max_len = max(len(token), len(nucleo))
+                lasa_par = LASA_LOOKUP.get(nucleo)
+                sim = similaridade_bigramas(token, nucleo)
+                # Portmanteau / colisão LASA (ex.: "clonazepina" entre "clonazepam" e "clozapina"):
+                # tolera até 3 edições apenas para disparar alerta AMBIGUO_DESAMBIGUACAO.
+                e_colisao_lasa = (
+                    lasa_par is not None and dist <= 3 and (dist / max_len) <= 0.28 and sim >= 0.60
+                )
+                if not e_colisao_lasa and (dist > 2 or (dist / max_len) > 0.20):
+                    continue
+                meta_match = bool(meta_tok) and meta_tok == metaphone_ptbr(nucleo)
+                limiar_sim = 0.55 if lasa_par is not None else 0.65
+                if not (
+                    e_colisao_lasa or meta_match or (dist == 1 and sim >= 0.55) or sim >= limiar_sim
+                ):
+                    continue
+                anterior = candidatos.get(nucleo)
+                if anterior is None or dist < anterior[2]:
+                    candidatos[nucleo] = (nucleo, dcb_orig, dist, lasa_par)
+
+        return sorted(candidatos.values(), key=lambda item: (item[2], item[0]))
+
+    def resolver_item(
+        self,
+        consulta: str,
+        *,
+        concentracao: str = "",
+        forma: str = "",
+        sal: str = "",
+        perfil_liberacao: str = "",
+    ) -> MedicationResolution:
+        """Resolve item com limiares por campo, guarda LASA e 4 estados explícitos (SPEC-17)."""
+        sal_det = self.extrair_sal_controlado(sal) or self.extrair_sal_controlado(consulta)
+        forma_det = self.extrair_forma_controlada(forma) or self.extrair_forma_controlada(consulta)
+        perfil_det = self.extrair_perfil_liberacao(
+            perfil_liberacao
+        ) or self.extrair_perfil_liberacao(consulta)
+
+        conc_det = self.normalizar_concentracao(concentracao) if concentracao.strip() else ""
+        if not conc_det:
+            try:
+                doses = self.doses_no_texto(consulta)
+            except ValueError:
+                return MedicationResolution(
+                    status="NAO_RESOLVIDO",
+                    query_original=consulta,
+                    motivo="ASSOCIACAO_INTERCALADA_NAO_CONFIRMADA",
+                    sal_detectado=sal_det,
+                    forma_detectada=forma_det,
+                    perfil_liberacao_detectado=perfil_det,
+                )
+            if len(doses) > 1:
+                return MedicationResolution(
+                    status="AMBIGUO_DESAMBIGUACAO",
+                    query_original=consulta,
+                    motivo="MULTIPLAS_CONCENTRACOES_NA_MESMA_MENCAO",
+                    sal_detectado=sal_det,
+                    forma_detectada=forma_det,
+                    perfil_liberacao_detectado=perfil_det,
+                )
+            if len(doses) == 1:
+                conc_det = next(iter(doses))
+
+        # Estágio 2: match exato normalizado (0% tolerância em concentração/unidade).
+        brutos_dcb = self.casar(consulta, concentracao="", forma="", deduplicar=False)
+        if not brutos_dcb:
+            rotulos = self.rotulo_documental(consulta)
+            brutos_dcb = [(1.0, med) for med in rotulos]
+
+        if not brutos_dcb:
+            # Estágio 3 + Guarda LASA: aproximação fonética/ortográfica restrita -> nunca chuta.
+            aprox = self._candidatos_foneticos_restritos(consulta)
+            if aprox:
+                lasa_hit = next((item[3] for item in aprox if item[3] is not None), None)
+                opcoes: list[str] = []
+                if lasa_hit is not None:
+                    for membro in lasa_hit:
+                        for _, dcb_orig, _, _ in aprox:
+                            if membro in normalizar_texto_pt(dcb_orig) and dcb_orig not in opcoes:
+                                opcoes.append(dcb_orig)
+                        if not any(membro in normalizar_texto_pt(o) for o in opcoes):
+                            opcoes.append(membro)
+                for _, dcb_orig, _, _ in aprox:
+                    if dcb_orig not in opcoes:
+                        opcoes.append(dcb_orig)
+                return MedicationResolution(
+                    status="AMBIGUO_DESAMBIGUACAO",
+                    query_original=consulta,
+                    candidatos_desambiguacao=tuple(opcoes),
+                    lasa_alerta=lasa_hit is not None,
+                    lasa_par=lasa_hit,
+                    motivo=(
+                        "COLISAO_LASA_REQUER_CONFIRMACAO"
+                        if lasa_hit is not None
+                        else "APROXIMACAO_FONETICA_REQUER_CONFIRMACAO"
+                    ),
+                    sal_detectado=sal_det,
+                    concentracao_detectada=conc_det or None,
+                    forma_detectada=forma_det,
+                    perfil_liberacao_detectado=perfil_det,
+                    estagio_match="fonetico_aproximado",
+                )
+            return MedicationResolution(
+                status="NAO_RESOLVIDO",
+                query_original=consulta,
+                motivo="ITEM_NAO_ENCONTRADO_NO_CATALOGO",
+                sal_detectado=sal_det,
+                concentracao_detectada=conc_det or None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+            )
+
+        # Seleciona a família de princípio ativo de maior score exato.
+        melhor_score = brutos_dcb[0][0]
+        candidatos_top = [med for score, med in brutos_dcb if score >= melhor_score - 0.05]
+        # Quando uma consulta menciona um único princípio ativo (ex.: "beclometasona"),
+        # separa apresentações monoproduto de associações fixas com "+".
+        if "+" not in consulta:
+            monoprodutos = [m for m in candidatos_top if "+" not in m.dcb_name]
+            if monoprodutos:
+                candidatos_top = monoprodutos
+
+        # Quando o usuário omite o sal (ex.: "metoprolol 100 mg"), incluir todas as variantes
+        # salinas do mesmo princípio ativo (succinato e tartarato) para nunca chutar sal.
+        if sal_det is None and "+" not in consulta:
+            nucleos_base = {self._nome_sem_sal(m.dcb_name) for m in candidatos_top}
+            ids_vistos = {m.medication_id for m in candidatos_top}
+            for med in self.medications:
+                if (
+                    "+" not in med.dcb_name
+                    and med.medication_id not in ids_vistos
+                    and self._nome_sem_sal(med.dcb_name) in nucleos_base
+                ):
+                    candidatos_top.append(med)
+                    ids_vistos.add(med.medication_id)
+
+        # Aplica filtros farmacotécnicos controlados (sal e perfil de liberação).
+        filtrados_sal = [m for m in candidatos_top if self._sal_compativel(sal_det, m)]
+        if sal_det is not None and not filtrados_sal:
+            return MedicationResolution(
+                status="NAO_RESOLVIDO",
+                query_original=consulta,
+                dcb_canonica=candidatos_top[0].dcb_name,
+                apresentacoes_padronizadas=tuple(candidatos_top),
+                motivo="SAL_NAO_COMPATIVEL_COM_CATALOGO",
+                sal_detectado=sal_det,
+                concentracao_detectada=conc_det or None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
+        candidatos_ativos = filtrados_sal or candidatos_top
+
+        filtrados_perfil = [
+            m for m in candidatos_ativos if self._perfil_liberacao_compativel(perfil_det, m)
+        ]
+        if perfil_det is not None and not filtrados_perfil:
+            return MedicationResolution(
+                status="NAO_RESOLVIDO",
+                query_original=consulta,
+                dcb_canonica=candidatos_ativos[0].dcb_name,
+                apresentacoes_padronizadas=tuple(candidatos_ativos),
+                motivo="PERFIL_LIBERACAO_NAO_ENCONTRADO",
+                sal_detectado=sal_det,
+                concentracao_detectada=conc_det or None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
+        candidatos_ativos = filtrados_perfil or candidatos_ativos
+
+        # Verifica se há empate entre princípios ativos distintos (núcleo sem sal distinto).
+        nucleos_distintos = {self._nome_sem_sal(m.dcb_name) for m in candidatos_ativos}
+        if len(nucleos_distintos) > 1:
+            nomes = tuple(dict.fromkeys(m.dcb_name for m in candidatos_ativos))
+            lasa_empate = next(
+                (
+                    LASA_LOOKUP[tok]
+                    for nucleo in nucleos_distintos
+                    for tok in nucleo
+                    if tok in LASA_LOOKUP
+                ),
+                None,
+            )
+            return MedicationResolution(
+                status="AMBIGUO_DESAMBIGUACAO",
+                query_original=consulta,
+                apresentacoes_padronizadas=tuple(candidatos_ativos),
+                candidatos_desambiguacao=nomes,
+                lasa_alerta=lasa_empate is not None,
+                lasa_par=lasa_empate,
+                motivo="EMPATE_ENTRE_PRINCIPIOS_ATIVOS",
+                sal_detectado=sal_det,
+                concentracao_detectada=conc_det or None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
+
+        dcb_canonica = candidatos_ativos[0].dcb_name
+
+        # Filtro estrito de concentração (0% tolerância a edição).
+        if conc_det:
+            filtrados_conc = [
+                m
+                for m in candidatos_ativos
+                if self._doses_equivalentes(
+                    normalizar_texto_pt(m.dcb_name),
+                    conc_det,
+                    self.normalizar_concentracao(m.concentration),
+                )
+            ]
+            if not filtrados_conc:
+                return MedicationResolution(
+                    status="NAO_RESOLVIDO",
+                    query_original=consulta,
+                    dcb_canonica=dcb_canonica,
+                    apresentacoes_padronizadas=tuple(candidatos_ativos),
+                    motivo="CONCENTRACAO_NAO_ENCONTRADA_NO_CATALOGO",
+                    sal_detectado=sal_det,
+                    concentracao_detectada=conc_det,
+                    forma_detectada=forma_det,
+                    perfil_liberacao_detectado=perfil_det,
+                    estagio_match="exato",
+                )
+            candidatos_ativos = filtrados_conc
+
+        # Filtro estrito de forma farmacêutica (vocabulário controlado).
+        if forma_det is not None:
+            filtrados_forma = [
+                m for m in candidatos_ativos if self._forma_controlada_compativel(forma_det, m)
+            ]
+            if not filtrados_forma:
+                return MedicationResolution(
+                    status="NAO_RESOLVIDO",
+                    query_original=consulta,
+                    dcb_canonica=dcb_canonica,
+                    apresentacoes_padronizadas=tuple(candidatos_ativos),
+                    motivo="FORMA_FARMACEUTICA_NAO_ENCONTRADA",
+                    sal_detectado=sal_det,
+                    concentracao_detectada=conc_det or None,
+                    forma_detectada=forma_det,
+                    perfil_liberacao_detectado=perfil_det,
+                    estagio_match="exato",
+                )
+            candidatos_ativos = filtrados_forma
+
+        # Distinção explícita VTM (princípio ativo sem apresentação) vs VMP (apresentação fechada).
+        requer_conc_numerica = any(
+            self._tem_concentracao_numerica(m.concentration) for m in candidatos_ativos
+        )
+        if requer_conc_numerica and not conc_det:
+            rotulos_ap = tuple(
+                dict.fromkeys(
+                    f"{m.dcb_name} {m.concentration} ({m.pharmaceutical_form})"
+                    for m in candidatos_ativos
+                )
+            )
+            return MedicationResolution(
+                status="RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO",
+                query_original=consulta,
+                dcb_canonica=dcb_canonica,
+                item_resolvido=None,
+                apresentacoes_padronizadas=tuple(candidatos_ativos),
+                candidatos_desambiguacao=rotulos_ap,
+                motivo="PRINCIPIO_ATIVO_SEM_CONCENTRACAO_INFORMADA",
+                sal_detectado=sal_det,
+                concentracao_detectada=None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
+
+        # Se ainda restam múltiplas formas farmacêuticas explícitas distintas para a mesma
+        # concentração (ex.: dipirona 500 mg/mL solução oral vs injetável), não chutar forma.
+        formas_explicitas = {
+            normalizar_texto_pt(m.pharmaceutical_form)
+            for m in candidatos_ativos
+            if normalizar_texto_pt(m.pharmaceutical_form) not in {"", "forma nao informada"}
+        }
+        sais_distintos = {
+            self.extrair_sal_controlado(m.dcb_name)
+            for m in candidatos_ativos
+            if self.extrair_sal_controlado(m.dcb_name) is not None
+        }
+        rotas_distintas = {m.dispensation_route for m in candidatos_ativos}
+        if len(formas_explicitas) > 1 or len(sais_distintos) > 1 or len(rotas_distintas) > 1:
+            rotulos_ap = tuple(
+                dict.fromkeys(
+                    f"{m.dcb_name} {m.concentration} ({m.pharmaceutical_form})"
+                    for m in candidatos_ativos
+                )
+            )
+            return MedicationResolution(
+                status="RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO",
+                query_original=consulta,
+                dcb_canonica=dcb_canonica,
+                item_resolvido=None,
+                apresentacoes_padronizadas=tuple(candidatos_ativos),
+                candidatos_desambiguacao=rotulos_ap,
+                motivo="MULTIPLAS_FORMAS_OU_ROTAS_PARA_CONCENTRACAO",
+                sal_detectado=sal_det,
+                concentracao_detectada=conc_det or None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
+
+        # Preferir a entrada com forma farmacêutica explícita quando houver registro complementar
+        # "forma não informada" (ex.: metformina 500 mg comprimido vs PFPB sem forma).
+        escolhido = next(
+            (
+                m
+                for m in candidatos_ativos
+                if normalizar_texto_pt(m.pharmaceutical_form) not in {"", "forma nao informada"}
+            ),
+            candidatos_ativos[0],
+        )
+        return MedicationResolution(
+            status="RESOLVIDO_APRESENTACAO",
+            query_original=consulta,
+            dcb_canonica=escolhido.dcb_name,
+            item_resolvido=escolhido,
+            apresentacoes_padronizadas=tuple(candidatos_ativos),
+            motivo="APRESENTACAO_UNIVOCA_CONFIRMADA",
+            sal_detectado=sal_det,
+            concentracao_detectada=conc_det
+            or self.normalizar_concentracao(escolhido.concentration),
+            forma_detectada=forma_det
+            or self.extrair_forma_controlada(escolhido.pharmaceutical_form),
+            perfil_liberacao_detectado=perfil_det,
+            estagio_match="exato",
+        )
+
+
+__all__ = [
+    "CONTROLLED_FORMS",
+    "CONTROLLED_RELEASE_PROFILES",
+    "CONTROLLED_SALTS",
+    "LASA_PAIRS",
+    "CanonicalMedicationItem",
+    "MatchStage",
+    "MedicationResolution",
+    "ResolutionStatus",
+    "TabularDCBMatcher",
+]
