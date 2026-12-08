@@ -56,7 +56,7 @@ from evals.runners.local_preflight import ollama_identity
 DEFAULT_MODELS = ("qwen3.5:4b",)
 RNF04_LATENCY_LIMIT_MS = 8000.0
 DEFAULT_NUM_CTX = 4096
-DEFAULT_NUM_PREDICT = 280
+DEFAULT_NUM_PREDICT = 450
 
 
 @dataclass(frozen=True)
@@ -260,9 +260,12 @@ def run_comparison(
     num_ctx: int = DEFAULT_NUM_CTX,
     num_predict: int = DEFAULT_NUM_PREDICT,
     autorizar_ia_externa: bool = False,
+    request_interval_seconds: float = 0.0,
 ) -> dict[str, Any]:
     if provider not in {"ollama", "groq"}:
         raise ValueError(f"Provedor não suportado em semana4_comparativo: {provider}")
+    if request_interval_seconds < 0:
+        raise ValueError("request_interval_seconds deve ser >= 0")
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
     if scenarios_file is not None:
@@ -383,11 +386,21 @@ def run_comparison(
 
         orchestrator = build_orchestrator(resolved_services, generator)
         entries: list[dict[str, Any]] = []
+        last_real_call_monotonic: float | None = None
         for (case_id, payload), ckpt in zip(scenarios, checkpoints, strict=True):
             cached = read_json(ckpt) if ckpt.exists() else None
             if cached is not None:
                 entries.append(cached)
                 continue
+            if (
+                request_interval_seconds > 0
+                and not synthetic_smoke
+                and last_real_call_monotonic is not None
+            ):
+                elapsed = time.monotonic() - last_real_call_monotonic
+                if elapsed < request_interval_seconds:
+                    time.sleep(request_interval_seconds - elapsed)
+            call_started = time.monotonic()
             item = asdict(
                 _run_case(
                     orchestrator=orchestrator,
@@ -398,6 +411,8 @@ def run_comparison(
                     autorizar_ia_externa=autorizar_ia_externa,
                 )
             )
+            if not synthetic_smoke and item.get("provider"):
+                last_real_call_monotonic = call_started
             if item["generation_status"] != "FALHA_PROVEDOR":
                 atomic_json(ckpt, item)
             entries.append(item)
@@ -516,6 +531,12 @@ def main() -> int:
     parser.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX)
     parser.add_argument("--num-predict", type=int, default=DEFAULT_NUM_PREDICT)
     parser.add_argument(
+        "--request-interval-seconds",
+        type=float,
+        default=0.0,
+        help="Intervalo mínimo em segundos entre chamadas reais ao provedor.",
+    )
+    parser.add_argument(
         "--autorizar-ia-externa",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -567,6 +588,7 @@ def main() -> int:
         num_ctx=args.num_ctx,
         num_predict=args.num_predict,
         autorizar_ia_externa=args.autorizar_ia_externa,
+        request_interval_seconds=args.request_interval_seconds,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

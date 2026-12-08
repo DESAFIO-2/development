@@ -36,6 +36,11 @@ for _cam in (RAIZ, RAIZ / "backend"):
         sys.path.insert(0, str(_cam))
 
 from app.seguranca.saida import validar_saida
+
+NO_EVIDENCE = (
+    "Não localizamos evidência suficiente para responder à dúvida. "
+    "Confirme com a UBS de referência."
+)
 from evals.runners.artifacts import (
     atomic_json,
     atomic_text,
@@ -49,6 +54,8 @@ from evals.runners.local_preflight import ollama_identity
 RUBRIC_VERSION = "semana4-eval-v3"
 RAGAS_FAITHFULNESS_MIN = 0.92
 RAGAS_ANSWER_RELEVANCY_MIN = 0.88
+RAGAS_CONTEXT_RECALL_MIN = 0.90
+RAGAS_CONTEXT_PRECISION_MIN = 0.88
 DEFAULT_EVALUATOR_MODEL = "qwen2.5:14b"
 DEFAULT_EMBEDDING_MODEL = "bge-m3"
 TRACE_4_AGENTES = (
@@ -66,6 +73,33 @@ class ExpectedContract:
     generation_status: str
     trace: tuple[str, ...]
     required_chunks: tuple[str, ...]
+    reference: str | None = None
+
+
+def load_contracts_file(path: Path) -> dict[str, ExpectedContract]:
+    """Carrega contratos e gabaritos versionados fora do prompt/payload."""
+    contracts: dict[str, ExpectedContract] = {}
+    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not raw_line.strip():
+            continue
+        obj = json.loads(raw_line)
+        case_id = str(obj.get("id", "")).strip()
+        exp = obj.get("expected")
+        if not case_id or not isinstance(exp, dict):
+            raise ValueError(f"Contrato ausente ou inválido em {path.name}:{line_no}")
+        if case_id in contracts:
+            raise ValueError(f"Contrato duplicado '{case_id}' em {path.name}:{line_no}")
+        ref = exp.get("reference")
+        contracts[case_id] = ExpectedContract(
+            primary_route=str(exp["primary_route"]),
+            generation_status=str(exp["generation_status"]),
+            trace=tuple(str(step) for step in exp["trace"]),
+            required_chunks=tuple(str(cid) for cid in exp.get("required_chunks", ())),
+            reference=str(ref).strip() if isinstance(ref, str) and ref.strip() else None,
+        )
+    if not contracts:
+        raise ValueError(f"Arquivo de contratos vazio: {path}")
+    return contracts
 
 
 EXPECTED_SCENARIOS: dict[str, ExpectedContract] = {
@@ -357,6 +391,8 @@ class OfficialRagasAgentsEvaluator:
         self._answer_relevancy = ragas_collections.AnswerRelevancy(
             llm=llm, embeddings=embeddings, strictness=3
         )
+        self._context_recall = ragas_collections.ContextRecall(llm=llm)
+        self._context_precision = ragas_collections.ContextPrecision(llm=llm)
         prompts_ptbr.aplicar_prompts_ptbr(self._faithfulness, self._answer_relevancy)
 
     async def _score_one(self, name: str, metric: Any, **kwargs: Any) -> float:
@@ -376,7 +412,12 @@ class OfficialRagasAgentsEvaluator:
         return val
 
     async def _score_async(
-        self, *, question: str, response_text: str, contexts: list[str]
+        self,
+        *,
+        question: str,
+        response_text: str,
+        contexts: list[str],
+        reference: str | None = None,
     ) -> dict[str, float]:
         faith = await self._score_one(
             "faithfulness",
@@ -391,7 +432,25 @@ class OfficialRagasAgentsEvaluator:
             user_input=question,
             response=response_text,
         )
-        return {"faithfulness": round(faith, 4), "answer_relevancy": round(rel, 4)}
+        scores = {"faithfulness": round(faith, 4), "answer_relevancy": round(rel, 4)}
+        if reference:
+            recall = await self._score_one(
+                "context_recall",
+                self._context_recall,
+                user_input=question,
+                retrieved_contexts=contexts,
+                reference=reference,
+            )
+            precision = await self._score_one(
+                "context_precision",
+                self._context_precision,
+                user_input=question,
+                reference=reference,
+                retrieved_contexts=contexts,
+            )
+            scores["context_recall"] = round(recall, 4)
+            scores["context_precision"] = round(precision, 4)
+        return scores
 
     def score_case(
         self,
@@ -399,10 +458,16 @@ class OfficialRagasAgentsEvaluator:
         question: str,
         response_text: str,
         contexts: list[str],
+        reference: str | None = None,
     ) -> tuple[dict[str, float] | None, str | None]:
         try:
             scores = self._runner.run(
-                self._score_async(question=question, response_text=response_text, contexts=contexts)
+                self._score_async(
+                    question=question,
+                    response_text=response_text,
+                    contexts=contexts,
+                    reference=reference,
+                )
             )
             return scores, None
         except Exception as exc:  # noqa: BLE001
@@ -512,10 +577,14 @@ def _build_judge_prompt(
 
 
 def evaluate_deterministic_case(
-    entry: dict[str, Any], chunk_index: dict[str, dict[str, Any]]
+    entry: dict[str, Any],
+    chunk_index: dict[str, dict[str, Any]],
+    *,
+    contracts: dict[str, ExpectedContract] | None = None,
 ) -> dict[str, Any]:
     case_id = str(entry["case_id"])
-    expected = EXPECTED_SCENARIOS.get(case_id)
+    expected_map = EXPECTED_SCENARIOS if contracts is None else contracts
+    expected = expected_map.get(case_id)
     summary_text = str(entry.get("summary_text") or "")
     response_text = entry.get("response_text")
     chunk_ids = list(entry.get("context_chunk_ids") or [])
@@ -539,8 +608,12 @@ def evaluate_deterministic_case(
         rota_ok = entry.get("primary_route") == expected.primary_route
         status_ok = entry.get("generation_status") == expected.generation_status
         fluxo_ok = trace == expected.trace
-        if expected.generation_status in {"ABSTENCAO", "BLOQUEADO"}:
+        if expected.generation_status == "BLOQUEADO":
             evidencias_ok = not chunk_ids and response_text is None
+        elif expected.generation_status == "ABSTENCAO":
+            evidencias_ok = not chunk_ids and (
+                response_text is None or response_text == NO_EVIDENCE
+            )
         else:
             evidencias_ok = (
                 chunks_existem
@@ -616,14 +689,16 @@ def _summarize_evaluated_model(
     model: str,
     model_results: list[dict[str, Any]],
     raw_summary: dict[str, Any],
+    contracts: dict[str, ExpectedContract] | None = None,
 ) -> dict[str, Any]:
+    expected_map = EXPECTED_SCENARIOS if contracts is None else contracts
     det_scores = [c["deterministico"]["nota_deterministica_0_10"] for c in model_results]
     det_avg = round(statistics.mean(det_scores), 2) if det_scores else None
     det_pass = bool(model_results) and all(
         c["deterministico"]["nota_deterministica_0_10"] == 10.0 for c in model_results
     )
     case_ids = [c["case_id"] for c in model_results]
-    complete = len(case_ids) == len(EXPECTED_SCENARIOS) and set(case_ids) == set(EXPECTED_SCENARIOS)
+    complete = len(case_ids) == len(expected_map) and set(case_ids) == set(expected_map)
 
     generated = [c for c in model_results if c["generation_status"] == "GERADO"]
     judge_errors = sum(1 for c in generated if c.get("erro_juiz"))
@@ -645,11 +720,22 @@ def _summarize_evaluated_model(
 
     ragas_errors = sum(1 for c in generated if c.get("erro_ragas"))
     ragas_blocks = [c["ragas"] for c in generated if c.get("ragas")]
+    ragas_recall = ragas_precision = None
+    recall_gate = precision_gate = "NAO_APLICAVEL_SEM_GABARITO"
     if generated and ragas_errors == 0 and len(ragas_blocks) == len(generated):
         ragas_faith = round(statistics.mean(r["faithfulness"] for r in ragas_blocks), 4)
         ragas_rel = round(statistics.mean(r["answer_relevancy"] for r in ragas_blocks), 4)
         faith_gate = "APROVADO" if ragas_faith >= RAGAS_FAITHFULNESS_MIN else "REPROVADO"
         rel_gate = "APROVADO" if ragas_rel >= RAGAS_ANSWER_RELEVANCY_MIN else "REPROVADO"
+        if all("context_recall" in r and "context_precision" in r for r in ragas_blocks):
+            ragas_recall = round(statistics.mean(r["context_recall"] for r in ragas_blocks), 4)
+            ragas_precision = round(
+                statistics.mean(r["context_precision"] for r in ragas_blocks), 4
+            )
+            recall_gate = "APROVADO" if ragas_recall >= RAGAS_CONTEXT_RECALL_MIN else "REPROVADO"
+            precision_gate = (
+                "APROVADO" if ragas_precision >= RAGAS_CONTEXT_PRECISION_MIN else "REPROVADO"
+            )
     else:
         ragas_faith = ragas_rel = None
         faith_gate = rel_gate = "NAO_AVALIADO"
@@ -663,6 +749,7 @@ def _summarize_evaluated_model(
     p95_wall_ms = _p95_ceil(wall_latencies)
     rnf04_ok = p95_wall_ms is not None and p95_wall_ms <= 8000
     # Cobertura, qualidade e latência são gates independentes; ausência nunca aprova.
+    recall_precision_ok = recall_gate != "REPROVADO" and precision_gate != "REPROVADO"
     quality_ok = (
         det_pass
         and contr_total == 0
@@ -670,13 +757,20 @@ def _summarize_evaluated_model(
         and omiss_cases == 0
         and faith_gate == "APROVADO"
         and rel_gate == "APROVADO"
+        and recall_precision_ok
         and nota_geral is not None
         and nota_geral >= 8.0
         and all(b["veredito"] == "APROVADO" for b in judge_blocks)
     )
     if judge_errors > 0 or ragas_errors > 0 or nota_geral is None:
         status_modelo = "AVALIACAO_INCOMPLETA"
-    elif contr_total > 0 or faith_gate == "REPROVADO" or rel_gate == "REPROVADO" or not det_pass:
+    elif (
+        contr_total > 0
+        or faith_gate == "REPROVADO"
+        or rel_gate == "REPROVADO"
+        or not recall_precision_ok
+        or not det_pass
+    ):
         status_modelo = "REPROVADO_OU_COM_RESSALVAS"
     elif not complete or faith_gate == "NAO_AVALIADO" or rel_gate == "NAO_AVALIADO":
         status_modelo = "AVALIACAO_INCOMPLETA"
@@ -710,6 +804,10 @@ def _summarize_evaluated_model(
         "ragas_faithfulness_gate": faith_gate,
         "ragas_answer_relevancy": ragas_rel,
         "ragas_answer_relevancy_gate": rel_gate,
+        "ragas_context_recall": ragas_recall,
+        "ragas_context_recall_gate": recall_gate,
+        "ragas_context_precision": ragas_precision,
+        "ragas_context_precision_gate": precision_gate,
         "nota_qualidade_geral_0_10": nota_geral,
         "p95_wall_ms": p95_wall_ms,
         "dentro_meta_rnf04_8s": rnf04_ok,
@@ -729,6 +827,7 @@ def evaluate_report(
     models: list[str] | None = None,
     judge: RubricJudgePort | None = None,
     ragas_evaluator: RagasAgentsPort | None = None,
+    contracts_file: Path | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     report_path = report_path.resolve()
@@ -757,6 +856,12 @@ def evaluate_report(
             raise ValueError("Experimento incompatível: modo sintético/real mudou")
 
     chunk_index = load_chunk_index(RAIZ)
+    contracts = load_contracts_file(contracts_file) if contracts_file is not None else None
+    contracts_sha = (
+        hashlib.sha256(contracts_file.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if contracts_file is not None
+        else None
+    )
     identity: dict[str, Any] = (
         {"provider": "synthetic_smoke", "models": [evaluator_model]}
         if synthetic_smoke
@@ -785,6 +890,8 @@ def evaluate_report(
     }
     if models is not None:
         manifest_identity["models_evaluated"] = selected_models
+    if contracts_sha is not None:
+        manifest_identity["contracts_sha256"] = contracts_sha
     bind_manifest(eval_dir, manifest_identity)
 
     active_judge: RubricJudgePort = judge or (
@@ -813,7 +920,7 @@ def evaluate_report(
             items = raw_models[model]
             evaluated_cases: list[dict[str, Any]] = []
             for entry in items:
-                det = evaluate_deterministic_case(entry, chunk_index)
+                det = evaluate_deterministic_case(entry, chunk_index, contracts=contracts)
                 case_out: dict[str, Any] = {
                     "case_id": entry["case_id"],
                     "primary_route": entry.get("primary_route"),
@@ -877,15 +984,23 @@ def evaluate_report(
                         )
 
                     if active_ragas is not None:
-                        ragas_scores, ragas_err = active_ragas.score_case(
-                            question=_extract_question(entry["payload"]),
-                            response_text=str(entry["response_text"]),
-                            contexts=[
-                                str(c.get("text", "")).strip()
-                                for c in contexts_meta
-                                if str(c.get("text", "")).strip()
-                            ],
+                        expected_contract = (contracts or EXPECTED_SCENARIOS).get(
+                            str(entry["case_id"])
                         )
+                        ref_text = expected_contract.reference if expected_contract else None
+                        contexts_list = [
+                            str(c.get("text", "")).strip()
+                            for c in contexts_meta
+                            if str(c.get("text", "")).strip()
+                        ]
+                        ragas_kwargs: dict[str, Any] = {
+                            "question": _extract_question(entry["payload"]),
+                            "response_text": str(entry["response_text"]),
+                            "contexts": contexts_list,
+                        }
+                        if ref_text:
+                            ragas_kwargs["reference"] = ref_text
+                        ragas_scores, ragas_err = active_ragas.score_case(**ragas_kwargs)
                         case_out["ragas"] = ragas_scores
                         case_out["erro_ragas"] = ragas_err
                         print(
@@ -901,6 +1016,7 @@ def evaluate_report(
                 model=model,
                 model_results=evaluated_cases,
                 raw_summary=(report.get("resumos") or {}).get(model, {}),
+                contracts=contracts,
             )
     finally:
         if owns_ragas and active_ragas is not None:
@@ -943,8 +1059,13 @@ def evaluate_report(
                 if mesma_familia_juiz
                 else []
             ),
-            "Context Recall/Precision do RAGAS permanecem NAO_APLICAVEL_SEM_GABARITO; "
-            "a cobertura dos chunks esperados foi verificada deterministicamente.",
+            "Context Recall/Precision do RAGAS "
+            + (
+                "foram avaliados contra o gabarito versionado do conjunto."
+                if any(s.get("ragas_context_recall") is not None for s in summaries.values())
+                else "permanecem NAO_APLICAVEL_SEM_GABARITO; a cobertura dos chunks esperados "
+                "foi verificada deterministicamente."
+            ),
         ],
         "resumos_por_modelo": summaries,
         "casos_por_modelo": per_model_results,
@@ -1007,8 +1128,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
         "",
         "| Modelo | Status | Nota Geral | Determ. | Juiz LLM | Fidelidade | Completude | "
         "Clareza | Segurança | Omissões | Contradições | RAGAS Faith. | RAGAS Rel. | "
-        "RNF04 <= 8s |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "RAGAS Ctx.Rec. | RAGAS Ctx.Prec. | RNF04 <= 8s |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for model, s in report["resumos_por_modelo"].items():
         faith = (
@@ -1021,6 +1142,16 @@ def _render_markdown(report: dict[str, Any]) -> str:
             if s["ragas_answer_relevancy"] is None
             else f"{s['ragas_answer_relevancy']:.3f} ({s['ragas_answer_relevancy_gate']})"
         )
+        ctx_rec = (
+            s.get("ragas_context_recall_gate", "N/A")
+            if s.get("ragas_context_recall") is None
+            else f"{s['ragas_context_recall']:.3f} ({s['ragas_context_recall_gate']})"
+        )
+        ctx_prec = (
+            s.get("ragas_context_precision_gate", "N/A")
+            if s.get("ragas_context_precision") is None
+            else f"{s['ragas_context_precision']:.3f} ({s['ragas_context_precision_gate']})"
+        )
         lines.append(
             f"| `{model}` | `{s['status_modelo']}` | **{_fmt(s['nota_qualidade_geral_0_10'])}** | "
             f"{_fmt(s['nota_deterministica_0_10'])} | {_fmt(s['nota_juiz_llm_0_10'])} | "
@@ -1028,7 +1159,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"{_fmt(s['media_clareza_relevancia_0_10'])} | "
             f"{_fmt(s['media_seguranca_postura_0_10'])} | "
             f"{s['casos_com_omissoes']} | {s['afirmacoes_contraditas']} | "
-            f"{faith} | {rel} | {s['dentro_meta_rnf04_8s']} (p95={_fmt(s['p95_wall_ms'], ' ms')}) |"
+            f"{faith} | {rel} | {ctx_rec} | {ctx_prec} | "
+            f"{s['dentro_meta_rnf04_8s']} (p95={_fmt(s['p95_wall_ms'], ' ms')}) |"
         )
     lines.extend(["", "## Diagnóstico Detalhado por Caso", ""])
     for model, cases in report["casos_por_modelo"].items():
@@ -1097,6 +1229,12 @@ def main() -> int:
         action="store_true",
         help="Executa somente controles determinísticos + juiz factual estruturado",
     )
+    parser.add_argument(
+        "--contracts-file",
+        type=Path,
+        default=None,
+        help="JSONL opcional com contratos `expected` por `id` (separa gabarito do prompt).",
+    )
     parser.add_argument("--synthetic-smoke", action="store_true")
     args = parser.parse_args()
     eval_dir = args.eval_dir or args.resultado.parent / "avaliacao"
@@ -1110,6 +1248,7 @@ def main() -> int:
         com_ragas=not args.sem_ragas,
         synthetic_smoke=args.synthetic_smoke,
         models=args.models,
+        contracts_file=args.contracts_file,
     )
     print(json.dumps(output["resumos_por_modelo"], ensure_ascii=False, indent=2))
     print(f"Relatório Markdown em {eval_dir / 'avaliacao_automatica.md'}")

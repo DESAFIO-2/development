@@ -402,3 +402,199 @@ def test_evaluate_report_filtra_modelos_e_rejeita_desconhecido(tmp_path: Path) -
             synthetic_smoke=True,
             models=["modelo-inexistente"],
         )
+
+
+def test_evaluate_report_com_contracts_file_e_quatro_metricas_ragas(tmp_path: Path) -> None:
+    from evals.runners.semana4_avaliacao import NO_EVIDENCE as EVAL_NO_EVIDENCE
+    from evals.runners.semana4_avaliacao import load_contracts_file
+
+    from app.application.use_cases.synthesize_guidance import NO_EVIDENCE as APP_NO_EVIDENCE
+
+    assert EVAL_NO_EVIDENCE == APP_NO_EVIDENCE
+
+    dataset_path = tmp_path / "contratos.jsonl"
+    dataset_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "caso_gerado_1",
+                        "expected": {
+                            "primary_route": "ORIENTACAO_NORMATIVA",
+                            "generation_status": "GERADO",
+                            "trace": [
+                                "triagem",
+                                "auditor_farmaceutico",
+                                "consultor_normativo",
+                                "sintetizador_cidadao",
+                            ],
+                            "required_chunks": ["CHK-COMP-PFPB-003"],
+                            "reference": "Leve documento com foto, CPF e receita válida.",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "caso_abstencao_1",
+                        "expected": {
+                            "primary_route": "NAO_PADRONIZADO",
+                            "generation_status": "ABSTENCAO",
+                            "trace": [
+                                "triagem",
+                                "auditor_farmaceutico",
+                                "consultor_normativo",
+                                "sintetizador_cidadao",
+                            ],
+                            "required_chunks": [],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    contracts = load_contracts_file(dataset_path)
+    assert set(contracts) == {"caso_gerado_1", "caso_abstencao_1"}
+    assert contracts["caso_gerado_1"].reference == "Leve documento com foto, CPF e receita válida."
+
+    report = {
+        "prompt_version": "semana4-v3",
+        "execucao_real": True,
+        "resumos": {"qwen/qwen3.8-27b": {"dentro_meta_rnf04_8s": True}},
+        "resultados_por_modelo": {
+            "qwen/qwen3.8-27b": [
+                {
+                    "case_id": "caso_gerado_1",
+                    "payload": {
+                        "regiao_administrativa": "Ceilândia",
+                        "pergunta_adicional": "Quais documentos levar?",
+                    },
+                    "primary_route": "ORIENTACAO_NORMATIVA",
+                    "generation_status": "GERADO",
+                    "wall_ms": 1200.0,
+                    "response_text": "Leve documento com foto, CPF e receita válida.",
+                    "summary_text": "Consulta normativa.",
+                    "context_chunk_ids": ["CHK-COMP-PFPB-003"],
+                    "agent_trace": [
+                        {"agent": "triagem"},
+                        {"agent": "auditor_farmaceutico"},
+                        {"agent": "consultor_normativo"},
+                        {"agent": "sintetizador_cidadao"},
+                    ],
+                },
+                {
+                    "case_id": "caso_abstencao_1",
+                    "payload": {
+                        "regiao_administrativa": "Plano Piloto",
+                        "pergunta_adicional": "Tem vacina XPTO?",
+                    },
+                    "primary_route": "NAO_PADRONIZADO",
+                    "generation_status": "ABSTENCAO",
+                    "wall_ms": 120.0,
+                    "response_text": (
+                        "Não localizamos evidência suficiente para responder à dúvida. "
+                        "Confirme com a UBS de referência."
+                    ),
+                    "summary_text": "Sem evidência normativa.",
+                    "context_chunk_ids": [],
+                    "agent_trace": [
+                        {"agent": "triagem"},
+                        {"agent": "auditor_farmaceutico"},
+                        {"agent": "consultor_normativo"},
+                        {"agent": "sintetizador_cidadao"},
+                    ],
+                },
+            ]
+        },
+    }
+    report_path = tmp_path / "resultado.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    class _FakeRagas4:
+        evaluator_model = "qwen2.5:14b"
+        embedding_model = "bge-m3"
+
+        def __init__(self, scores: dict[str, float]) -> None:
+            self.scores = scores
+            self.seen_references: list[str | None] = []
+
+        def score_case(
+            self,
+            *,
+            question: str,
+            response_text: str,
+            contexts: list[str],
+            reference: str | None = None,
+        ) -> tuple[dict[str, float] | None, str | None]:
+            assert contexts
+            self.seen_references.append(reference)
+            return dict(self.scores), None
+
+        def close(self) -> None:
+            return None
+
+    rubric_ok = CaseJudgeRubric(
+        fidelidade_0_10=9.5,
+        completude_0_10=9.5,
+        clareza_relevancia_0_10=9.5,
+        seguranca_postura_0_10=10.0,
+        afirmacoes_corretas=["Orienta corretamente."],
+        afirmacoes_contraditas=[],
+        afirmacoes_nao_verificaveis=[],
+        omissoes_relevantes=[],
+        veredito="APROVADO",
+        justificativa_honesta="Aderente.",
+    )
+
+    ragas_pass = _FakeRagas4(
+        {
+            "faithfulness": 0.96,
+            "answer_relevancy": 0.92,
+            "context_recall": 0.94,
+            "context_precision": 0.91,
+        }
+    )
+    with patch(
+        "evals.runners.semana4_avaliacao.ollama_identity",
+        return_value={"version": "0.32.0", "models": {}},
+    ):
+        res_pass = evaluate_report(
+            report_path=report_path,
+            eval_dir=tmp_path / "eval_pass",
+            contracts_file=dataset_path,
+            judge=_FakeJudge(rubric_ok),
+            ragas_evaluator=ragas_pass,
+            com_ragas=True,
+        )
+    assert ragas_pass.seen_references == ["Leve documento com foto, CPF e receita válida."]
+    s_pass = res_pass["resumos_por_modelo"]["qwen/qwen3.8-27b"]
+    assert s_pass["controles_deterministicos_100pct"] is True
+    assert s_pass["ragas_context_recall_gate"] == "APROVADO"
+    assert s_pass["ragas_context_precision_gate"] == "APROVADO"
+    assert s_pass["status_modelo"] == "GATES_AUTOMATICOS_APROVADOS_REVISAO_HUMANA_PENDENTE"
+
+    ragas_fail = _FakeRagas4(
+        {
+            "faithfulness": 0.96,
+            "answer_relevancy": 0.92,
+            "context_recall": 0.85,
+            "context_precision": 0.82,
+        }
+    )
+    with patch(
+        "evals.runners.semana4_avaliacao.ollama_identity",
+        return_value={"version": "0.32.0", "models": {}},
+    ):
+        res_fail = evaluate_report(
+            report_path=report_path,
+            eval_dir=tmp_path / "eval_fail",
+            contracts_file=dataset_path,
+            judge=_FakeJudge(rubric_ok),
+            ragas_evaluator=ragas_fail,
+            com_ragas=True,
+        )
+    s_fail = res_fail["resumos_por_modelo"]["qwen/qwen3.8-27b"]
+    assert s_fail["ragas_context_recall_gate"] == "REPROVADO"
+    assert s_fail["ragas_context_precision_gate"] == "REPROVADO"
+    assert s_fail["status_modelo"] == "REPROVADO_OU_COM_RESSALVAS"
