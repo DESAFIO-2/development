@@ -48,6 +48,10 @@ class RetrievalHitDTO:
     text: str
     matched_dcb: str | None = None
     retriever_name: str = "hybrid_dcb_rrf"
+    valid_from: str | None = None
+    valid_to: str | None = None
+    recorded_at: str | None = None
+    superseded_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

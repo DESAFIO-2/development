@@ -97,6 +97,12 @@ def test_extracao_texto_livre_farmaco_ficticio_lasa_forma_em_gotas_e_decimal(
     assert fict_dec.itens_extraidos[0].status == "NAO_RESOLVIDO"
     assert fict_dec.itens_extraidos[0].concentracao_detectada == "2.5mg"
 
+    # Concentração percentual ("5%") em fármaco fora do elenco também deve ser extraída.
+    fict_pct = extractor.extrair("Tem minoxidil 5% no SUS?")
+    assert len(fict_pct.itens_extraidos) == 1
+    assert fict_pct.itens_extraidos[0].status == "NAO_RESOLVIDO"
+    assert fict_pct.itens_extraidos[0].concentracao_detectada == "5%"
+
     # "em gotas" não pode ser cortado pelo delimitador territorial "em ".
     dip_em_gotas = extractor.extrair("Dipirona 500 mg/mL em gotas precisa de receita?")
     assert len(dip_em_gotas.itens_extraidos) == 1
@@ -393,3 +399,73 @@ def test_gate_quantitativo_onda2_suspensao_conflitos_e_zero_dano_colateral(
             danos_colaterais += 1
     assert conflitos_suspensos == len(cenarios)
     assert danos_colaterais == 0
+
+
+def test_ra_ambigua_ou_fora_do_df_nao_cai_na_ra_do_cadastro(
+    matcher: TabularDCBMatcher, extractor: FreeTextExtractor
+) -> None:
+    # Menção explicitamente ambígua na pergunta NÃO pode herdar RA do cadastro ("Taguatinga").
+    res_amb = merge_structured_and_free_text(
+        [],
+        "Tem estoque de dipirona 500 mg em Planaltina ou Ceilândia?",
+        matcher=matcher,
+        extractor=extractor,
+        regiao_administrativa="Taguatinga",
+    )
+    assert res_amb.territorio.status == "RA_NAO_RESOLVIDA"
+    assert res_amb.territorio.motivo == "AMBIGUA"
+    assert res_amb.territorio.ra_canonica is None
+    assert {"Planaltina", "Ceilândia"} <= set(res_amb.territorio.candidatos_ambiguos)
+
+    res_polos = merge_structured_and_free_text(
+        [],
+        "Tem estoque no CEAF Asa Sul ou CEAF Gama?",
+        matcher=matcher,
+        extractor=extractor,
+        regiao_administrativa="Taguatinga",
+    )
+    assert res_polos.territorio.status == "RA_NAO_RESOLVIDA"
+    assert res_polos.territorio.motivo == "AMBIGUA"
+
+    # Cidade fora do DF também NÃO pode cair na RA do cadastro.
+    res_fora = merge_structured_and_free_text(
+        [],
+        "Dipirona 500 mg precisa de receita em Goiânia?",
+        matcher=matcher,
+        extractor=extractor,
+        regiao_administrativa="Taguatinga",
+    )
+    assert res_fora.territorio.status == "RA_NAO_RESOLVIDA"
+    assert res_fora.territorio.motivo == "FORA_DO_DF"
+    assert res_fora.territorio.ra_canonica is None
+
+    # Sem nenhuma localidade na pergunta (motivo == "AUSENTE") -> herda RA do cadastro.
+    res_herda = merge_structured_and_free_text(
+        [],
+        "Tem estoque de dipirona 500 mg na UBS?",
+        matcher=matcher,
+        extractor=extractor,
+        regiao_administrativa="Taguatinga",
+    )
+    assert res_herda.territorio.status == "RA_RESOLVIDA"
+    assert res_herda.territorio.ra_canonica == "Taguatinga"
+
+
+def test_principio_ativo_sem_apresentacao_nao_vai_para_consulta_especifica_de_rota_ou_estoque(
+    matcher: TabularDCBMatcher, extractor: FreeTextExtractor
+) -> None:
+    res = merge_structured_and_free_text(
+        [],
+        "Tem estoque de metformina em Planaltina?",
+        matcher=matcher,
+        extractor=extractor,
+    )
+    assert len(res.itens) == 1
+    item = res.itens[0]
+    assert item.resolution.status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
+    assert item.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
+    assert item.suspend_specific_conclusions is True
+    assert item.suspend_stock_lookup is True
+    assert len(res.active_items) == 0
+    assert len(res.principle_only_items) == 1
+    assert res.principle_only_items[0] == item

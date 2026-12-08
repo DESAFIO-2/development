@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from app.application.pharmacy_stock import SnapshotIndisponivelError, UbsStockResponse, UbsStockRow
 from app.core.config import settings
+from app.domain.stock_dates import classificar_estado_estoque_owa
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import _is_snapshot_stale
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
@@ -74,7 +76,15 @@ class LocalUbsStockRepository:
         self._index = index
         return index
 
-    def query(self, *, q: str, codigo_produto: str, cnes: str, limite: int) -> UbsStockResponse:
+    def query(
+        self,
+        *,
+        q: str,
+        codigo_produto: str,
+        cnes: str,
+        limite: int,
+        now_utc: datetime | None = None,
+    ) -> UbsStockResponse:
         index = self._load()
         # Uma letra solta casaria com quase tudo; equivale a não filtrar pelo nome.
         tokens = [t for t in normalizar_texto_pt(q).split() if len(t) > 1]
@@ -87,16 +97,32 @@ class LocalUbsStockRepository:
             if not cnes or row.cnes == cnes
         ]
         rows.sort(key=lambda row: (row.medicamento, row.unidade, row.cnes, row.codigo_produto))
+        item_dates = [row.updated_at for row in rows if row.updated_at is not None]
+        oldest_item_date = min(item_dates) if rows and len(item_dates) == len(rows) else None
+        owa = classificar_estado_estoque_owa(
+            panel_updated_at=self._date,
+            item_updated_at=oldest_item_date,
+            positive_only=True,
+            has_record=bool(rows),
+            is_explicit_zero=False,
+            now_utc=now_utc,
+        )
         return UbsStockResponse(
             data_extracao=self._date,
             total=len(rows),
             stale_warning=(
-                _is_snapshot_stale(self._date)
+                _is_snapshot_stale(self._date, now_utc=now_utc)
                 or not rows
-                or any(_is_snapshot_stale(row.updated_at) for row in rows)
+                or any(_is_snapshot_stale(row.updated_at, now_utc=now_utc) for row in rows)
             ),
             items=[
-                row.model_copy(update={"stale_warning": _is_snapshot_stale(row.updated_at)})
+                row.model_copy(
+                    update={"stale_warning": _is_snapshot_stale(row.updated_at, now_utc=now_utc)}
+                )
                 for row in rows[:limite]
             ],
+            stock_status=owa.stock_status,
+            age_hours=owa.age_hours,
+            panel_updated_at_utc=owa.panel_updated_at_utc,
+            suppressed=owa.suppressed,
         )

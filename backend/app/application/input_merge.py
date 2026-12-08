@@ -18,6 +18,7 @@ from app.retrieval.text_normalizer import normalizar_texto_pt
 ItemSource = Literal["form_ocr", "free_text"]
 CoverageStatus = Literal[
     "ATIVO",
+    "ATIVO_APENAS_PRINCIPIO_ATIVO",
     "SUSPENSO_POR_CONFLITO",
     "AGUARDANDO_CONFIRMACAO",
     "NAO_RESOLVIDO",
@@ -71,8 +72,19 @@ class InputMergeResult:
 
     @property
     def active_items(self) -> tuple[MergedMedicationItem, ...]:
-        """Itens não suspensos, liberados para consulta específica de cobertura, rota e estoque."""
-        return tuple(item for item in self.itens if not item.suspend_specific_conclusions)
+        """Itens com apresentação confirmada (VMP), liberados para rota específica e estoque."""
+        return tuple(
+            item
+            for item in self.itens
+            if item.coverage_status == "ATIVO" and not item.suspend_specific_conclusions
+        )
+
+    @property
+    def principle_only_items(self) -> tuple[MergedMedicationItem, ...]:
+        """Itens resolvidos apenas ao nível do princípio ativo (VTM): sem rota/estoque fechado."""
+        return tuple(
+            item for item in self.itens if item.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
+        )
 
     @property
     def suspended_items(self) -> tuple[MergedMedicationItem, ...]:
@@ -104,8 +116,10 @@ def _montar_item(
 
 
 def _coverage_status_para_resolucao(res: MedicationResolution) -> CoverageStatus:
-    if res.status in {"RESOLVIDO_APRESENTACAO", "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"}:
+    if res.status == "RESOLVIDO_APRESENTACAO":
         return "ATIVO"
+    if res.status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO":
+        return "ATIVO_APENAS_PRINCIPIO_ATIVO"
     if res.status == "AMBIGUO_DESAMBIGUACAO":
         return "AGUARDANDO_CONFIRMACAO"
     return "NAO_RESOLVIDO"
@@ -189,10 +203,13 @@ def merge_structured_and_free_text(
     """
     extracao = extractor.extrair(pergunta_adicional or "")
 
-    # Resolve território priorizando menção explícita na pergunta; fallback para RA do request.
+    # Resolve território priorizando menção explícita na pergunta; fallback para RA do cadastro
+    # APENAS quando nenhuma localidade foi mencionada (motivo == "AUSENTE"). Nunca sobrescreve
+    # menção explicitamente ambígua ("Planaltina ou Ceilândia") ou fora do DF ("Goiânia").
     territorio = extracao.territorio
     if (
         territorio.status == "RA_NAO_RESOLVIDA"
+        and territorio.motivo == "AUSENTE"
         and regiao_administrativa.strip()
         and normalizar_texto_pt(regiao_administrativa) != "distrito federal"
     ):

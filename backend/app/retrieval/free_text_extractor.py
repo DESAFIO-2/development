@@ -187,12 +187,45 @@ _NON_DRUG_COMMON_WORDS: frozenset[str] = frozenset(
 
 _DOSE_NEAR_TOKEN_RE = re.compile(
     r"\b(?P<cand>[a-z]{5,})\s+"
-    r"(?P<dose>\d+(?:[.,]\d+)*\s*(?:mcg|mg|g|ui|ml|meq|u|%)(?:\s*/\s*(?:\d+\s*)?(?:ml|g|dose))?)\b",
+    r"(?P<dose>\d+(?:[.,]\d+)*\s*(?:mcg|mg|g|ui|ml|meq|u|%)"
+    r"(?:\s*/\s*(?:\d+\s*)?(?:ml|g|dose))?)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _RELEASE_NEAR_TOKEN_RE = re.compile(
     r"\b(?P<cand>[a-z]{5,})\s+(?P<rel>ap|xr|cr|sr|lp|retard)\b",
     re.IGNORECASE,
+)
+
+
+TerritorialMotivo = Literal["RESOLVIDA", "AUSENTE", "AMBIGUA", "FORA_DO_DF"]
+
+_CIDADES_FORA_DF: frozenset[str] = frozenset(
+    {
+        "goiania",
+        "anapolis",
+        "valparaiso",
+        "aguas lindas",
+        "luziania",
+        "formosa",
+        "novo gama",
+        "cidade ocidental",
+        "santo antonio do descoberto",
+        "planaltina de goias",
+        "padre bernardo",
+        "alexania",
+        "cristalina",
+        "sao paulo",
+        "rio de janeiro",
+        "belo horizonte",
+        "curitiba",
+        "salvador",
+        "recife",
+        "fortaleza",
+        "porto alegre",
+        "manaus",
+        "belem",
+        "goias",
+    }
 )
 
 
@@ -205,6 +238,8 @@ class TerritorialResolution:
     subarea: str | None = None
     polo_ceaf: str | None = None
     fonte_alias: str | None = None
+    motivo: TerritorialMotivo = "AUSENTE"
+    candidatos_ambiguos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -270,7 +305,15 @@ class TerritorialExtractor:
     def resolver(self, texto: str) -> TerritorialResolution:
         norm = normalizar_texto_pt(texto)
         if not norm:
-            return TerritorialResolution(status="RA_NAO_RESOLVIDA")
+            return TerritorialResolution(status="RA_NAO_RESOLVIDA", motivo="AUSENTE")
+
+        for cidade_fora in _CIDADES_FORA_DF:
+            if re.search(rf"(?<![a-z0-9]){re.escape(cidade_fora)}(?![a-z0-9])", norm):
+                return TerritorialResolution(
+                    status="RA_NAO_RESOLVIDA",
+                    motivo="FORA_DO_DF",
+                    fonte_alias=cidade_fora,
+                )
 
         polos_encontrados: list[tuple[str, str, str]] = []
         for pattern, polo_nome, polo_ra in _CEAF_POLE_PATTERNS:
@@ -294,9 +337,17 @@ class TerritorialExtractor:
                 alias_por_ra.setdefault(ra, alias)
 
         ras_totais = set(subareas_por_ra) | {polo_ra for _, polo_ra, _ in polos_encontrados}
-        # Múltiplos polos CEAF ou múltiplas RAs distintas -> ambíguo -> RA_NAO_RESOLVIDA.
-        if len(polos_encontrados) > 1 or len(ras_totais) != 1:
-            return TerritorialResolution(status="RA_NAO_RESOLVIDA")
+        # Múltiplos polos CEAF ou múltiplas RAs distintas -> explicitamente ambíguo.
+        if len(polos_encontrados) > 1 or len(ras_totais) > 1:
+            candidatos = tuple(sorted(ras_totais | {p for p, _, _ in polos_encontrados}))
+            return TerritorialResolution(
+                status="RA_NAO_RESOLVIDA",
+                motivo="AMBIGUA",
+                candidatos_ambiguos=candidatos,
+            )
+
+        if not ras_totais:
+            return TerritorialResolution(status="RA_NAO_RESOLVIDA", motivo="AUSENTE")
 
         ra = next(iter(ras_totais))
         subareas = set(subareas_por_ra.get(ra, set()))
@@ -318,6 +369,7 @@ class TerritorialExtractor:
             subarea=subarea_final,
             polo_ceaf=polo_ceaf,
             fonte_alias=fonte_alias,
+            motivo="RESOLVIDA",
         )
 
 
@@ -503,16 +555,22 @@ class FreeTextExtractor:
 
 
 def _restaurar_decimais_da_janela(janela_norm: str, texto_original: str) -> str:
-    """Preserva decimais como '2,5 mg/mL' que normalizar_texto_pt separa em '2 5 mg/ml'."""
+    """Preserva decimais ('2,5 mg/mL') e percentuais ('5%') removidos por normalizar_texto_pt."""
     for match in re.finditer(
-        r"\b(\d+)[,.](\d+)\s*(mcg|mg|g|ui|ml|meq|u|%)(?:\s*/\s*(?:\d+\s*)?(?:ml|g|dose))?\b",
+        r"\b(\d+)[,.](\d+)\s*(mcg|mg|g|ui|ml|meq|u|%)(?:\s*/\s*(?:\d+\s*)?(?:ml|g|dose))?(?![a-z0-9])",
         texto_original,
         re.IGNORECASE,
     ):
-        inteiro, frac, _unidade = match.group(1), match.group(2), match.group(3)
+        inteiro, frac, unidade = match.group(1), match.group(2), match.group(3)
         padrao_sep = rf"\b{re.escape(inteiro)}\s+{re.escape(frac)}\b"
+        subst = f"{inteiro}.{frac}%" if unidade == "%" else f"{inteiro}.{frac}"
         if re.search(padrao_sep, janela_norm):
-            janela_norm = re.sub(padrao_sep, f"{inteiro}.{frac}", janela_norm, count=1)
+            janela_norm = re.sub(padrao_sep, subst, janela_norm, count=1)
+    for match in re.finditer(r"\b(\d+)\s*%", texto_original):
+        inteiro = match.group(1)
+        padrao_pct = rf"\b{re.escape(inteiro)}\b(?!\s*%)"
+        if re.search(padrao_pct, janela_norm):
+            janela_norm = re.sub(padrao_pct, f"{inteiro}%", janela_norm, count=1)
     return janela_norm
 
 
@@ -528,6 +586,7 @@ __all__ = [
     "FreeTextExtractor",
     "IntentType",
     "TerritorialExtractor",
+    "TerritorialMotivo",
     "TerritorialResolution",
     "TerritorialStatus",
     "extrair_contexto_livre",
