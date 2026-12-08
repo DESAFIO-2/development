@@ -348,3 +348,15 @@ def test_semana4_comparativo_groq_sem_ollama_e_com_consentimento(
     assert gen_report["casos_planejados"] == 6
     casos_gen = gen_report["resultados_por_modelo"]["qwen3.5:4b"]
     assert [c["case_id"] for c in casos_gen][0] == "gen_ceaf_gama_endereco"
+
+    with pytest.raises(ValueError, match="request_interval_seconds"):
+        run_comparison(
+            run_dir=tmp_path / "intervalo_invalido",
+            models=["qwen3.5:4b"],
+            base_url="http://localhost:11434",
+            timeout_seconds=10.0,
+            synthetic_smoke=True,
+            limit=1,
+            request_interval_seconds=-0.5,
+            services=services,
+        )
