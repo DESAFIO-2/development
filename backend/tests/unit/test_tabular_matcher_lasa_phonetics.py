@@ -269,3 +269,31 @@ def test_gate_quantitativo_onda2_lasa_ficticios_e_vtm_vs_vmp(matcher: TabularDCB
         ):
             acertos_vtm_vmp += 1
     assert acertos_vtm_vmp == len(pares_vtm_vmp)
+
+
+def test_filtro_frequencia_caracteres_preserva_candidatos_foneticos_e_lasa(
+    matcher: TabularDCBMatcher,
+) -> None:
+    # Confirma que a cota inferior exata por frequência de caracteres mantém a mesma
+    # detecção para colisões LASA, erros ortográficos e consultas administrativas.
+    casos_lasa = (
+        "clonazepan",
+        "clonazepina",
+        "losartanna",
+        "losartan na",
+        "hidralasina",
+        "predinisona",
+        "carbamazepinna",
+        "metforminna",
+        "amoxicilinna",
+        "sinvastatinna",
+    )
+    for consulta in casos_lasa:
+        cands = matcher._candidatos_foneticos_restritos(consulta)
+        assert cands, f"Filtro descartou candidato esperado para {consulta}"
+        assert any(item[3] is not None for item in cands), f"Par LASA perdido para {consulta}"
+
+    assert (
+        matcher._candidatos_foneticos_restritos("validade receita documentos protocolo cadastro")
+        == []
+    )

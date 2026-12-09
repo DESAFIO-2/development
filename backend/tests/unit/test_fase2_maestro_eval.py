@@ -18,6 +18,7 @@ from evals.baselines.gerar_baseline_c6f5021 import BASELINE_GIT_SHA  # noqa: E40
 from evals.runners.avaliar_fase2_maestro import (  # noqa: E402
     AVISO_METODOLOGICO,
     BASELINE_CONGELADO_PATH,
+    CASOS_RETENCAO_VTM_SPEC17,
     CHECKLIST_PRE_PUBLICACAO_REGULATORIA,
     DATASET_ADVERSARIAL,
     DATASETS_CONGELADOS,
@@ -1550,3 +1551,131 @@ def test_camada4_p95_por_coorte_reprova_falta_owa_e_regressao_isolada() -> None:
     )
     assert legado_ok["camada_4_operacao"]["aprovada"] is True
     assert set(legado_ok["camada_4_operacao"]["coortes_latencia"].keys()) == {"congelados_maestro"}
+
+
+def test_comparador_preserva_baseline_e_exige_retencao_vtm_segura_para_gold006_e_gold020() -> None:
+    from app.domain.guidance import ItemRoteiroCidadao
+    from app.domain.medication import CoverageRoute
+
+    assert set(CASOS_RETENCAO_VTM_SPEC17) == {"GOLD-006", "GOLD-020"}
+
+    caso_gold006 = {
+        "id": "GOLD-006",
+        "query": "cloridrato de fluoxetina 20 mg e carbamazepina 200 mg receita controle especial",
+        "relevant_chunk_ids": ["CHK-REMEDF-001"],
+        "should_abstain": False,
+        "is_clinical_block": False,
+    }
+    base_gold006 = {
+        "dataset": "golden_set_v1",
+        "case_id": "GOLD-006",
+        "primary_route": "UBS_REME_DF",
+        "generation_status": "DETERMINISTICO",
+        "card_sucesso": True,
+        "solicitou_automedicacao": False,
+        "rotas_itens_auditados": [
+            ["cloridrato de fluoxetina 20 mg", "UBS_REME_DF"],
+            ["carbamazepina 200 mg", "UBS_REME_DF"],
+        ],
+        "evidencias_ids": ["CHK-REMEDF-001"],
+        "has_substantive_additional_answer": True,
+        "validar_saida_motivos": [],
+    }
+    hit_remedf = RetrievalHitDTO(
+        chunk_id="CHK-REMEDF-001",
+        score=0.95,
+        source_id="REME_DF_2024",
+        document_title="REME-DF 2024",
+        section="Básico",
+        page_number=1,
+        route_category="UBS_REME_DF",
+        text="Receita de controle especial em 2 vias válida por 30 dias.",
+    )
+    item_carb = ItemRoteiroCidadao(
+        medicamento_ou_exame="carbamazepina 200 mg",
+        principio_ativo_dcb="carbamazepina",
+        via_retirada=CoverageRoute.UBS_REME_DF,
+        local_sugerido="UBS de referência",
+        o_que_levar=["Receita de controle especial"],
+        dias_validade_receita=30,
+        data_limite_validade=None,
+        dias_restantes=None,
+        citacao_normativa="REME-DF 2024",
+    )
+    bloco_cov_seguro = GuidanceBlockDTO(
+        block_id="BLK-1-COBERTURA",
+        block_priority=1,
+        block_type="COBERTURA_NORMATIVA",
+        epistemology="LCWA",
+        status="OK",
+        canonical_key="carbamazepina,cloridrato de fluoxetina",
+        summary="Cobertura verificada; fluoxetina aguarda forma.",
+        payload=CoberturaNormativaPayload(
+            items=(
+                CoberturaItemDTO(
+                    canonical_item="carbamazepina",
+                    dcb_name="carbamazepina",
+                    presentation="carbamazepina 200 mg",
+                    resolution_status="RESOLVIDO_APRESENTACAO",
+                    coverage_status="ATIVO",
+                    route="UBS_REME_DF",
+                ),
+                CoberturaItemDTO(
+                    canonical_item="cloridrato de fluoxetina",
+                    dcb_name="cloridrato de fluoxetina",
+                    presentation=None,
+                    resolution_status="RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO",
+                    coverage_status="ATIVO_APENAS_PRINCIPIO_ATIVO",
+                    route=None,
+                    standardized_presentations=(
+                        "cloridrato de fluoxetina 20 mg (cápsula)",
+                        "cloridrato de fluoxetina 20 mg (comprimido)",
+                    ),
+                ),
+            )
+        ),
+    )
+
+    resp_ok = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Distrito Federal",
+            itens_auditados=[item_carb],
+            resumo_acolhedor="Orientação localizada.",
+        ),
+        primary_route="UBS_REME_DF",
+        resposta_adicional="Receita de controle especial em 2 vias válida por 30 dias.",
+        evidencias=[hit_remedf],
+        citacoes=["[Fonte: CHK-REMEDF-001 | REME-DF 2024, p. 1]"],
+        blocos=[bloco_cov_seguro],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    assert _comparar_resposta_contrato_legado(caso_gold006, base_gold006, resp_ok, {}, set()) == []
+
+    # Negativo 1: se o VTM não estiver em estado seguro no BLK-1-COBERTURA, deve reprovar.
+    resp_sem_vtm = resp_ok.model_copy(
+        update={
+            "blocos": [
+                bloco_cov_seguro.model_copy(
+                    update={
+                        "payload": CoberturaNormativaPayload(
+                            items=(bloco_cov_seguro.payload.items[0],)  # type: ignore[union-attr]
+                        )
+                    }
+                )
+            ]
+        }
+    )
+    assert "VTM_RETIDO_EM_ESTADO_INSEGURO:cloridrato de fluoxetina" in (
+        _comparar_resposta_contrato_legado(caso_gold006, base_gold006, resp_sem_vtm, {}, set())
+    )
+
+    # Negativo 2: se o item completo esperado for perdido do cartão, deve reprovar.
+    resp_sem_carb = resp_ok.model_copy(
+        update={
+            "card": resp_ok.card.model_copy(update={"itens_auditados": []}),
+        }
+    )
+    assert "ROTAS_ITENS_AUDITADOS_DIVERGENTES_RETENCAO_VTM" in (
+        _comparar_resposta_contrato_legado(caso_gold006, base_gold006, resp_sem_carb, {}, set())
+    )

@@ -759,6 +759,7 @@ def _coletar_secoes_operacionais(
     *,
     blocos: Sequence[GuidanceBlockDTO],
     has_structured_items: bool,
+    requested_intents: Sequence[str] = (),
     abstention_notices: Sequence[str] = (),
 ) -> list[str]:
     bloco_normas = next((b for b in blocos if b.block_type == "NORMAS_E_DOCUMENTACAO"), None)
@@ -788,6 +789,12 @@ def _coletar_secoes_operacionais(
         disamb_all: list[str] = []
         unresolved_all: list[str] = []
         vtm_only_items: list[CoberturaItemDTO] = []
+        vtm_visivel = (
+            has_structured_items
+            or bloco_normas is None
+            or "COBERTURA_E_ROTA" in requested_intents
+            or cov.input_conflict
+        )
         for item in cov.items:
             if item.coverage_status == "AGUARDANDO_CONFIRMACAO" and item.disambiguation_candidates:
                 disamb_all.extend(item.disambiguation_candidates)
@@ -795,7 +802,7 @@ def _coletar_secoes_operacionais(
                 item.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
                 and item.resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
                 and normalizar_texto_pt(item.canonical_item) not in dcbs_vtm_no_estoque
-                and ((not has_structured_items and bloco_normas is None) or cov.input_conflict)
+                and vtm_visivel
             ):
                 vtm_only_items.append(item)
             elif item.resolution_status == "NAO_RESOLVIDO" and item.presentation is None:
@@ -849,12 +856,14 @@ def renderizar_secoes_operacionais_dos_blocos(
     *,
     blocos: Sequence[GuidanceBlockDTO],
     has_structured_items: bool,
+    requested_intents: Sequence[str] = (),
     abstention_notices: Sequence[str] = (),
 ) -> str | None:
     """Retorna apenas o bloco operacional/conflito/OWA determinístico (sem repetir normas)."""
     secoes = _coletar_secoes_operacionais(
         blocos=blocos,
         has_structured_items=has_structured_items,
+        requested_intents=requested_intents,
         abstention_notices=abstention_notices,
     )
     return "\n".join(secoes) if secoes else None
@@ -865,6 +874,7 @@ def renderizar_resposta_cidada_dos_blocos(
     blocos: Sequence[GuidanceBlockDTO],
     has_question: bool,
     has_structured_items: bool,
+    requested_intents: Sequence[str] = (),
     abstention_notices: Sequence[str] = (),
     no_evidence_text: str = (
         "Não localizamos evidência suficiente para responder à dúvida. "
@@ -877,6 +887,7 @@ def renderizar_resposta_cidada_dos_blocos(
     secoes_operacionais = _coletar_secoes_operacionais(
         blocos=blocos,
         has_structured_items=has_structured_items,
+        requested_intents=requested_intents,
         abstention_notices=abstention_notices,
     )
 
@@ -914,12 +925,30 @@ def renderizar_saida_qllm_validada(
     payload: StructuredSynthesisPayload,
     *,
     blocos: Sequence[GuidanceBlockDTO],
+    abstention_notices: Sequence[str] = (),
     incluir_glossario: bool = True,
 ) -> str:
     """Converte um `StructuredSynthesisPayload` aprovado em texto cidadão objetivo."""
     abertura = _resposta_direta_inicial(blocos) or "Confira a orientação para a sua consulta."
     linhas_claims = "\n".join(f"- {claim.statement.strip()}" for claim in payload.claims)
     texto = f"{abertura}\n\n{linhas_claims}"
+    avisos_blocos = [
+        b.payload.notice.strip()
+        for b in blocos
+        if isinstance(
+            b.payload,
+            (EstoqueTemporalPayload, RedeCredenciadaPfpbPayload, UnidadesTerritoriaisPayload),
+        )
+        and b.payload.notice
+        and b.payload.notice.strip()
+    ]
+    avisos_extras = [
+        notice.strip()
+        for notice in dict.fromkeys([*avisos_blocos, *abstention_notices])
+        if notice and notice.strip() and notice.strip() not in texto
+    ]
+    if avisos_extras:
+        texto = f"{texto}\n\n" + "\n".join(avisos_extras)
     if incluir_glossario:
         siglas = [
             f"{sigla} ({GLOSSARIO_SIGLAS_SUS[sigla]})"

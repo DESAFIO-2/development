@@ -129,6 +129,7 @@ def _resolver_rota_primaria(
     input_conflict: bool,
     suspend_specific_conclusions: bool,
     disambiguation_candidates: Sequence[str],
+    requested_intents: Sequence[str] = (),
 ) -> str:
     if input_conflict and suspend_specific_conclusions:
         return "ORIENTACAO_NORMATIVA" if normative_hits else "CONFLITO_ENTRADA"
@@ -162,8 +163,9 @@ def _resolver_rota_primaria(
         or (
             isinstance(b.payload, CoberturaNormativaPayload)
             and any(i.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO" for i in b.payload.items)
-            and not request.itens
-            and not normative_hits
+            and (
+                bool(request.itens) or not normative_hits or "COBERTURA_E_ROTA" in requested_intents
+            )
         )
         for b in blocos
     )
@@ -266,6 +268,7 @@ def synthesize(
         blocos=blocos,
         has_question=bool(request.pergunta_adicional),
         has_structured_items=bool(request.itens),
+        requested_intents=intents_detected,
         abstention_notices=abstention_notices,
         no_evidence_text=NO_EVIDENCE,
     )
@@ -387,7 +390,22 @@ def synthesize(
                     and validacao.payload is not None
                     and validacao.payload.claims
                 ):
-                    additional = renderizar_saida_qllm_validada(validacao.payload, blocos=blocos)
+                    composta = renderizar_saida_qllm_validada(
+                        validacao.payload,
+                        blocos=blocos,
+                        abstention_notices=abstention_notices,
+                    )
+                    res_final = validar_saida(_mascarar_catalogo_dos_blocos(composta, blocos), ids)
+                    owa_final = detectar_violacao_owa_texto(
+                        composta, stock_statuses_blocos, tem_pfpb=tem_pfpb_bloco
+                    )
+                    if res_final.aprovada and not owa_final:
+                        additional = composta
+                    else:
+                        metadata.status = "SAIDA_REJEITADA"
+                        metadata.error_code = (
+                            owa_final[0] if owa_final else f"ESTAGIO4_SAIDA_{res_final.motivos[0]}"
+                        )
                 elif (
                     validacao.estagio_falha == 1
                     and result.error_code is not None
@@ -468,6 +486,7 @@ def synthesize(
         input_conflict=input_conflict,
         suspend_specific_conclusions=suspend_specific_conclusions,
         disambiguation_candidates=disambiguation_candidates,
+        requested_intents=intents_detected,
     )
 
     # Validar também o caminho determinístico e todos os campos exibidos do cartão.

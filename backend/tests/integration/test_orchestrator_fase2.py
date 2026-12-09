@@ -1065,3 +1065,261 @@ def test_api_orchestrate_service_container_qllm_quarentena_4_cenarios(
             assert d_np["generation"]["status"] == "ABSTENCAO"
         finally:
             container_mod.set_services(None)
+
+
+def test_vtm_estruturado_nao_fecha_rota_e_preserva_aviso_em_caso_misto_e_com_normas(
+    orchestrator: LangGraphOrchestrator,
+) -> None:
+    from app.application.agents import CoberturaNormativaPayload
+
+    # 1) Budesonida possui múltiplas rotas (CEAF, PFPB, UBS): sem concentração/forma, não pode
+    #    fechar rota pelo AuditPrescriptionUseCase.
+    resp_bud, _ = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Planaltina",
+            itens=[MedicationItemInput(nome_digitado="Budesonida")],
+        )
+    )
+    assert resp_bud.card.itens_auditados == []
+    assert resp_bud.primary_route == "AGUARDANDO_CONFIRMACAO"
+    bloco_bud = next(b for b in resp_bud.blocos if isinstance(b.payload, CoberturaNormativaPayload))
+    assert isinstance(bloco_bud.payload, CoberturaNormativaPayload)
+    assert len(bloco_bud.payload.items) == 1
+    assert (
+        bloco_bud.payload.items[0].resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
+    )
+    assert bloco_bud.payload.items[0].coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
+    assert bloco_bud.payload.items[0].route is None
+    assert len(bloco_bud.payload.items[0].standardized_presentations) >= 2
+
+    # 2) VTM estruturado + pergunta que aciona bloco de normas deve receber aviso de apresentação.
+    resp_vtm_normas, _ = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Planaltina",
+            itens=[MedicationItemInput(nome_digitado="Metformina")],
+            pergunta_adicional="Quais documentos levar para retirar por procuração?",
+        )
+    )
+    assert resp_vtm_normas.card.itens_auditados == []
+    assert resp_vtm_normas.primary_route == "AGUARDANDO_CONFIRMACAO"
+    assert any(b.block_type == "NORMAS_E_DOCUMENTACAO" for b in resp_vtm_normas.blocos)
+    txt_vtm_normas = (resp_vtm_normas.resposta_adicional or "").lower()
+    assert "cloridrato de metformina" in txt_vtm_normas
+    assert "concentração e forma farmacêutica" in txt_vtm_normas
+
+    # 3) Caso misto: VTM estruturado (Metformina) + item completo (Losartana 50 mg) com normas.
+    resp_misto, _ = orchestrator.executar_com_estado(
+        AgentRequest(
+            regiao_administrativa="Planaltina",
+            itens=[
+                MedicationItemInput(nome_digitado="Metformina"),
+                MedicationItemInput(nome_digitado="Losartana potássica 50 mg comprimido"),
+            ],
+            pergunta_adicional="Qual a validade da receita e onde retiro?",
+        )
+    )
+    assert len(resp_misto.card.itens_auditados) == 1
+    assert "losartana" in resp_misto.card.itens_auditados[0].medicamento_ou_exame.lower()
+    assert resp_misto.primary_route == "FARMACIA_POPULAR"
+    bloco_misto = next(
+        b for b in resp_misto.blocos if isinstance(b.payload, CoberturaNormativaPayload)
+    )
+    assert isinstance(bloco_misto.payload, CoberturaNormativaPayload)
+    met_item = next(
+        i for i in bloco_misto.payload.items if "metformina" in i.canonical_item.lower()
+    )
+    assert met_item.resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
+    assert met_item.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
+    assert met_item.route is None
+    assert any(b.block_type == "NORMAS_E_DOCUMENTACAO" for b in resp_misto.blocos)
+    txt_misto = (resp_misto.resposta_adicional or "").lower()
+    assert "cloridrato de metformina" in txt_misto
+    assert "apresentações padronizadas" in txt_misto
+
+    # 4) Texto livre VTM com normas + cobertura também preserva lista de apresentações.
+    resp_ft_vtm = orchestrator.executar(
+        AgentRequest(
+            regiao_administrativa="Planaltina",
+            pergunta_adicional="Qual a validade da receita de metformina e tem cobertura?",
+        )
+    )
+    txt_ft_vtm = (resp_ft_vtm.resposta_adicional or "").lower()
+    assert "cloridrato de metformina" in txt_ft_vtm
+    assert "apresentações padronizadas" in txt_ft_vtm
+
+
+def test_qllm_preserva_abstention_notices_e_valida_saida_apos_composicao(
+    services: ServiceContainer,
+) -> None:
+    from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+    from app.application.use_cases.synthesize_guidance import synthesize
+    from app.domain.guidance import CitizenGuidanceCard
+    from app.infrastructure.llm.generator import PROMPT_VERSION_QLLM_BLOCOS
+
+    class _QLLMValid(GeneratorPort):
+        prompt_version = PROMPT_VERSION_QLLM_BLOCOS
+        provedor_externo = False
+
+        def generate(
+            self,
+            question: str,
+            evidences: tuple[RetrievalHitDTO, ...] = (),
+            *,
+            rag_mode: bool | None = None,
+        ) -> GenerationResultDTO:
+            _ = evidences, rag_mode
+            dados = json.loads(question.split("\n", 1)[1])
+            claims = [
+                {"block_id": b["block_id"], "statement": f"Resumo de {b['block_type']}."}
+                for b in dados["blocos"]
+                if b["status"] in {"OK", "STALE", "UNAVAILABLE"}
+                or (
+                    b["status"] == "SKIPPED"
+                    and (
+                        b.get("payload", {}).get("notice")
+                        or b.get("payload", {}).get("input_conflict")
+                        or b.get("payload", {}).get("suspended_by_conflict")
+                        or b.get("payload", {}).get("presentation_confirmation_required")
+                    )
+                )
+            ]
+            return GenerationResultDTO(
+                text=json.dumps(
+                    {
+                        "direct_answer": "Confira a orientação abaixo.",
+                        "claims": claims,
+                        "glossary_terms": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                provider="qllm_stub",
+                model_name="qllm-v1",
+                grounded=True,
+                execution_kind="llm",
+                finish_reason="stop",
+            )
+
+    orch_q = build_orchestrator(services, _QLLMValid())
+    resp = orch_q.executar(
+        AgentRequest(
+            regiao_administrativa="Planaltina",
+            pergunta_adicional=(
+                "Quais farmácias populares credenciadas em Planaltina ou Ceilândia "
+                "e tem estoque de dipirona 500 mg?"
+            ),
+        ),
+        autorizar_ia_externa=True,
+    )
+    assert resp.generation.status == "GERADO"
+    assert not resp.generation.fallback_used
+    assert "território ambíguo na pergunta" in (resp.resposta_adicional or "").lower()
+
+    # Se um aviso anexado após a síntese violar os guardrails na composição final, rejeita e cai
+    # para fallback seguro (tanto por PII quanto por violação OWA).
+    from app.agents.specialists import AggregatorBarrierResult, ProvenanceAllowlist
+
+    barrier_base = consolidar_barreira_agregadora(
+        outcomes=[
+            SpecialistOutcome(
+                specialist="specialist_coverage",
+                status="OK",
+                intents_covered=("COBERTURA_E_ROTA",),
+                payload={"items": []},
+            ),
+            SpecialistOutcome(
+                specialist="specialist_territorial",
+                status="EMPTY",
+                intents_covered=(),
+                payload={"pfpb": {"status": "EMPTY"}, "sus_df": {"status": "SKIPPED"}},
+            ),
+        ],
+        requested_intents=("COBERTURA_E_ROTA", "REDE_PFPB"),
+        audit_hits=[],
+        normative_hits=[],
+        input_conflict=False,
+        conflict_warnings=(),
+        resolved_ra=None,
+    )
+    barrier_pii_aviso = AggregatorBarrierResult(
+        ordered_outcomes=barrier_base.ordered_outcomes,
+        requested_intents=barrier_base.requested_intents,
+        resolved_intents=barrier_base.resolved_intents,
+        missing_intents=barrier_base.missing_intents,
+        abstention_notices=("Informe seu CPF 529.982.247-25 para continuar.",),
+        provenance=barrier_base.provenance,
+        block_skeletons=barrier_base.block_skeletons,
+    )
+    resp_pii_pos = synthesize(
+        request=AgentRequest(pergunta_adicional="Tem Farmácia Popular?"),
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Distrito Federal",
+            itens_auditados=[],
+            resumo_acolhedor="Orientação localizada.",
+        ),
+        audit_hits=[],
+        normative_hits=[],
+        generator=_QLLMValid(),
+        strict=False,
+        public_context=services.public_context,
+        barrier=barrier_pii_aviso,
+    )
+    assert resp_pii_pos.generation.status == "SAIDA_REJEITADA"
+    assert resp_pii_pos.generation.fallback_used is True
+    assert resp_pii_pos.generation.error_code in {
+        "ESTAGIO4_SAIDA_PII_CPF",
+        "VALIDACAO_RESPOSTA_FINAL",
+    }
+    assert "529.982.247-25" not in resp_pii_pos.model_dump_json()
+
+    with patch(
+        "app.application.use_cases.synthesize_guidance.renderizar_saida_qllm_validada",
+        return_value="O item está sem estoque na UBS hoje.",
+    ):
+        barrier_owa = AggregatorBarrierResult(
+            ordered_outcomes=(
+                SpecialistOutcome(
+                    specialist="specialist_stock",
+                    status="EMPTY",
+                    intents_covered=("ESTOQUE_DISPONIBILIDADE",),
+                    payload={
+                        "entries": [
+                            {
+                                "canonical_item": "dipirona 500 mg",
+                                "source": "ubs",
+                                "stock_status": "NOT_IN_PARTIAL_SNAPSHOT_OWA",
+                                "suppressed": False,
+                                "inferred_out_of_stock_prohibited": True,
+                                "unidades_com_registro": [],
+                            }
+                        ]
+                    },
+                ),
+            ),
+            requested_intents=("ESTOQUE_DISPONIBILIDADE",),
+            resolved_intents=("ESTOQUE_DISPONIBILIDADE",),
+            missing_intents=(),
+            abstention_notices=(),
+            provenance=ProvenanceAllowlist(
+                stock_statuses=(("dipirona 500 mg", "ubs", "NOT_IN_PARTIAL_SNAPSHOT_OWA"),)
+            ),
+            block_skeletons=(),
+        )
+        resp_pos = synthesize(
+            request=AgentRequest(pergunta_adicional="Tem estoque de dipirona 500 mg?"),
+            card=CitizenGuidanceCard(
+                sucesso=True,
+                regiao_administrativa="Planaltina",
+                itens_auditados=[],
+                resumo_acolhedor="Consulta realizada.",
+            ),
+            audit_hits=[],
+            normative_hits=[],
+            generator=_QLLMValid(),
+            strict=False,
+            public_context=services.public_context,
+            barrier=barrier_owa,
+        )
+    assert resp_pos.generation.status == "SAIDA_REJEITADA"
+    assert resp_pos.generation.fallback_used is True
+    assert resp_pos.generation.error_code == "ESTAGIO4_VIOLACAO_OWA_RUPTURA"

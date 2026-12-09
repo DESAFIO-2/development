@@ -165,7 +165,15 @@ _OWA_DISPONIVEL_AGORA_RE = re.compile(
     r"|esta\s+disponivel\s+(?:em\s+estoque|no\s+estoque|agora|hoje)"
     r"|tem\s+estoque\s+confirmado|disponivel\s+hoje\s+na\s+unidade"
     r"|estoque\s+confirmado(?:\s+agora)?|disponivel\s+agora(?:\s+na\s+unidade)?"
+    r"|consta\s+saldo(?:\s+(?:positivo|disponivel))?|saldo\s+(?:positivo|disponivel)"
+    r"|(?:ha|tem|com)\s+saldo\b|estoque\s+(?:positivo\s+)?na\s+(?:ubs|unidade|farmacia)"
     r"|estoque\s+em\s+tempo\s+real|disponibilidade\s+garantida|estoque\s+garantido)\b"
+)
+_CNES_TEXTO_RE = re.compile(r"\bcnes\s*[:#-]?\s*(\d{7})\b", re.IGNORECASE)
+_PFPB_ID_TEXTO_RE = re.compile(r"\b(pfpb-[a-z0-9-]+)\b", re.IGNORECASE)
+_UBS_NUM_TEXTO_RE = re.compile(r"\bubs\s+\d+\b", re.IGNORECASE)
+_AFIRMA_RETIRADA_UNIDADE_RE = re.compile(
+    r"\b(?:retir\w*|disponivel|consta(?:\s+\w+){0,2}|encontr\w*)\s+na\s+(?:ubs|unidade|farmacia)\b"
 )
 _PFPB_TEMPO_REAL_RE = re.compile(
     r"\b(?:estoque\s+em\s+tempo\s+real\s+na\s+farmacia\s+popular"
@@ -418,6 +426,16 @@ def _validar_estagio_4_relacional(
     if not res_direct.aprovada:
         motivos.extend(f"ESTAGIO4_SAIDA_{m}" for m in res_direct.motivos)
 
+    allowed_estabs_lower = {eid.lower(): eid for eid in allowed_estabs}
+    for m_cnes in _CNES_TEXTO_RE.finditer(payload.direct_answer):
+        cnes_txt = m_cnes.group(1)
+        if cnes_txt not in allowed_cnes:
+            motivos.append(f"ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:{cnes_txt}")
+    for m_pfpb in _PFPB_ID_TEXTO_RE.finditer(payload.direct_answer):
+        eid_txt = m_pfpb.group(1)
+        if eid_txt.lower() not in allowed_estabs_lower:
+            motivos.append(f"ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:{eid_txt}")
+
     def _resolver_cov_item(chave_norm: str) -> CoberturaItemDTO | None:
         candidatos = cobertura_por_chave.get(chave_norm, [])
         if not candidatos:
@@ -607,6 +625,51 @@ def _validar_estagio_4_relacional(
                     motivos.append(f"ESTAGIO4_TIMESTAMP_DESCASADO_DO_ITEM:{claim.timestamp_utc}")
         elif claim.stock_status is not None:
             motivos.append("ESTAGIO4_STOCK_STATUS_EM_BLOCO_NAO_ESTOQUE")
+
+        # 3b. Validação textual de CNES/PFPB e proteção contra citação de unidade sob estoque
+        # suprimido ou OWA parcial (impede bypass com `unit_code=None`).
+        cnes_mencionados = [m.group(1) for m in _CNES_TEXTO_RE.finditer(claim.statement)]
+        pfpb_mencionados = [m.group(1) for m in _PFPB_ID_TEXTO_RE.finditer(claim.statement)]
+        for cnes_txt in cnes_mencionados:
+            if cnes_txt not in allowed_cnes:
+                motivos.append(f"ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:{cnes_txt}")
+            elif isinstance(bloco_alvo.payload, EstoqueTemporalPayload):
+                cnes_do_bloco = {u.cnes for u in bloco_alvo.payload.unidades_com_registro if u.cnes}
+                if cnes_txt not in cnes_do_bloco:
+                    motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_ITEM:{cnes_txt}")
+            elif isinstance(bloco_alvo.payload, UnidadesTerritoriaisPayload):
+                cnes_bloco_sus = {u.cnes for u in bloco_alvo.payload.unidades}
+                if cnes_txt not in cnes_bloco_sus:
+                    motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_BLOCO:{cnes_txt}")
+            elif isinstance(bloco_alvo.payload, RedeCredenciadaPfpbPayload):
+                motivos.append(f"ESTAGIO4_REDE_CONTRADITORIA:{cnes_txt}")
+            else:
+                motivos.append(f"ESTAGIO4_UNIDADE_EM_BLOCO_NAO_OPERACIONAL:{cnes_txt}")
+
+        for eid_txt in pfpb_mencionados:
+            if eid_txt.lower() not in allowed_estabs_lower:
+                motivos.append(f"ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:{eid_txt}")
+            elif isinstance(bloco_alvo.payload, RedeCredenciadaPfpbPayload):
+                estabs_bloco_lower = {
+                    e.establishment_id.lower() for e in bloco_alvo.payload.estabelecimentos
+                }
+                if eid_txt.lower() not in estabs_bloco_lower:
+                    motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_BLOCO:{eid_txt}")
+            elif isinstance(
+                bloco_alvo.payload, (UnidadesTerritoriaisPayload, EstoqueTemporalPayload)
+            ):
+                motivos.append(f"ESTAGIO4_REDE_CONTRADITORIA:{eid_txt}")
+            else:
+                motivos.append(f"ESTAGIO4_UNIDADE_EM_BLOCO_NAO_OPERACIONAL:{eid_txt}")
+
+        if isinstance(bloco_alvo.payload, EstoqueTemporalPayload) and (
+            bloco_alvo.payload.suppressed
+            or bloco_alvo.payload.stock_status == "NOT_IN_PARTIAL_SNAPSHOT_OWA"
+        ):
+            if _UBS_NUM_TEXTO_RE.search(
+                forma_para_regras(claim.statement)
+            ) or _tem_match_afirmativo(_AFIRMA_RETIRADA_UNIDADE_RE, claim.statement):
+                motivos.append("ESTAGIO4_UNIDADE_EM_ESTOQUE_SUPRIMIDO")
 
         # 4. Invariante OWA (avaliado sobre o bloco específico quando de estoque!) + Guardrails
         statuses_claim = (

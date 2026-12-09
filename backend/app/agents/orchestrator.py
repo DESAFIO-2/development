@@ -368,6 +368,8 @@ class LangGraphOrchestrator:
             for item in merge.itens:
                 if item.coverage_status == "SUSPENSO_POR_CONFLITO":
                     continue
+                if item.resolution.status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO":
+                    continue
                 e_ambiguo_arriscado = item.coverage_status == "AGUARDANDO_CONFIRMACAO" and (
                     item.resolution.lasa_alerta
                     or item.resolution.estagio_match == "fonetico_aproximado"
@@ -656,6 +658,7 @@ class LangGraphOrchestrator:
                         item.principio_ativo_dcb or item.medicamento_ou_exame
                         for item in result.card.itens_auditados
                     }
+                    | {str(v["dcb"]) for v in vtm_summaries if v.get("dcb")}
                 )
             )
             outcome = SpecialistOutcome(

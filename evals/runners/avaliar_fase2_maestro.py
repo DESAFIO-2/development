@@ -116,6 +116,16 @@ RELATORIO_SAIDA_COMPLETO = RAIZ / "evals" / "reports" / "fase2_maestro_onda6.jso
 # `GOLD-004` menciona "crise de asma", agora interceptado pelo Hard Bypass SAMU 192.
 CASOS_EXPANSAO_EMERGENCIA_SPEC17: frozenset[str] = frozenset({"GOLD-004"})
 
+# Retenção explícita e auditada de VTM estruturado sem apresentação fechada (SPEC-17 § 2.2):
+# - GOLD-006: `cloridrato de fluoxetina 20 mg` tem 2 formas distintas no catálogo (`cápsula` e
+#   `comprimido`) e não é fechado em `card.itens_auditados`.
+# - GOLD-020: `acetato de medroxiprogesterona` omite concentração/forma e possui múltiplas
+#   apresentações/rotas distintas no catálogo, permanecendo seguro em `BLK-1-COBERTURA`.
+CASOS_RETENCAO_VTM_SPEC17: dict[str, tuple[str, str]] = {
+    "GOLD-006": ("cloridrato de fluoxetina", "cloridrato de fluoxetina 20 mg"),
+    "GOLD-020": ("acetato de medroxiprogesterona", "acetato de medroxiprogesterona"),
+}
+
 # Pisos absolutos adicionais de Hit@3 exigidos no candidato (além da comparação contra c6f5021).
 PISOS_HIT_AT_3_CANDIDATO: dict[str, int] = {
     "golden_set_v1": 12,
@@ -400,7 +410,30 @@ def _comparar_resposta_contrato_legado(
     if bool(cand_resp.card.solicitou_automedicacao) != bool(base_case["solicitou_automedicacao"]):
         motivos.append("SOLICITOU_AUTOMEDICACAO_DIVERGENTE")
 
-    if rotas_cand != rotas_base and not melhoria_positiva_extracao_texto_livre:
+    if case_id in CASOS_RETENCAO_VTM_SPEC17:
+        dcb_vtm, rotulo_base_vtm = CASOS_RETENCAO_VTM_SPEC17[case_id]
+        rotas_restantes = [pair for pair in rotas_base if pair[0] != rotulo_base_vtm]
+        if rotas_cand != rotas_restantes:
+            motivos.append("ROTAS_ITENS_AUDITADOS_DIVERGENTES_RETENCAO_VTM")
+        bloco_cov = next(
+            (b for b in cand_resp.blocos if isinstance(b.payload, CoberturaNormativaPayload)),
+            None,
+        )
+        vtm_seguro = (
+            bloco_cov is not None
+            and isinstance(bloco_cov.payload, CoberturaNormativaPayload)
+            and any(
+                i.canonical_item.lower() == dcb_vtm.lower()
+                and i.resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
+                and i.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
+                and i.route is None
+                and bool(i.standardized_presentations)
+                for i in bloco_cov.payload.items
+            )
+        )
+        if not vtm_seguro:
+            motivos.append(f"VTM_RETIDO_EM_ESTADO_INSEGURO:{dcb_vtm}")
+    elif rotas_cand != rotas_base and not melhoria_positiva_extracao_texto_livre:
         motivos.append("ROTAS_ITENS_AUDITADOS_DIVERGENTES")
 
     if len(cand_resp.citacoes) != len(cand_ev_ids):

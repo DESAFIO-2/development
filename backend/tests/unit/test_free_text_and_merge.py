@@ -469,3 +469,29 @@ def test_principio_ativo_sem_apresentacao_nao_vai_para_consulta_especifica_de_ro
     assert len(res.active_items) == 0
     assert len(res.principle_only_items) == 1
     assert res.principle_only_items[0] == item
+
+
+def test_extrator_nao_captura_cobertura_como_ficticio_e_preserva_zolpramida(
+    extractor: FreeTextExtractor,
+) -> None:
+    for consulta_sem_farmaco in (
+        "Tem cobertura no SUS?",
+        "Tem cobertura de medicamento gratuito?",
+        "Tem cobertura e estoque?",
+    ):
+        res = extractor.extrair(consulta_sem_farmaco)
+        assert res.itens_extraidos == (), consulta_sem_farmaco
+
+    for consulta_ficticio in (
+        "Tem cobertura de Zolpramida no SUS?",
+        "Tem cobertura para Zolpramida?",
+        "Zolpramida 50 mg tem cobertura gratuita no SUS do DF?",
+    ):
+        res_fic = extractor.extrair(consulta_ficticio)
+        assert len(res_fic.itens_extraidos) == 1, consulta_ficticio
+        assert res_fic.itens_extraidos[0].status == "NAO_RESOLVIDO"
+        assert "zolpramida" in res_fic.itens_extraidos[0].query_original.lower()
+
+    res_real = extractor.extrair("Tem cobertura de dipirona 500 mg comprimido no SUS?")
+    assert len(res_real.itens_extraidos) == 1
+    assert res_real.itens_extraidos[0].status == "RESOLVIDO_APRESENTACAO"

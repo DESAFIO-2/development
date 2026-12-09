@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from app.application.catalog_labels import label_key, medication_labels
 from app.application.ports import CanonicalMedicationItem
@@ -196,7 +197,11 @@ class TabularDCBMatcher:
         self.medications = medications
         self._labels: dict[str, list[CanonicalMedicationItem]] = {}
         self._cache_nucleos_foneticos: (
-            tuple[tuple[str, str, int, tuple[str, str] | None, str], ...] | None
+            tuple[
+                tuple[str, str, int, tuple[str, str] | None, str, int, dict[str, int]],
+                ...,
+            ]
+            | None
         ) = None
         self._cache_mapa_nucleos: dict[str, str] | None = None
         indexed: list[tuple[CanonicalMedicationItem, str, tuple[str, ...], str, str]] = []
@@ -465,11 +470,20 @@ class TabularDCBMatcher:
     def _tem_concentracao_numerica(cls, concentracao: str) -> bool:
         return normalizar_texto_pt(concentracao) not in NON_NUMERIC_CONCENTRATIONS
 
+    @staticmethod
+    def _assinatura_caracteres(palavra: str) -> tuple[int, dict[str, int]]:
+        mask = 0
+        for ch in palavra:
+            offset = ord(ch) - 97
+            if 0 <= offset < 26:
+                mask |= 1 << offset
+        return mask, dict(Counter(palavra))
+
     def _obter_indice_fonetico(
         self,
     ) -> tuple[
         dict[str, str],
-        tuple[tuple[str, str, int, tuple[str, str] | None, str], ...],
+        tuple[tuple[str, str, int, tuple[str, str] | None, str, int, dict[str, int]], ...],
     ]:
         if self._cache_nucleos_foneticos is not None and self._cache_mapa_nucleos is not None:
             return self._cache_mapa_nucleos, self._cache_nucleos_foneticos
@@ -488,7 +502,14 @@ class TabularDCBMatcher:
             if nucleo not in nomes_unicos:
                 nomes_unicos[nucleo] = sorted(dcbs, key=len)[0]
         entradas = tuple(
-            (nucleo, dcb_orig, len(nucleo), LASA_LOOKUP.get(nucleo), metaphone_ptbr(nucleo))
+            (
+                nucleo,
+                dcb_orig,
+                len(nucleo),
+                LASA_LOOKUP.get(nucleo),
+                metaphone_ptbr(nucleo),
+                *self._assinatura_caracteres(nucleo),
+            )
             for nucleo, dcb_orig in nomes_unicos.items()
         )
         self._cache_mapa_nucleos = nomes_unicos
@@ -519,6 +540,7 @@ class TabularDCBMatcher:
         for token in tokens_alpha:
             tok_len = len(token)
             meta_tok = metaphone_ptbr(token)
+            mask_tok, cnt_tok = self._assinatura_caracteres(token)
             # Token igual a membro LASA ausente no catálogo (ex.: "hidroxizina" quando
             # "hidralazina" existe) aciona guarda LASA explicitamente sem chutar.
             par_direto = LASA_LOOKUP.get(token)
@@ -526,11 +548,35 @@ class TabularDCBMatcher:
                 for membro in par_direto:
                     if membro in nomes_unicos and membro != token:
                         candidatos[membro] = (membro, nomes_unicos[membro], 0, par_direto)
-            for nucleo, dcb_orig, n_len, lasa_par, meta_nucleo in entradas:
+            for (
+                nucleo,
+                dcb_orig,
+                n_len,
+                lasa_par,
+                meta_nucleo,
+                mask_nucleo,
+                cnt_nucleo,
+            ) in entradas:
                 if token == nucleo:
                     continue
                 max_dist = 3 if lasa_par is not None else 2
                 if abs(tok_len - n_len) > max_dist:
+                    continue
+                if (mask_tok & ~mask_nucleo).bit_count() > max_dist or (
+                    mask_nucleo & ~mask_tok
+                ).bit_count() > max_dist:
+                    continue
+                excesso_tok = sum(
+                    c - cnt_nucleo.get(ch, 0)
+                    for ch, c in cnt_tok.items()
+                    if c > cnt_nucleo.get(ch, 0)
+                )
+                if excesso_tok > max_dist:
+                    continue
+                excesso_nuc = sum(
+                    c - cnt_tok.get(ch, 0) for ch, c in cnt_nucleo.items() if c > cnt_tok.get(ch, 0)
+                )
+                if excesso_nuc > max_dist:
                     continue
                 dist = distancia_edicao(token, nucleo)
                 if dist > max_dist:
@@ -784,6 +830,22 @@ class TabularDCBMatcher:
                     estagio_match="exato",
                 )
             candidatos_ativos = filtrados_forma
+
+        # Se não houve concentração interpretável mas há número solto (ex.: "losartana 999"),
+        # falhar fechado como NAO_RESOLVIDO em vez de promover a VTM sem concentração.
+        if not conc_det and self.tem_numero_nao_interpretado(consulta):
+            return MedicationResolution(
+                status="NAO_RESOLVIDO",
+                query_original=consulta,
+                dcb_canonica=dcb_canonica,
+                apresentacoes_padronizadas=tuple(candidatos_ativos),
+                motivo="CONCENTRACAO_SEM_UNIDADE_OU_NAO_INTERPRETADA",
+                sal_detectado=sal_det,
+                concentracao_detectada=None,
+                forma_detectada=forma_det,
+                perfil_liberacao_detectado=perfil_det,
+                estagio_match="exato",
+            )
 
         # Distinção explícita VTM (princípio ativo sem apresentação) vs VMP (apresentação fechada).
         requer_conc_numerica = any(

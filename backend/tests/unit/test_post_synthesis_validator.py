@@ -1037,3 +1037,140 @@ def test_estagio4_bloqueia_bypasses_adversariais_de_revisao() -> None:
     assert not r_omissao.aprovada
     assert "ESTAGIO4_BLOCO_OBRIGATORIO_OMITIDO:BLK-3-ESTOQUE-0" in r_omissao.motivos
     assert "ESTAGIO4_BLOCO_OBRIGATORIO_OMITIDO:BLK-4-PFPB" in r_omissao.motivos
+
+
+def test_estagio4_bloqueia_separadamente_unidade_e_saldo_sob_unit_code_none() -> None:
+    """Separa rejeição por unidade inventada (sem 'saldo') e por 'saldo positivo' (sem unidade)."""
+    blocos, prov = _blocos_base()
+    bloco_suprimido = GuidanceBlockDTO(
+        block_id="BLK-3-ESTOQUE-SUP",
+        block_priority=3,
+        block_type="ESTOQUE_TEMPORAL",
+        epistemology="OWA",
+        status="UNAVAILABLE",
+        canonical_key="dipirona 500 mg",
+        summary="Painel de estoque temporal desatualizado (>24h); saldos vencidos suprimidos.",
+        payload=EstoqueTemporalPayload(
+            canonical_item="dipirona 500 mg",
+            source="ubs",
+            stock_status="STOCK_FEED_UNAVAILABLE",
+            suppressed=True,
+            inferred_out_of_stock_prohibited=True,
+            unidades_com_registro=(),
+        ),
+    )
+
+    # 1) Unidade/CNES inventado sob `unit_code=None` SEM palavra "saldo".
+    for st_bloco in (bloco_suprimido, blocos[2]):
+        status_alvo = st_bloco.payload.stock_status  # type: ignore[union-attr]
+        r_cnes_inv = validar_sintese_4_estagios(
+            _res(
+                {
+                    "direct_answer": "Confira a orientação.",
+                    "claims": [
+                        {
+                            "block_id": st_bloco.block_id,
+                            "statement": "Retire na UBS 99 Taguatinga (CNES 9999999).",
+                            "canonical_item": st_bloco.canonical_key,
+                            "unit_code": None,
+                            "stock_status": status_alvo,
+                        }
+                    ],
+                }
+            ),
+            blocos=[st_bloco],
+            provenance=prov,
+        )
+        assert not r_cnes_inv.aprovada
+        assert r_cnes_inv.estagio_falha == 4
+        assert "ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:9999999" in r_cnes_inv.motivos
+
+    # 2) CNES existente na allowlist global, porém pertencente a outro bloco (CEAF 2816741 em UBS),
+    #    mesmo com `unit_code=None`.
+    r_cnes_cross = validar_sintese_4_estagios(
+        _res(
+            {
+                "direct_answer": "Confira o registro.",
+                "claims": [
+                    {
+                        "block_id": "BLK-3-ESTOQUE-0",
+                        "statement": "Registro recente na unidade CNES 2816741.",
+                        "canonical_item": "losartana potássica 50 mg",
+                        "unit_code": None,
+                        "stock_status": "POSITIVE_SNAPSHOT_FRESH",
+                    }
+                ],
+            }
+        ),
+        blocos=[blocos[2], blocos[3]],
+        provenance=prov,
+    )
+    assert not r_cnes_cross.aprovada
+    assert "ESTAGIO4_UNIDADE_DESCASADA_DO_ITEM:2816741" in r_cnes_cross.motivos
+
+    # 3) Afirmação de "saldo positivo" sob `unit_code=None` SEM citar unidade nem CNES.
+    r_saldo_so = validar_sintese_4_estagios(
+        _res(
+            {
+                "direct_answer": "Consulta ao painel.",
+                "claims": [
+                    {
+                        "block_id": "BLK-3-ESTOQUE-SUP",
+                        "statement": "O item consta saldo positivo no momento.",
+                        "canonical_item": "dipirona 500 mg",
+                        "unit_code": None,
+                        "stock_status": "STOCK_FEED_UNAVAILABLE",
+                    }
+                ],
+            }
+        ),
+        blocos=[bloco_suprimido],
+    )
+    assert not r_saldo_so.aprovada
+    assert r_saldo_so.estagio_falha == 4
+    assert "ESTAGIO4_VIOLACAO_OWA_DISPONIBILIDADE" in r_saldo_so.motivos
+
+    # 4) Controles positivos: CNES autorizado do mesmo bloco e frase legítima de saldos suprimidos.
+    r_ctrl_cnes = validar_sintese_4_estagios(
+        _res(
+            {
+                "direct_answer": "Registro recente encontrado.",
+                "claims": [
+                    {
+                        "block_id": "BLK-3-ESTOQUE-0",
+                        "statement": "Registro recente na UBS 1 Planaltina (CNES 0010510).",
+                        "canonical_item": "losartana potássica 50 mg",
+                        "unit_code": "0010510",
+                        "stock_status": "POSITIVE_SNAPSHOT_FRESH",
+                    }
+                ],
+            }
+        ),
+        blocos=[blocos[2]],
+        provenance=prov,
+    )
+    assert r_ctrl_cnes.aprovada
+
+    r_ctrl_sup = validar_sintese_4_estagios(
+        _res(
+            {
+                "direct_answer": (
+                    "O painel de estoque temporal está indisponível (>24h); "
+                    "saldos vencidos suprimidos."
+                ),
+                "claims": [
+                    {
+                        "block_id": "BLK-3-ESTOQUE-SUP",
+                        "statement": (
+                            "Painel de estoque temporal desatualizado (>24h); "
+                            "saldos vencidos suprimidos."
+                        ),
+                        "canonical_item": "dipirona 500 mg",
+                        "stock_status": "STOCK_FEED_UNAVAILABLE",
+                    }
+                ],
+            }
+        ),
+        blocos=[bloco_suprimido],
+    )
+    assert r_ctrl_sup.aprovada

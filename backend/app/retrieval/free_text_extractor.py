@@ -133,14 +133,36 @@ _NON_DRUG_COMMON_WORDS: frozenset[str] = frozenset(
         "perto",
         "proximo",
         "proxima",
-        "gratuito",
-        "gratuita",
-        "graca",
         "remedio",
         "remedios",
         "medicamento",
         "medicamentos",
+        "medicacao",
+        "cobertura",
+        "padronizado",
+        "padronizada",
+        "padronizados",
+        "padronizadas",
+        "dispensacao",
+        "generico",
+        "genericos",
+        "alternativa",
+        "alternativas",
+        "opcoes",
+        "informacao",
+        "informacoes",
+        "gratuito",
+        "gratuita",
+        "gratuitos",
+        "gratuitas",
+        "graca",
         "tratamento",
+        "componente",
+        "ministerio",
+        "secretaria",
+        "protocolo",
+        "representante",
+        "documentacao",
         "controle",
         "especial",
         "procuracao",
@@ -525,17 +547,18 @@ class FreeTextExtractor:
                 mencoes.append(norm_texto)
             else:
                 # Detecta menção explícita de possível fármaco fictício sem dose em pergunta de
-                # cobertura/estoque (ex.: "tem Zolpramida no SUS?").
-                padrao_ficticio = re.search(
-                    r"\b(?:tem|retirar|retiro|pegar|pego|buscar|busco|precisa\s+de\s+receita\s+para"
-                    r"|cobertura\s+(?:de|da|do)|estoque\s+(?:de|da|do))\s+"
-                    r"(?:o\s+|a\s+)?([a-z]{6,})\b",
-                    norm_texto,
+                # cobertura/estoque (ex.: "tem Zolpramida no SUS?", "cobertura de Zolpramida").
+                padrao_ficticio_re = re.compile(
+                    r"\b(?:tem\s+(?:(?:cobertura|estoque)\s+(?:de|da|do|para)\s+)?"
+                    r"|retirar|retiro|pegar|pego|buscar|busco|precisa\s+de\s+receita\s+para"
+                    r"|cobertura\s+(?:de|da|do|para)|estoque\s+(?:de|da|do|para))\s+"
+                    r"(?:o\s+|a\s+)?([a-z]{6,})\b"
                 )
-                if padrao_ficticio is not None:
-                    cand = padrao_ficticio.group(1)
+                for m_fic in padrao_ficticio_re.finditer(norm_texto):
+                    cand = m_fic.group(1)
                     if cand not in _NON_DRUG_COMMON_WORDS and cand not in alias_tokens:
                         mencoes.append(cand)
+                        break
         return mencoes
 
     def extrair(self, texto: str) -> FreeTextExtractionResult:
