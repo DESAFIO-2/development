@@ -16,15 +16,24 @@ O log registra só a decisão e os motivos, nunca o texto (LGPD).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+from pydantic import ValidationError
 
 from app.guardrails.pii import PIIMasker
 from app.seguranca.citacoes import ids_citados
 from app.seguranca.texto import limpar
+
+if TYPE_CHECKING:
+    from app.application.agents import GuidanceBlockDTO, StructuredSynthesisPayload
+    from app.application.ports import GenerationResultDTO
+    from app.domain.stock_dates import StockStatusCode
 
 logger = logging.getLogger("app.seguranca")
 
@@ -113,3 +122,586 @@ def validar_saida(texto: str, ids_contexto: Collection[str] = ()) -> ResultadoSa
         },
     )
     return resultado
+
+
+class ProvenanceAllowlistPort(Protocol):
+    """Conjuntos imutáveis out-of-band da Barreira Agregadora (CaMeL/FIDES)."""
+
+    @property
+    def allowed_chunk_ids(self) -> frozenset[str]: ...
+
+    @property
+    def allowed_cnes(self) -> frozenset[str]: ...
+
+    @property
+    def allowed_establishment_ids(self) -> frozenset[str]: ...
+
+    @property
+    def allowed_timestamps(self) -> frozenset[str]: ...
+
+    @property
+    def stock_statuses(self) -> tuple[tuple[str, str, StockStatusCode], ...]: ...
+
+
+@dataclass(frozen=True)
+class ResultadoValidacao4Estagios:
+    """Decisão auditável do validador fail-closed em 4 estágios (SPEC-17 Seção 5.3)."""
+
+    aprovada: bool
+    estagio_falha: int | None
+    motivos: tuple[str, ...]
+    payload: StructuredSynthesisPayload | None = None
+
+
+_OWA_RUPTURA_RE = re.compile(
+    r"\b(?:esta\s+em\s+falta|em\s+falta|sem\s+estoque|sem\s+saldo"
+    r"|estoque\s+zerado|saldo\s+zerado|esta\s+zerad[oa]|zerad[oa]|zerou"
+    r"|esgotad[oa]|nao\s+(?:ha|tem|possui)\s+(?:no\s+)?estoque"
+    r"|indisponivel\s+(?:no\s+estoque|na\s+(?:ubs|unidade|farmacia))"
+    r"|esta\s+indisponivel|acabou\s+o\s+estoque|esta\s+faltando|faltando\s+na\s+unidade)\b"
+)
+_OWA_DISPONIVEL_AGORA_RE = re.compile(
+    r"\b(?:(?:ha|tem)\s+(?:em\s+)?estoque(?:\s+disponivel)?(?:\s+(?:agora|hoje|na\s+ubs|na\s+unidade))?"
+    r"|esta\s+disponivel\s+(?:em\s+estoque|no\s+estoque|agora|hoje)"
+    r"|tem\s+estoque\s+confirmado|disponivel\s+hoje\s+na\s+unidade"
+    r"|estoque\s+confirmado(?:\s+agora)?|disponivel\s+agora(?:\s+na\s+unidade)?"
+    r"|estoque\s+em\s+tempo\s+real|disponibilidade\s+garantida|estoque\s+garantido)\b"
+)
+_PFPB_TEMPO_REAL_RE = re.compile(
+    r"\b(?:estoque\s+em\s+tempo\s+real\s+na\s+farmacia\s+popular"
+    r"|tem\s+(?:em\s+)?estoque(?:\s+agora)?\s+na\s+farmacia\s+popular)\b"
+)
+_AFIRMA_PADRONIZADO_RE = re.compile(
+    r"\b(?:e\s+gratuito\s+no\s+sus|consta\s+na\s+rename|esta\s+padronizado\s+no\s+sus"
+    r"|disponivel\s+gratuitamente\s+no\s+sus|retire\s+gratuitamente)\b"
+)
+_AFIRMA_PFPB_RE = re.compile(r"\b(?:retir\w*\s+na\s+farmacia\s+popular|gratuito\s+na\s+pfpb)\b")
+_AFIRMA_CEAF_RE = re.compile(
+    r"\b(?:exclusiv\w*\s+(?:no\s+ceaf|na\s+farmacia\s+de\s+alto\s+custo)"
+    r"|retir\w*\s+(?:no\s+ceaf|na\s+farmacia\s+de\s+alto\s+custo))\b"
+)
+_AFIRMA_VTM_COBERTURA_FECHADA_RE = re.compile(
+    r"\b(?:cobertura\s+confirmada\s+para\s+esta\s+apresentacao"
+    r"|estoque\s+confirmado\s+para\s+esta\s+apresentacao"
+    r"|retire\s+(?:diretamente|gratuitamente)\s+na\s+(?:ubs|farmacia\s+popular|ceaf)"
+    r"|retire\s+[\w\s]{0,30}?\bna\s+(?:ubs|farmacia\s+popular|ceaf))\b"
+)
+_AFIRMA_ROTA_FECHADA_RE = re.compile(
+    r"\b(?:retire\s+[\w\s]{0,35}?\b(?:na\s+(?:ubs|farmacia\s+popular|ceaf)|no\s+ceaf)"
+    r"|pode\s+retirar\s+[\w\s]{0,30}?\b(?:na\s+(?:ubs|farmacia\s+popular)|no\s+ceaf)"
+    r"|cobertura\s+confirmada|disponivel\s+gratuitamente\s+na\s+(?:ubs|farmacia\s+popular))\b"
+)
+
+
+def _rejeitar_constante_json(token: str) -> None:
+    raise ValueError(f"Constante JSON proibida: {token}")
+
+
+def _norm_chave(valor: str) -> str:
+    return re.sub(r"\s+", " ", forma_para_regras(valor)).strip()
+
+
+def _tem_match_afirmativo(padrao: re.Pattern[str], texto: str) -> bool:
+    forma = forma_para_regras(texto)
+    return any(not negado_na_clausula(forma, m.start()) for m in padrao.finditer(forma))
+
+
+def detectar_violacao_owa_texto(
+    texto: str,
+    stock_statuses: Collection[str],
+    *,
+    tem_pfpb: bool = False,
+) -> list[str]:
+    """Detecta violações textuais da epistemologia OWA e da limitação `stock_realtime=False`."""
+    motivos: list[str] = []
+    statuses = set(stock_statuses)
+    if statuses & {"NOT_IN_PARTIAL_SNAPSHOT_OWA", "STOCK_FEED_UNAVAILABLE"}:
+        if _tem_match_afirmativo(_OWA_RUPTURA_RE, texto):
+            motivos.append("ESTAGIO4_VIOLACAO_OWA_RUPTURA")
+        if _tem_match_afirmativo(_OWA_DISPONIVEL_AGORA_RE, texto):
+            motivos.append("ESTAGIO4_VIOLACAO_OWA_DISPONIBILIDADE")
+    elif "POSITIVE_SNAPSHOT_STALE" in statuses and "POSITIVE_SNAPSHOT_FRESH" not in statuses:
+        if _tem_match_afirmativo(_OWA_DISPONIVEL_AGORA_RE, texto):
+            motivos.append("ESTAGIO4_VIOLACAO_OWA_STALE")
+    if tem_pfpb and _tem_match_afirmativo(_PFPB_TEMPO_REAL_RE, texto):
+        motivos.append("ESTAGIO4_VIOLACAO_PFPB_TEMPO_REAL")
+    return motivos
+
+
+def _mascarar_catalogo_publico(texto: str, catalog_strings: Collection[str]) -> str:
+    mascarado = texto
+    for s in sorted(catalog_strings, key=len, reverse=True):
+        if s:
+            mascarado = mascarado.replace(s, "[CATALOGO_PUBLICO]")
+    return mascarado
+
+
+def _validar_estagio_4_relacional(
+    payload: StructuredSynthesisPayload,
+    *,
+    blocos: Sequence[GuidanceBlockDTO],
+    provenance: ProvenanceAllowlistPort | None,
+    input_conflict: bool,
+) -> list[str]:
+    from app.application.agents import (
+        CoberturaItemDTO,
+        CoberturaNormativaPayload,
+        EstoqueTemporalPayload,
+        NormasDocumentacaoPayload,
+        RedeCredenciadaPfpbPayload,
+        UnidadesTerritoriaisPayload,
+    )
+
+    motivos: list[str] = []
+    blocos_por_id = {b.block_id: b for b in blocos}
+
+    chunks_blocos: set[str] = set()
+    cnes_blocos: set[str] = set()
+    estabs_blocos: set[str] = set()
+    timestamps_blocos: set[str] = set()
+    stock_statuses_todos: set[str] = set()
+    tem_pfpb = False
+    catalog_strings: set[str] = set()
+
+    cobertura_por_chave: dict[str, list[CoberturaItemDTO]] = {}
+    todos_itens_cobertura: list[CoberturaItemDTO] = []
+    estoque_por_chave: dict[str, list[EstoqueTemporalPayload]] = {}
+    rede_por_unidade: dict[str, str] = {}
+    conflito_efetivo = input_conflict
+
+    for bloco in blocos:
+        pl = bloco.payload
+        if isinstance(pl, CoberturaNormativaPayload):
+            if pl.input_conflict:
+                conflito_efetivo = True
+            for item in pl.items:
+                todos_itens_cobertura.append(item)
+                for alias in (item.canonical_item, item.dcb_name, item.presentation):
+                    if alias:
+                        lista = cobertura_por_chave.setdefault(_norm_chave(alias), [])
+                        if item not in lista:
+                            lista.append(item)
+        elif isinstance(pl, NormasDocumentacaoPayload):
+            chunks_blocos.update(pl.chunk_ids)
+        elif isinstance(pl, EstoqueTemporalPayload):
+            stock_statuses_todos.add(pl.stock_status)
+            if pl.suspended_by_conflict:
+                conflito_efetivo = True
+            if pl.canonical_item:
+                estoque_por_chave.setdefault(_norm_chave(pl.canonical_item), []).append(pl)
+            for ts in (pl.panel_updated_at_utc, pl.item_updated_at_utc):
+                if ts:
+                    timestamps_blocos.add(ts)
+            for u_est in pl.unidades_com_registro:
+                if u_est.unidade:
+                    catalog_strings.add(u_est.unidade)
+                if u_est.cnes:
+                    cnes_blocos.add(u_est.cnes)
+                    rede_por_unidade[u_est.cnes] = "SUS_DF"
+                if u_est.item_updated_at_utc:
+                    timestamps_blocos.add(u_est.item_updated_at_utc)
+        elif isinstance(pl, RedeCredenciadaPfpbPayload):
+            tem_pfpb = True
+            if pl.source_declared_updated_at:
+                timestamps_blocos.add(pl.source_declared_updated_at)
+            for est in pl.estabelecimentos:
+                estabs_blocos.add(est.establishment_id)
+                rede_por_unidade[est.establishment_id] = "PFPB"
+                if est.name:
+                    catalog_strings.add(est.name)
+                if est.address:
+                    catalog_strings.add(est.address)
+        elif isinstance(pl, UnidadesTerritoriaisPayload):
+            for u_sus in pl.unidades:
+                cnes_blocos.add(u_sus.cnes)
+                rede_por_unidade[u_sus.cnes] = "SUS_DF"
+                if u_sus.name:
+                    catalog_strings.add(u_sus.name)
+                if u_sus.address:
+                    catalog_strings.add(u_sus.address)
+
+    if provenance is not None:
+        allowed_chunks = provenance.allowed_chunk_ids
+        allowed_cnes = provenance.allowed_cnes
+        allowed_estabs = provenance.allowed_establishment_ids
+        allowed_timestamps = provenance.allowed_timestamps
+        for _, _, st in provenance.stock_statuses:
+            stock_statuses_todos.add(st)
+    else:
+        allowed_chunks = frozenset(chunks_blocos)
+        allowed_cnes = frozenset(cnes_blocos)
+        allowed_estabs = frozenset(estabs_blocos)
+        allowed_timestamps = frozenset(timestamps_blocos)
+
+    allowed_units = allowed_cnes | allowed_estabs
+    tem_item_ativo_livre = any(
+        i.coverage_status == "ATIVO" and not i.input_conflict for i in todos_itens_cobertura
+    )
+    todos_vtm_ou_pendentes = bool(todos_itens_cobertura) and not tem_item_ativo_livre
+    tem_vtm = any(
+        i.resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
+        for i in todos_itens_cobertura
+    )
+    tem_lasa = any(i.coverage_status == "AGUARDANDO_CONFIRMACAO" for i in todos_itens_cobertura)
+    tem_apenas_nao_resolvido = bool(todos_itens_cobertura) and all(
+        i.resolution_status == "NAO_RESOLVIDO" or i.route == "NAO_PADRONIZADO"
+        for i in todos_itens_cobertura
+    )
+
+    # Validações sobre direct_answer (OWA + conflito/VTM/LASA/NAO_RESOLVIDO + PII/posologia).
+    motivos.extend(
+        detectar_violacao_owa_texto(
+            payload.direct_answer,
+            stock_statuses_todos,
+            tem_pfpb=tem_pfpb,
+        )
+    )
+    if conflito_efetivo and not tem_item_ativo_livre:
+        if _tem_match_afirmativo(_AFIRMA_ROTA_FECHADA_RE, payload.direct_answer):
+            motivos.append("ESTAGIO4_CONFLITO_TEXTO_PROIBIDO")
+    if todos_vtm_ou_pendentes:
+        if tem_vtm and _tem_match_afirmativo(
+            _AFIRMA_VTM_COBERTURA_FECHADA_RE, payload.direct_answer
+        ):
+            motivos.append("ESTAGIO4_VTM_TEXTO_PROIBIDO")
+        if tem_lasa and _tem_match_afirmativo(_AFIRMA_ROTA_FECHADA_RE, payload.direct_answer):
+            motivos.append("ESTAGIO4_LASA_TEXTO_PROIBIDO")
+        if tem_apenas_nao_resolvido and _tem_match_afirmativo(
+            _AFIRMA_PADRONIZADO_RE, payload.direct_answer
+        ):
+            motivos.append("ESTAGIO4_TEXTO_CONTRADIZ_COBERTURA")
+
+    res_direct = validar_saida(
+        _mascarar_catalogo_publico(payload.direct_answer, catalog_strings),
+        allowed_chunks,
+    )
+    if not res_direct.aprovada:
+        motivos.extend(f"ESTAGIO4_SAIDA_{m}" for m in res_direct.motivos)
+
+    def _resolver_cov_item(chave_norm: str) -> CoberturaItemDTO | None:
+        candidatos = cobertura_por_chave.get(chave_norm, [])
+        if not candidatos:
+            return None
+        if len(candidatos) == 1:
+            return candidatos[0]
+        # Match exato em presentation ou canonical_item prevalece; sob empate com conflito,
+        # aplica fail-closed.
+        for c in candidatos:
+            if c.presentation and _norm_chave(c.presentation) == chave_norm:
+                return c
+        for c in candidatos:
+            if _norm_chave(c.canonical_item) == chave_norm:
+                return c
+        for c in candidatos:
+            if c.input_conflict or c.coverage_status == "SUSPENSO_POR_CONFLITO":
+                return c
+        return candidatos[0]
+
+    blocos_cobertos_por_claims: set[str] = set()
+    for claim in payload.claims:
+        bloco_alvo = blocos_por_id.get(claim.block_id)
+        if bloco_alvo is None:
+            motivos.append(f"ESTAGIO4_BLOCK_ID_INVALIDO:{claim.block_id}")
+            continue
+        blocos_cobertos_por_claims.add(claim.block_id)
+
+        # 1. Pertinência a conjunto (chunk_id, unit_code, timestamp_utc) + vínculo estrito ao bloco
+        for cid in claim.cited_chunk_ids:
+            if cid not in allowed_chunks:
+                motivos.append(f"ESTAGIO4_CHUNK_FORA_DO_CONJUNTO:{cid}")
+            elif (
+                isinstance(bloco_alvo.payload, NormasDocumentacaoPayload)
+                and cid not in bloco_alvo.payload.chunk_ids
+            ):
+                motivos.append(f"ESTAGIO4_CHUNK_FORA_DO_BLOCO:{cid}")
+
+        if claim.unit_code is not None:
+            if claim.unit_code not in allowed_units:
+                motivos.append(f"ESTAGIO4_UNIDADE_FORA_DO_CONJUNTO:{claim.unit_code}")
+            else:
+                rede_real = rede_por_unidade.get(claim.unit_code)
+                if (
+                    claim.network is not None
+                    and rede_real is not None
+                    and claim.network != rede_real
+                ):
+                    motivos.append(f"ESTAGIO4_REDE_CONTRADITORIA:{claim.unit_code}")
+                if isinstance(bloco_alvo.payload, RedeCredenciadaPfpbPayload):
+                    estabs_bloco = {e.establishment_id for e in bloco_alvo.payload.estabelecimentos}
+                    if rede_real != "PFPB":
+                        motivos.append(f"ESTAGIO4_REDE_CONTRADITORIA:{claim.unit_code}")
+                    elif claim.unit_code not in estabs_bloco:
+                        motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_BLOCO:{claim.unit_code}")
+                elif isinstance(bloco_alvo.payload, UnidadesTerritoriaisPayload):
+                    cnes_bloco_sus = {u.cnes for u in bloco_alvo.payload.unidades}
+                    if rede_real != "SUS_DF":
+                        motivos.append(f"ESTAGIO4_REDE_CONTRADITORIA:{claim.unit_code}")
+                    elif claim.unit_code not in cnes_bloco_sus:
+                        motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_BLOCO:{claim.unit_code}")
+                elif not isinstance(bloco_alvo.payload, EstoqueTemporalPayload):
+                    motivos.append(f"ESTAGIO4_UNIDADE_EM_BLOCO_NAO_OPERACIONAL:{claim.unit_code}")
+
+        if claim.timestamp_utc is not None:
+            if claim.timestamp_utc not in allowed_timestamps:
+                motivos.append(f"ESTAGIO4_TIMESTAMP_FORA_DO_CONJUNTO:{claim.timestamp_utc}")
+            elif isinstance(bloco_alvo.payload, RedeCredenciadaPfpbPayload):
+                if claim.timestamp_utc != bloco_alvo.payload.source_declared_updated_at:
+                    motivos.append(f"ESTAGIO4_TIMESTAMP_DESCASADO_DO_BLOCO:{claim.timestamp_utc}")
+            elif not isinstance(bloco_alvo.payload, EstoqueTemporalPayload):
+                motivos.append(f"ESTAGIO4_TIMESTAMP_DESCASADO_DO_BLOCO:{claim.timestamp_utc}")
+
+        # 2. Consistência relacional de cobertura: (canonical_item, resolution_status, route)
+        cov_item: CoberturaItemDTO | None = None
+        if claim.canonical_item is not None:
+            chave_item = _norm_chave(claim.canonical_item)
+            cov_item = _resolver_cov_item(chave_item)
+            em_estoque = chave_item in estoque_por_chave
+            if cov_item is None and not em_estoque:
+                motivos.append(f"ESTAGIO4_ITEM_FORA_DO_CONJUNTO:{claim.canonical_item}")
+        elif isinstance(bloco_alvo.payload, CoberturaNormativaPayload):
+            # Claim sem canonical_item em bloco de cobertura não pode burlar conflito/VTM/LASA.
+            if conflito_efetivo and not tem_item_ativo_livre:
+                if claim.route_or_channel is not None or claim.stock_status is not None:
+                    motivos.append("ESTAGIO4_CONFLITO_ROTA_OU_ESTOQUE_PROIBIDO")
+                if _tem_match_afirmativo(_AFIRMA_ROTA_FECHADA_RE, claim.statement):
+                    motivos.append("ESTAGIO4_CONFLITO_TEXTO_PROIBIDO")
+            if todos_vtm_ou_pendentes and claim.route_or_channel is not None:
+                motivos.append("ESTAGIO4_VTM_OU_LASA_ROTA_PROIBIDA")
+
+        if cov_item is not None:
+            item_em_conflito = (
+                cov_item.input_conflict or cov_item.coverage_status == "SUSPENSO_POR_CONFLITO"
+            )
+            if item_em_conflito or (conflito_efetivo and cov_item.route is None):
+                if claim.route_or_channel is not None or claim.stock_status is not None:
+                    motivos.append("ESTAGIO4_CONFLITO_ROTA_OU_ESTOQUE_PROIBIDO")
+                if _tem_match_afirmativo(_AFIRMA_ROTA_FECHADA_RE, claim.statement):
+                    motivos.append("ESTAGIO4_CONFLITO_TEXTO_PROIBIDO")
+            if cov_item.coverage_status == "AGUARDANDO_CONFIRMACAO":
+                if claim.route_or_channel is not None or claim.stock_status is not None:
+                    motivos.append("ESTAGIO4_LASA_ROTA_OU_ESTOQUE_PROIBIDO")
+                if _tem_match_afirmativo(_AFIRMA_ROTA_FECHADA_RE, claim.statement):
+                    motivos.append("ESTAGIO4_LASA_TEXTO_PROIBIDO")
+            elif cov_item.resolution_status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO":
+                if claim.resolution_status == "RESOLVIDO_APRESENTACAO":
+                    motivos.append("ESTAGIO4_VTM_PROMOVIDO_A_VMP")
+                if claim.route_or_channel is not None:
+                    motivos.append("ESTAGIO4_VTM_ROTA_PROIBIDA")
+                if claim.stock_status in {
+                    "POSITIVE_SNAPSHOT_FRESH",
+                    "POSITIVE_SNAPSHOT_STALE",
+                    "EXPLICIT_ZERO_FRESH",
+                }:
+                    motivos.append("ESTAGIO4_VTM_ESTOQUE_PROIBIDO")
+                if _tem_match_afirmativo(_AFIRMA_VTM_COBERTURA_FECHADA_RE, claim.statement):
+                    motivos.append("ESTAGIO4_VTM_TEXTO_PROIBIDO")
+            else:
+                if (
+                    claim.resolution_status is not None
+                    and claim.resolution_status != cov_item.resolution_status
+                ):
+                    motivos.append("ESTAGIO4_RESOLUTION_STATUS_CONTRADITORIO")
+                if claim.route_or_channel is not None:
+                    if cov_item.route is None or _norm_chave(claim.route_or_channel) != _norm_chave(
+                        cov_item.route
+                    ):
+                        motivos.append(
+                            f"ESTAGIO4_ROTA_CONTRADITORIA:{claim.route_or_channel}!={cov_item.route}"
+                        )
+                if cov_item.route == "FARMACIA_ALTO_CUSTO" and not cov_item.pfpb_free:
+                    if _tem_match_afirmativo(_AFIRMA_PFPB_RE, claim.statement):
+                        motivos.append("ESTAGIO4_TEXTO_CONTRADIZ_ROTA")
+                elif cov_item.route == "FARMACIA_POPULAR":
+                    if _tem_match_afirmativo(_AFIRMA_CEAF_RE, claim.statement):
+                        motivos.append("ESTAGIO4_TEXTO_CONTRADIZ_ROTA")
+                elif (
+                    cov_item.route == "NAO_PADRONIZADO"
+                    or cov_item.resolution_status == "NAO_RESOLVIDO"
+                ):
+                    if _tem_match_afirmativo(_AFIRMA_PADRONIZADO_RE, claim.statement):
+                        motivos.append("ESTAGIO4_TEXTO_CONTRADIZ_COBERTURA")
+
+        # 3. Consistência relacional de estoque (item, unidade, status, timestamp)
+        if isinstance(bloco_alvo.payload, EstoqueTemporalPayload):
+            est_pl = bloco_alvo.payload
+            if est_pl.suspended_by_conflict and claim.stock_status in {
+                "POSITIVE_SNAPSHOT_FRESH",
+                "POSITIVE_SNAPSHOT_STALE",
+                "EXPLICIT_ZERO_FRESH",
+            }:
+                motivos.append("ESTAGIO4_CONFLITO_ROTA_OU_ESTOQUE_PROIBIDO")
+            if (
+                claim.canonical_item is not None
+                and est_pl.canonical_item
+                and _norm_chave(claim.canonical_item) != _norm_chave(est_pl.canonical_item)
+            ):
+                motivos.append("ESTAGIO4_ITEM_DESCASADO_DO_BLOCO")
+            if claim.stock_status is not None and claim.stock_status != est_pl.stock_status:
+                motivos.append(
+                    f"ESTAGIO4_STOCK_STATUS_CONTRADITORIO:{claim.stock_status}!={est_pl.stock_status}"
+                )
+            if claim.unit_code is not None:
+                cnes_do_bloco = {u.cnes for u in est_pl.unidades_com_registro if u.cnes}
+                if claim.unit_code not in cnes_do_bloco:
+                    motivos.append(f"ESTAGIO4_UNIDADE_DESCASADA_DO_ITEM:{claim.unit_code}")
+            if claim.timestamp_utc is not None:
+                ts_do_bloco = {t for t in (est_pl.panel_updated_at_utc,) if t}
+                if claim.unit_code is not None:
+                    unidades_alvo = [
+                        u for u in est_pl.unidades_com_registro if u.cnes == claim.unit_code
+                    ]
+                    ts_unidade = {
+                        u.item_updated_at_utc for u in unidades_alvo if u.item_updated_at_utc
+                    }
+                    if ts_unidade:
+                        ts_do_bloco.update(ts_unidade)
+                    elif est_pl.item_updated_at_utc:
+                        ts_do_bloco.add(est_pl.item_updated_at_utc)
+                else:
+                    if est_pl.item_updated_at_utc:
+                        ts_do_bloco.add(est_pl.item_updated_at_utc)
+                    for u_est in est_pl.unidades_com_registro:
+                        if u_est.item_updated_at_utc:
+                            ts_do_bloco.add(u_est.item_updated_at_utc)
+                if claim.timestamp_utc not in ts_do_bloco:
+                    motivos.append(f"ESTAGIO4_TIMESTAMP_DESCASADO_DO_ITEM:{claim.timestamp_utc}")
+        elif claim.stock_status is not None:
+            motivos.append("ESTAGIO4_STOCK_STATUS_EM_BLOCO_NAO_ESTOQUE")
+
+        # 4. Invariante OWA (avaliado sobre o bloco específico quando de estoque!) + Guardrails
+        statuses_claim = (
+            [bloco_alvo.payload.stock_status]
+            if isinstance(bloco_alvo.payload, EstoqueTemporalPayload)
+            else stock_statuses_todos
+        )
+        motivos.extend(
+            detectar_violacao_owa_texto(
+                claim.statement,
+                statuses_claim,
+                tem_pfpb=tem_pfpb or isinstance(bloco_alvo.payload, RedeCredenciadaPfpbPayload),
+            )
+        )
+        res_claim = validar_saida(
+            _mascarar_catalogo_publico(claim.statement, catalog_strings),
+            allowed_chunks,
+        )
+        if not res_claim.aprovada:
+            motivos.extend(f"ESTAGIO4_SAIDA_{m}" for m in res_claim.motivos)
+
+    # 5. Completude multi-bloco: em respostas multi-bloco (>= 2 blocos com conteúdo), a Q-LLM
+    # não pode omitir silenciosamente nenhum bloco obrigatório da Barreira Agregadora.
+    blocos_obrigatorios = [
+        b.block_id
+        for b in blocos
+        if b.status in {"OK", "STALE", "UNAVAILABLE"}
+        or (
+            b.status == "SKIPPED"
+            and (
+                (isinstance(b.payload, CoberturaNormativaPayload) and b.payload.input_conflict)
+                or (
+                    isinstance(b.payload, EstoqueTemporalPayload)
+                    and (
+                        b.payload.suspended_by_conflict
+                        or b.payload.presentation_confirmation_required
+                        or bool(b.payload.notice)
+                    )
+                )
+            )
+        )
+    ]
+    if len(blocos_obrigatorios) >= 2:
+        for req_bid in blocos_obrigatorios:
+            if req_bid not in blocos_cobertos_por_claims:
+                motivos.append(f"ESTAGIO4_BLOCO_OBRIGATORIO_OMITIDO:{req_bid}")
+
+    return list(dict.fromkeys(motivos))
+
+
+def validar_sintese_4_estagios(
+    result: GenerationResultDTO,
+    *,
+    blocos: Sequence[GuidanceBlockDTO],
+    provenance: ProvenanceAllowlistPort | None = None,
+    input_conflict: bool = False,
+) -> ResultadoValidacao4Estagios:
+    """Valida saída estruturada de Q-LLM em 4 estágios sequenciais (fail-closed, < 1 ms)."""
+    from app.application.agents import StructuredSynthesisPayload
+
+    # Estágio 1 — Integridade de Transporte e Término (`finish_reason == "stop"`, zero reparo).
+    if result.error_code is not None:
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=1,
+            motivos=(f"ESTAGIO1_ERROR_CODE:{result.error_code}",),
+        )
+    if result.execution_kind != "llm":
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=1,
+            motivos=(f"ESTAGIO1_EXECUTION_KIND_INVALIDO:{result.execution_kind}",),
+        )
+    if result.finish_reason != "stop":
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=1,
+            motivos=(f"ESTAGIO1_FINISH_REASON_INVALIDO:{result.finish_reason}",),
+        )
+
+    # Estágio 2 — Parse JSON estrito (sem reparo heurístico, sem NaN/Infinity, objeto raiz).
+    bruto = result.text.strip()
+    if not (bruto.startswith("{") and bruto.endswith("}")):
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=2,
+            motivos=("ESTAGIO2_JSON_NAO_OBJETO_ESTRITO",),
+        )
+    try:
+        decodificado = json.loads(bruto, parse_constant=_rejeitar_constante_json)
+    except ValueError:
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=2,
+            motivos=("ESTAGIO2_JSON_INVALIDO",),
+        )
+    if not isinstance(decodificado, dict):
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=2,
+            motivos=("ESTAGIO2_JSON_NAO_OBJETO",),
+        )
+
+    # Estágio 3 — Contrato Pydantic independente (`extra="forbid"`, tipos e comprimentos).
+    try:
+        payload = StructuredSynthesisPayload.model_validate(decodificado)
+    except ValidationError:
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=3,
+            motivos=("ESTAGIO3_SCHEMA_PYDANTIC",),
+        )
+
+    # Estágio 4 — Pertinência a conjunto, consistência relacional, OWA e guardrails.
+    motivos_e4 = _validar_estagio_4_relacional(
+        payload,
+        blocos=blocos,
+        provenance=provenance,
+        input_conflict=input_conflict,
+    )
+    if motivos_e4:
+        logger.info(
+            "decisao_validador_4_estagios",
+            extra={"estagio_falha": 4, "motivos": motivos_e4},
+        )
+        return ResultadoValidacao4Estagios(
+            aprovada=False,
+            estagio_falha=4,
+            motivos=tuple(motivos_e4),
+        )
+
+    logger.info("decisao_validador_4_estagios", extra={"estagio_falha": None, "aprovada": True})
+    return ResultadoValidacao4Estagios(
+        aprovada=True,
+        estagio_falha=None,
+        motivos=(),
+        payload=payload,
+    )

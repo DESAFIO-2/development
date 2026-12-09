@@ -25,7 +25,7 @@ from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.external.cep_client import HttpxCepProvider
-from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
+from app.infrastructure.llm.generator import PROMPT_VERSION_QLLM_BLOCOS, build_generator
 from app.infrastructure.multimodal import PyPDFDigitalExtractor, build_audio_transcriber
 from app.infrastructure.persistence.repositories.canonical_medication_repository import (
     LocalCanonicalMedicationRepository,
@@ -148,7 +148,7 @@ def build_services() -> ServiceContainer:
             settings.agents_provider,
             model_name=agents_model,
             timeout_seconds=settings.agents_timeout_seconds,
-            prompt_version=PROMPT_VERSION_AGENTS,
+            prompt_version=PROMPT_VERSION_QLLM_BLOCOS,
             skip_input_guardrail=True,
             # Teto diário só para o provedor pago; Ollama local não tem custo por chamada.
             cota_diaria=(

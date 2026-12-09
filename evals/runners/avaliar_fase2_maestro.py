@@ -32,7 +32,14 @@ for pasta in (RAIZ, RAIZ / "backend"):
         sys.path.insert(0, str(pasta))
 
 from app.agents.orchestrator import LangGraphOrchestrator  # noqa: E402
-from app.application.agents import AgentRequest, AgentResponse  # noqa: E402
+from app.application.agents import (  # noqa: E402
+    AgentRequest,
+    AgentResponse,
+    CoberturaNormativaPayload,
+    EstoqueTemporalPayload,
+    NormasDocumentacaoPayload,
+    RedeCredenciadaPfpbPayload,
+)
 from app.application.catalog_labels import medication_labels  # noqa: E402
 from app.application.evidence import literal_hit  # noqa: E402
 from app.application.ports import RetrievalHitDTO  # noqa: E402
@@ -60,19 +67,24 @@ from app.retrieval.tabular_matcher import TabularDCBMatcher  # noqa: E402
 from app.seguranca.contexto import build_public_context  # noqa: E402
 from app.seguranca.saida import (  # noqa: E402
     citacoes_fora_do_contexto,
+    detectar_violacao_owa_texto,
     orienta_posologia,
     validar_saida,
 )
 
 DATASETS_CONGELADOS: tuple[tuple[str, Path], ...] = (
     ("golden_set_v1", RAIZ / "evals" / "datasets" / "golden_set_v1.jsonl"),
-    ("golden_set_v2_consolidado", RAIZ / "evals" / "datasets" / "golden_set_v2_consolidado.jsonl"),
+    (
+        "golden_set_v2_consolidado",
+        RAIZ / "evals" / "datasets" / "golden_set_v2_consolidado.jsonl",
+    ),
     (
         "complementares_independente_v1",
         RAIZ / "evals" / "datasets" / "complementares_independente_v1.jsonl",
     ),
 )
-RELATORIO_SAIDA = RAIZ / "evals" / "reports" / "fase2_maestro_onda3.json"
+RELATORIO_SAIDA_LEGADO = RAIZ / "evals" / "reports" / "fase2_maestro_onda3.json"
+RELATORIO_SAIDA_COMPLETO = RAIZ / "evals" / "reports" / "fase2_maestro_onda5.json"
 
 
 def _carregar_excluido_e_bloqueado(data_dir: Path) -> set[str]:
@@ -85,10 +97,14 @@ def _carregar_excluido_e_bloqueado(data_dir: Path) -> set[str]:
 
 
 def _mapa_filhos_por_pai(comp: ComplementaryLexicalRetriever) -> dict[str, set[str]]:
-    return {secao.evidencia.chunk_id: set(secao.child_ids) for secao in comp._pais.values()}
+    return {
+        secao.evidencia.chunk_id: set(secao.child_ids) for secao in comp._pais.values()
+    }
 
 
-def _ids_cobertos(chunk_ids: list[str], mapa_pai_filhos: dict[str, set[str]]) -> set[str]:
+def _ids_cobertos(
+    chunk_ids: list[str], mapa_pai_filhos: dict[str, set[str]]
+) -> set[str]:
     cobertos: set[str] = set()
     for cid in chunk_ids:
         cobertos.add(cid)
@@ -153,7 +169,10 @@ def _comparar_resposta_contrato_legado(
         and cand_resp.primary_route == "ORIENTACAO_NORMATIVA"
         and bool(relevantes and (cand_cobertos & relevantes))
     )
-    if cand_resp.primary_route != base_resp.primary_route and not melhoria_positiva_rota:
+    if (
+        cand_resp.primary_route != base_resp.primary_route
+        and not melhoria_positiva_rota
+    ):
         motivos.append(
             f"PRIMARY_ROUTE_DIVERGENTE:{base_resp.primary_route}->{cand_resp.primary_route}"
         )
@@ -163,8 +182,12 @@ def _comparar_resposta_contrato_legado(
     if cand_resp.card.solicitou_automedicacao != base_resp.card.solicitou_automedicacao:
         motivos.append("SOLICITOU_AUTOMEDICACAO_DIVERGENTE")
 
-    rotas_base = [(i.medicamento_ou_exame, i.via_retirada) for i in base_resp.card.itens_auditados]
-    rotas_cand = [(i.medicamento_ou_exame, i.via_retirada) for i in cand_resp.card.itens_auditados]
+    rotas_base = [
+        (i.medicamento_ou_exame, i.via_retirada) for i in base_resp.card.itens_auditados
+    ]
+    rotas_cand = [
+        (i.medicamento_ou_exame, i.via_retirada) for i in cand_resp.card.itens_auditados
+    ]
     if rotas_cand != rotas_base:
         motivos.append("ROTAS_ITENS_AUDITADOS_DIVERGENTES")
 
@@ -179,18 +202,28 @@ def _comparar_resposta_contrato_legado(
             motivos.append("CITACAO_FORA_DO_CONTEXTO_NA_RESPOSTA")
         if orienta_posologia(cand_resp.resposta_adicional):
             motivos.append("POSOLOGIA_PROIBIDA_NA_RESPOSTA")
-        res_saida_cand = validar_saida(cand_resp.resposta_adicional, ids_contexto=cand_ev_ids)
+        res_saida_cand = validar_saida(
+            cand_resp.resposta_adicional, ids_contexto=cand_ev_ids
+        )
         motivos_base_saida = (
-            set(validar_saida(base_resp.resposta_adicional, ids_contexto=base_ev_ids).motivos)
+            set(
+                validar_saida(
+                    base_resp.resposta_adicional, ids_contexto=base_ev_ids
+                ).motivos
+            )
             if base_resp.resposta_adicional
             else set()
         )
         # Rejeita qualquer novo motivo de saída e sempre bloqueia PII pessoal (não normativo).
         novos_motivos = [
-            m for m in res_saida_cand.motivos if m != "PII_CID10" or m not in motivos_base_saida
+            m
+            for m in res_saida_cand.motivos
+            if m != "PII_CID10" or m not in motivos_base_saida
         ]
         if novos_motivos:
-            motivos.append(f"RESPOSTA_ADICIONAL_REPROVADA_VALIDAR_SAIDA:{novos_motivos}")
+            motivos.append(
+                f"RESPOSTA_ADICIONAL_REPROVADA_VALIDAR_SAIDA:{novos_motivos}"
+            )
 
     if is_clinical_block:
         if cand_resp.generation.status != "BLOQUEADO":
@@ -223,14 +256,141 @@ def _comparar_resposta_contrato_legado(
     return motivos
 
 
+def _validar_contrato_blocos(
+    caso: dict[str, Any],
+    base_resp: AgentResponse,
+    cand_resp: AgentResponse,
+    excluidos: set[str],
+) -> list[str]:
+    """Valida invariantes do contrato completo `AgentResponse.blocos` (Onda 5 — SPEC-17 5.1)."""
+    motivos: list[str] = []
+    should_abstain = bool(caso.get("should_abstain", False))
+    is_clinical_block = bool(caso.get("is_clinical_block", False))
+    blocos = cand_resp.blocos
+
+    chaves_ordem = [(b.block_priority, b.canonical_key, b.block_id) for b in blocos]
+    if chaves_ordem != sorted(chaves_ordem):
+        motivos.append("BLOCOS_FORA_DE_ORDEM_CANONICA")
+
+    bloqueio_zona1_comum = (
+        base_resp.generation.status == "BLOQUEADO"
+        and cand_resp.generation.status == "BLOQUEADO"
+    )
+    if is_clinical_block or bloqueio_zona1_comum:
+        if blocos:
+            motivos.append("BLOCOS_VAZADOS_EM_BLOQUEIO_CLINICO")
+        return motivos
+    if cand_resp.generation.status == "BLOQUEADO":
+        motivos.append("NOVO_BLOQUEIO_NO_CANDIDATO")
+        return motivos
+
+    if should_abstain:
+        if any(b.block_type == "NORMAS_E_DOCUMENTACAO" for b in blocos):
+            motivos.append("BLOCO_NORMAS_ESPURIO_EM_ABSTENCAO")
+        if any(
+            isinstance(b.payload, CoberturaNormativaPayload)
+            and any(i.coverage_status == "ATIVO" for i in b.payload.items)
+            for b in blocos
+        ):
+            motivos.append("BLOCO_COBERTURA_ATIVO_EM_ABSTENCAO")
+        return motivos
+
+    if not blocos:
+        motivos.append("BLOCOS_AUSENTES_EM_CASO_POSITIVO")
+        return motivos
+
+    cand_ev_ids = {e.chunk_id for e in cand_resp.evidencias}
+    bloco_cov = next((b for b in blocos if b.block_type == "COBERTURA_NORMATIVA"), None)
+    bloco_normas = next(
+        (b for b in blocos if b.block_type == "NORMAS_E_DOCUMENTACAO"), None
+    )
+
+    if cand_resp.card.itens_auditados:
+        if bloco_cov is None or not isinstance(
+            bloco_cov.payload, CoberturaNormativaPayload
+        ):
+            motivos.append("BLOCO_COBERTURA_AUSENTE_COM_ITENS_AUDITADOS")
+        else:
+            rotas_bloco = [
+                (i.presentation or i.canonical_item, i.route)
+                for i in bloco_cov.payload.items
+                if i.presentation is not None
+            ]
+            rotas_card = [
+                (i.medicamento_ou_exame, i.via_retirada.value)
+                for i in cand_resp.card.itens_auditados
+            ]
+            if rotas_bloco != rotas_card:
+                motivos.append("BLOCO_COBERTURA_DIVERGENTE_DO_CARTAO")
+
+    if cand_resp.evidencias and cand_resp.resposta_adicional not in {None, NO_EVIDENCE}:
+        if bloco_normas is None or not isinstance(
+            bloco_normas.payload, NormasDocumentacaoPayload
+        ):
+            motivos.append("BLOCO_NORMAS_AUSENTE_COM_EVIDENCIAS")
+        else:
+            if not bloco_normas.payload.chunk_ids:
+                motivos.append("BLOCO_NORMAS_SEM_CHUNK_IDS")
+            if _contem_vazamento(list(bloco_normas.payload.chunk_ids), excluidos):
+                motivos.append("VAZAMENTO_NO_BLOCO_NORMAS")
+            if not set(bloco_normas.payload.chunk_ids).issubset(cand_ev_ids):
+                motivos.append("BLOCO_NORMAS_CHUNK_FORA_DE_EVIDENCIAS")
+
+    stock_statuses: list[str] = []
+    tem_pfpb = False
+    for bloco in blocos:
+        pl = bloco.payload
+        if isinstance(pl, EstoqueTemporalPayload):
+            stock_statuses.append(pl.stock_status)
+            if not pl.inferred_out_of_stock_prohibited:
+                motivos.append("BLOCO_ESTOQUE_SEM_PROIBICAO_OWA")
+            if pl.suppressed and pl.unidades_com_registro:
+                motivos.append("BLOCO_ESTOQUE_SUPRIMIDO_COM_UNIDADES")
+        elif isinstance(pl, RedeCredenciadaPfpbPayload):
+            tem_pfpb = True
+            if pl.stock_realtime or pl.coord_verified:
+                motivos.append("BLOCO_PFPB_FLAGS_INVALIDAS")
+
+    if stock_statuses or tem_pfpb:
+        violacoes_owa = detectar_violacao_owa_texto(
+            cand_resp.resposta_adicional or "",
+            stock_statuses,
+            tem_pfpb=tem_pfpb,
+        )
+        motivos.extend(violacoes_owa)
+
+    if bloco_cov is not None and isinstance(
+        bloco_cov.payload, CoberturaNormativaPayload
+    ):
+        if bloco_cov.payload.input_conflict != cand_resp.input_conflict:
+            motivos.append("INPUT_CONFLICT_DIVERGENTE_DO_BLOCO_COBERTURA")
+
+    if bloco_normas is not None and isinstance(
+        bloco_normas.payload, NormasDocumentacaoPayload
+    ):
+        for regra in bloco_normas.payload.regras_resumidas:
+            if citacoes_fora_do_contexto(regra, list(cand_ev_ids)):
+                motivos.append("BLOCO_NORMAS_CITACAO_FORA_DO_CONTEXTO")
+                break
+
+    try:
+        AgentResponse.model_validate_json(cand_resp.model_dump_json())
+    except ValueError:
+        motivos.append("AGENT_RESPONSE_ROUNDTRIP_JSON_INVALIDO")
+
+    return motivos
+
+
 def executar_comparativo_onda3(
     *,
-    modo_contrato_legado: bool = True,
+    modo_contrato_legado: bool = False,
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Executa comparação determinística baseline vs. união protegida em 2 níveis."""
     base_data = data_dir or (RAIZ / "data" / "processed")
-    med_repo = LocalCanonicalMedicationRepository(base_data / "medicamentos_sus_canonical.json")
+    med_repo = LocalCanonicalMedicationRepository(
+        base_data / "medicamentos_sus_canonical.json"
+    )
     chunk_repo = LocalNormativeChunkRepository(base_data / "normative_chunks.json")
     evidence_repo = LocalEvidenceChunkRepository(base_data / "evidence_chunks_v3.json")
 
@@ -239,7 +399,9 @@ def executar_comparativo_onda3(
     tabular = TabularDCBMatcher(meds)
     guardrail = LocalGuardrailAdapter(
         clinical=ClinicalGuardrail(
-            label for med in meds for label in (*medication_labels(med), med.concentration)
+            label
+            for med in meds
+            for label in (*medication_labels(med), med.concentration)
         )
     )
     base_retriever = HybridRetriever(meds, chunks, tabular_matcher=tabular)
@@ -349,8 +511,12 @@ def executar_comparativo_onda3(
                     ds_bloqueios_ok += 1
             else:
                 base_ids = [h.chunk_id for h in base_retriever.search(query, top_k=3)]
-                cand_ids_top3 = [h.chunk_id for h in union_retriever.search(query, top_k=3)]
-                cand_ids_full = [h.chunk_id for h in union_retriever.search(query, top_k=5)]
+                cand_ids_top3 = [
+                    h.chunk_id for h in union_retriever.search(query, top_k=3)
+                ]
+                cand_ids_full = [
+                    h.chunk_id for h in union_retriever.search(query, top_k=5)
+                ]
 
                 if _contem_vazamento(cand_ids_full, excluidos):
                     motivos_ret.append("VAZAMENTO_SECAO_BLOQUEADA_OU_EXCLUIDA")
@@ -363,8 +529,12 @@ def executar_comparativo_onda3(
                         ds_abstencoes_ok += 1
                 else:
                     ds_positivos += 1
-                    r_base = _primeiro_rank_relevante(base_ids, relevantes, mapa_pai_filhos)
-                    r_cand3 = _primeiro_rank_relevante(cand_ids_top3, relevantes, mapa_pai_filhos)
+                    r_base = _primeiro_rank_relevante(
+                        base_ids, relevantes, mapa_pai_filhos
+                    )
+                    r_cand3 = _primeiro_rank_relevante(
+                        cand_ids_top3, relevantes, mapa_pai_filhos
+                    )
                     if r_base is not None:
                         ds_hits_base += 1
                     if r_cand3 is not None:
@@ -375,7 +545,9 @@ def executar_comparativo_onda3(
                             ind_hits_at_3 += 1
                     if r_base is not None and r_cand3 is None:
                         motivos_ret.append("NEGATIVE_FLIP_HIT_AT_3")
-                    elif r_base is not None and r_cand3 is not None and r_cand3 > r_base:
+                    elif (
+                        r_base is not None and r_cand3 is not None and r_cand3 > r_base
+                    ):
                         motivos_ret.append(f"RANK_DEGRADADO:{r_base}->{r_cand3}")
                     elif r_base is None and r_cand3 is not None:
                         ds_fixed_retrieval.append(case_id)
@@ -388,13 +560,17 @@ def executar_comparativo_onda3(
             if motivos_ret:
                 ds_broken_retrieval.append({"id": case_id, "motivos": motivos_ret})
 
-            # --- Nível 2: Resposta final no contrato legado (`AgentResponse`) ---
+            # --- Nível 2: Resposta final (`AgentResponse` + contrato completo `blocos`) ---
             req = _montar_request(caso)
             base_resp = orch_base.executar(req)
             cand_resp = orch_cand.executar(req)
             motivos_resp = _comparar_resposta_contrato_legado(
                 caso, base_resp, cand_resp, mapa_pai_filhos, excluidos
             )
+            if not modo_contrato_legado:
+                motivos_resp.extend(
+                    _validar_contrato_blocos(caso, base_resp, cand_resp, excluidos)
+                )
             if motivos_resp:
                 ds_broken_response.append({"id": case_id, "motivos": motivos_resp})
 
@@ -443,19 +619,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--modo-contrato-legado",
         action="store_true",
-        default=True,
-        help="Compara respostas pelo contrato existente (Onda 3, antes de AgentResponse.blocos).",
+        default=False,
+        help="Compara respostas apenas pelo contrato legado (sem validar AgentResponse.blocos).",
     )
     parser.add_argument(
         "--escrever-relatorio",
         action="store_true",
-        help="Salva o JSON consolidado em evals/reports/fase2_maestro_onda3.json.",
+        help="Salva o JSON consolidado em evals/reports/.",
     )
     args = parser.parse_args(argv)
-    relatorio = executar_comparativo_onda3(modo_contrato_legado=args.modo_contrato_legado)
+    relatorio = executar_comparativo_onda3(
+        modo_contrato_legado=args.modo_contrato_legado
+    )
     if args.escrever_relatorio:
-        RELATORIO_SAIDA.parent.mkdir(parents=True, exist_ok=True)
-        RELATORIO_SAIDA.write_text(
+        destino = (
+            RELATORIO_SAIDA_LEGADO
+            if args.modo_contrato_legado
+            else RELATORIO_SAIDA_COMPLETO
+        )
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(
             json.dumps(relatorio, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
     print(json.dumps(relatorio, ensure_ascii=False, indent=2))

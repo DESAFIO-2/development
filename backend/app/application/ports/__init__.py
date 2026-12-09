@@ -173,6 +173,7 @@ class GenerationResultDTO:
     execution_kind: str = "llm"
     provider_metadata: dict[str, Any] | None = None
     reported_model: str | None = None
+    finish_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

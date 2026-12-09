@@ -25,9 +25,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send
 from langsmith import tracing_context
 
-from app.agents.operational_summary import (
-    renderizar_resumo_operacional as _renderizar_resumo_operacional,
-)
 from app.agents.specialists import (
     AggregatorBarrierResult,
     CoverageSendPayload,
@@ -63,7 +60,7 @@ from app.application.ports import (
     adaptador_usa_terceiro_externo,
 )
 from app.application.use_cases.consult_norms import consult_norms
-from app.application.use_cases.synthesize_guidance import NO_EVIDENCE, synthesize
+from app.application.use_cases.synthesize_guidance import synthesize
 from app.application.use_cases.triage import inspect_request_detailed, sanitize_request
 from app.core.telemetry import trace_operation
 from app.domain.guidance import CitizenGuidanceCard
@@ -767,6 +764,8 @@ class LangGraphOrchestrator:
                     )
                 gerador_efetivo = None
 
+            merge = state.get("merge_result")
+            barrier = state.get("barrier")
             response = synthesize(
                 request=state["request"],
                 card=state["card"],
@@ -775,158 +774,19 @@ class LangGraphOrchestrator:
                 generator=gerador_efetivo,
                 strict=state["strict"],
                 public_context=self.public_context,
+                barrier=barrier,
+                merged_items=state.get("merged_items", ()),
+                conflict_warnings=state.get("conflict_warnings", ()),
+                disambiguation_candidates=state.get("disambiguation_candidates", ()),
+                input_conflict=bool(state.get("input_conflict", False)),
+                resolved_ra=state.get("resolved_ra"),
+                intents_detected=state.get("requested_intents", ()),
+                suspend_specific_conclusions=bool(
+                    merge is not None and merge.suspend_specific_conclusions
+                ),
             )
-
-            barrier = state.get("barrier")
-            if barrier is not None and response.generation.status != "CONTEXTO_REJEITADO":
-                response = self._enriquecer_resposta_com_barreira(
-                    state=state,
-                    response=response,
-                    barrier=barrier,
-                )
 
             return {
                 "response": response,
                 "agent_trace": _trace("sintetizador_cidadao", start),
             }
-
-    @staticmethod
-    def _enriquecer_resposta_com_barreira(
-        *,
-        state: AgentState,
-        response: AgentResponse,
-        barrier: AggregatorBarrierResult,
-    ) -> AgentResponse:
-        merge = state.get("merge_result")
-        input_conflict = bool(state.get("input_conflict", False))
-        conflict_warnings = state.get("conflict_warnings", ())
-        disambiguation = state.get("disambiguation_candidates", ())
-        merged_items = state.get("merged_items", ())
-        tem_especialista_operacional = any(
-            out.specialist in {"specialist_stock", "specialist_territorial"}
-            for out in barrier.ordered_outcomes
-        )
-        tem_vtm_principio = any(
-            m.coverage_status == "ATIVO_APENAS_PRINCIPIO_ATIVO"
-            and m.resolution.status == "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO"
-            for m in merged_items
-        )
-        include_vtm_summary = (
-            not state["request"].itens and not state.get("normative_hits", []) and tem_vtm_principio
-        )
-        unresolved_items = (
-            tuple(
-                m.resolution.query_original
-                for m in merged_items
-                if m.resolution.status == "NAO_RESOLVIDO" and m.original_structured is None
-            )
-            if tem_especialista_operacional
-            else ()
-        )
-        precisa_enriquecer = (
-            input_conflict
-            or bool(disambiguation)
-            or tem_especialista_operacional
-            or bool(barrier.missing_intents)
-            or include_vtm_summary
-            or bool(unresolved_items)
-        )
-        if not precisa_enriquecer:
-            return response
-
-        linhas = _renderizar_resumo_operacional(
-            barrier=barrier,
-            merged_items=merged_items,
-            conflict_warnings=conflict_warnings,
-            disambiguation_candidates=disambiguation,
-            unresolved_items=unresolved_items,
-            include_vtm_summary=include_vtm_summary,
-        )
-        if not linhas:
-            return response
-
-        bloco_extra = "\n".join(linhas)
-        ids_contexto = [h.chunk_id for h in response.evidencias]
-        # Endereços e nomes institucionais oriundos exclusivamente dos catálogos públicos
-        # verificados (SUS-DF, PFPB e InfoSaúde) não são PII pessoal do cidadão.
-        texto_validacao = bloco_extra
-        for out in barrier.ordered_outcomes:
-            if out.specialist == "specialist_territorial":
-                for u in (
-                    *out.payload.get("sus_df", {}).get("unidades", []),
-                    *out.payload.get("pfpb", {}).get("estabelecimentos", []),
-                ):
-                    for campo in ("address", "name"):
-                        val = u.get(campo)
-                        if isinstance(val, str) and val:
-                            texto_validacao = texto_validacao.replace(val, "[CATALOGO_PUBLICO]")
-            elif out.specialist == "specialist_stock":
-                for entry in out.payload.get("entries", []):
-                    for u in entry.get("unidades_com_registro", []):
-                        unome = u.get("unidade")
-                        if isinstance(unome, str) and unome:
-                            texto_validacao = texto_validacao.replace(unome, "[UNIDADE_PUBLICA]")
-        if not validar_saida(texto_validacao, ids_contexto).aprovada:
-            return response
-
-        adicional_atual = response.resposta_adicional
-        if not adicional_atual or adicional_atual == NO_EVIDENCE:
-            novo_adicional = bloco_extra
-        else:
-            novo_adicional = f"{adicional_atual}\n\n{bloco_extra}"
-
-        stock_atendido = any(
-            out.specialist == "specialist_stock" and out.status in {"OK", "STALE"}
-            for out in barrier.ordered_outcomes
-        )
-        territorial_atendido = any(
-            out.specialist == "specialist_territorial" and out.status in {"OK", "STALE"}
-            for out in barrier.ordered_outcomes
-        )
-        operacional_atendido = stock_atendido or territorial_atendido
-        territorio_nao_resolvido = any(
-            out.payload.get("territorio_nao_resolvido") for out in barrier.ordered_outcomes
-        )
-        vtm_em_estoque = any(
-            entry.get("presentation_confirmation_required")
-            for out in barrier.ordered_outcomes
-            if out.specialist == "specialist_stock"
-            for entry in out.payload.get("entries", [])
-        )
-
-        novo_primary = response.primary_route
-        novo_gen = response.generation
-        if input_conflict and merge is not None and merge.suspend_specific_conclusions:
-            novo_primary = (
-                "ORIENTACAO_NORMATIVA" if state.get("normative_hits", []) else "CONFLITO_ENTRADA"
-            )
-        elif novo_primary == "NAO_PADRONIZADO":
-            if disambiguation or vtm_em_estoque or include_vtm_summary:
-                novo_primary = "AGUARDANDO_CONFIRMACAO"
-            elif unresolved_items and not stock_atendido:
-                novo_primary = "NAO_PADRONIZADO"
-            elif operacional_atendido:
-                if "REDE_PFPB" in barrier.requested_intents and territorial_atendido:
-                    novo_primary = "FARMACIA_POPULAR"
-                elif "UNIDADES_TERRITORIAIS" in barrier.requested_intents and territorial_atendido:
-                    novo_primary = "ORIENTACAO_TERRITORIAL"
-                elif "ESTOQUE_DISPONIBILIDADE" in barrier.requested_intents and stock_atendido:
-                    novo_primary = "ESTOQUE_TEMPORAL"
-
-        if novo_gen.status == "ABSTENCAO" and (
-            operacional_atendido
-            or input_conflict
-            or disambiguation
-            or include_vtm_summary
-            or vtm_em_estoque
-            or territorio_nao_resolvido
-        ):
-            novo_gen = novo_gen.model_copy(update={"status": "DETERMINISTICO"})
-
-        return response.model_copy(
-            update={
-                "resposta_adicional": novo_adicional,
-                "primary_route": novo_primary,
-                "generation": novo_gen,
-            }
-        )

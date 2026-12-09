@@ -601,3 +601,467 @@ def test_multimodal_parser_preserva_pergunta_de_voz_sem_interrogacao(
         retriever=services.hybrid_retriever,
     )
     assert res_pergunta.pergunta_extraida == "Tem estoque de losartana em Planaltina"
+
+
+def test_onda5_blocos_http_e_qllm_quarentenado_com_fallback_relacional(
+    services: ServiceContainer,
+) -> None:
+    import json
+
+    from app.application.ports import GenerationResultDTO, GeneratorPort, RetrievalHitDTO
+    from app.container import build_orchestrator
+    from app.infrastructure.llm.generator import PROMPT_VERSION_QLLM_BLOCOS
+
+    # 1) HTTP /api/v1/agents/orchestrate entrega `blocos`, `intents_detected` e `input_conflict`.
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/agents/orchestrate",
+            json={
+                "pergunta_adicional": (
+                    "Dipirona 500 mg precisa de receita e tem estoque em Planaltina?"
+                )
+            },
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["input_conflict"] is False
+    assert "NORMAS_E_DOCUMENTOS" in data["intents_detected"]
+    assert "ESTOQUE_DISPONIBILIDADE" in data["intents_detected"]
+    tipos_blocos = [b["block_type"] for b in data["blocos"]]
+    prioridades = [b["block_priority"] for b in data["blocos"]]
+    assert prioridades == sorted(prioridades)
+    assert "COBERTURA_NORMATIVA" in tipos_blocos
+    assert "ESTOQUE_TEMPORAL" in tipos_blocos
+
+    # 2) Q-LLM quarentenado no LangGraphOrchestrator rejeita contradição com ID válido -> fallback.
+    class _QLLMContraditorio(GeneratorPort):
+        prompt_version = PROMPT_VERSION_QLLM_BLOCOS
+        provedor_externo = True
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate(
+            self,
+            question: str,
+            evidences: tuple[RetrievalHitDTO, ...] = (),
+            *,
+            rag_mode: bool | None = None,
+        ) -> GenerationResultDTO:
+            self.calls += 1
+            payload = {
+                "direct_answer": "A losartana potássica 50 mg está em falta e exige CEAF.",
+                "claims": [
+                    {
+                        "block_id": "BLK-1-COBERTURA",
+                        "statement": "Retire exclusivamente no CEAF.",
+                        "canonical_item": "losartana potássica 50 mg",
+                        "route_or_channel": "FARMACIA_ALTO_CUSTO",
+                    }
+                ],
+            }
+            return GenerationResultDTO(
+                text=json.dumps(payload, ensure_ascii=False),
+                provider="fixture_qllm",
+                model_name="qllm-v1",
+                grounded=True,
+                finish_reason="stop",
+            )
+
+    qllm = _QLLMContraditorio()
+    orch_qllm = build_orchestrator(services, qllm)
+    res_qllm = orch_qllm.executar(
+        AgentRequest(
+            itens=[MedicationItemInput(nome_digitado="Losartana potássica 50 mg")],
+            pergunta_adicional="A losartana 50 mg é gratuita na Farmácia Popular?",
+        ),
+        autorizar_ia_externa=True,
+    )
+    assert qllm.calls == 1
+    assert res_qllm.generation.status == "SAIDA_REJEITADA"
+    assert res_qllm.generation.fallback_used is True
+    assert res_qllm.primary_route == "FARMACIA_POPULAR"
+    assert any(b.block_type == "COBERTURA_NORMATIVA" for b in res_qllm.blocos)
+    assert "está em falta" not in (res_qllm.resposta_adicional or "").lower()
+
+    # 3) Território ambíguo / fora do DF não acusa painel vencido (>24h) na primeira frase.
+    r_amb = services.agents.executar(
+        AgentRequest(
+            pergunta_adicional="Tem estoque de losartana 50 mg em Planaltina ou Ceilândia?",
+            regiao_administrativa="Taguatinga",
+        )
+    )
+    primeira_amb = (r_amb.resposta_adicional or "").splitlines()[0].lower()
+    assert "desatualizado" not in primeira_amb
+    assert "região administrativa" in primeira_amb
+
+    # 4) Gerador legado em consulta multi-intenção preserva blocos operacionais (zero omissão).
+    class _LegacyNormGen(GeneratorPort):
+        prompt_version = "semana4-v3"
+        provedor_externo = True
+
+        def generate(
+            self,
+            question: str,
+            evidences: tuple[RetrievalHitDTO, ...] = (),
+            *,
+            rag_mode: bool | None = None,
+        ) -> GenerationResultDTO:
+            return GenerationResultDTO(
+                text="Apresente receita médica e CPF.",
+                provider="fixture_legacy",
+                model_name="legacy-v1",
+                grounded=True,
+                finish_reason="stop",
+            )
+
+    orch_leg = build_orchestrator(services, _LegacyNormGen())
+    r_leg = orch_leg.executar(
+        AgentRequest(
+            pergunta_adicional="Dipirona 500 mg precisa de receita e tem estoque em Planaltina?"
+        ),
+        autorizar_ia_externa=True,
+    )
+    assert r_leg.generation.status == "GERADO"
+    txt_leg = (r_leg.resposta_adicional or "").lower()
+    assert "receita médica" in txt_leg
+    assert "planaltina" in txt_leg
+    assert "estoque" in txt_leg
+
+    # 5) Conflito parcial + item independente VTM preserva pedido de confirmação da apresentação.
+    r_parcial = services.agents.executar(
+        AgentRequest(
+            itens=[MedicationItemInput(nome_digitado="Sinvastatina", concentracao="20 mg")],
+            pergunta_adicional="Sinvastatina 40 mg e metformina",
+        )
+    )
+    txt_parcial = (r_parcial.resposta_adicional or "").lower()
+    assert "divergência" in txt_parcial
+    assert "princípio ativo identificado (cloridrato de metformina)" in txt_parcial
+
+
+def test_api_orchestrate_service_container_qllm_quarentena_4_cenarios(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida Q-LLM quarentenado no caminho real da API + ServiceContainer (4 cenários)."""
+    import io
+    import json
+    from typing import Any
+    from unittest.mock import patch
+
+    from pydantic import SecretStr
+
+    import app.container as container_mod
+    from app.core.config import Settings
+    from app.domain.usuario import VERSAO_TERMO_LGPD
+    from app.infrastructure.llm.generator import (
+        PROMPT_VERSION_AGENTS,
+        PROMPT_VERSION_QLLM_BLOCOS,
+        GroqRESTGeneratorAdapter,
+    )
+
+    class _FakeHTTPResponse(io.BytesIO):
+        def __enter__(self) -> _FakeHTTPResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    cfg = Settings(
+        _env_file=None,
+        environment="local",
+        agents_provider="groq",
+        groq_api_key=SecretStr("gsk_sentinela_qllm_api_2026"),
+    )
+    monkeypatch.setattr(container_mod, "settings", cfg)
+    real_services = container_mod.build_services()
+
+    # Detecta imediatamente se o ServiceContainer voltar a selecionar semana4-v3.
+    gerador_real = real_services.agents.generator  # type: ignore[attr-defined]
+    assert isinstance(gerador_real, GroqRESTGeneratorAdapter)
+    assert gerador_real.prompt_version == PROMPT_VERSION_QLLM_BLOCOS
+    assert gerador_real.prompt_version != PROMPT_VERSION_AGENTS
+
+    pergunta_com_pii = (
+        "Meu CPF é 52998224725. A losartana 50 mg é gratuita na Farmácia Popular "
+        "e quais farmácias credenciadas atendem em Planaltina?"
+    )
+    corpo_api = {
+        "itens": [{"nome_digitado": "Losartana potássica 50 mg"}],
+        "pergunta_adicional": pergunta_com_pii,
+    }
+
+    modo_transporte = {"modo": "valido"}
+    chamadas_http: list[dict[str, Any]] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHTTPResponse:
+        enviado = json.loads(req.data.decode("utf-8"))
+        chamadas_http.append(enviado)
+        # Confirma quarentena: zero tools, sem pergunta bruta e sem CPF pessoal no payload.
+        assert "tools" not in enviado
+        assert "functions" not in enviado
+        assert "tool_choice" not in enviado
+        assert "52998224725" not in json.dumps(enviado, ensure_ascii=False)
+        assert "Meu CPF" not in json.dumps(enviado, ensure_ascii=False)
+        system_msg = enviado["messages"][0]["content"]
+        user_msg = enviado["messages"][1]["content"]
+        assert "quarentena (Q-LLM)" in system_msg
+        assert "StructuredSynthesisPayload" in user_msg
+        assert user_msg.startswith("Sintetize em JSON estrito")
+
+        estrutura_blocos = json.loads(user_msg.split("\n", 1)[1])
+        blocos_recebidos: list[dict[str, Any]] = estrutura_blocos["blocos"]
+        for b in blocos_recebidos:
+            if b["block_type"] == "REDE_CREDENCIADA_PFPB":
+                assert "[ENDERECO_MASCARADO_LGPD]" not in b["summary"]
+        norm_chunks = [
+            cid
+            for b in blocos_recebidos
+            if b["block_type"] == "NORMAS_E_DOCUMENTACAO"
+            for cid in b["payload"].get("chunk_ids", [])
+        ]
+        pfpb_estabs = [
+            e["establishment_id"]
+            for b in blocos_recebidos
+            if b["block_type"] == "REDE_CREDENCIADA_PFPB"
+            for e in b["payload"].get("estabelecimentos", [])
+        ]
+        assert norm_chunks, "esperava chunk_id real nos blocos enviados ao provedor"
+        assert pfpb_estabs, "esperava establishment_id real nos blocos enviados ao provedor"
+
+        if modo_transporte["modo"] == "valido":
+            claims_validos: list[dict[str, Any]] = []
+            for b in blocos_recebidos:
+                bt = b["block_type"]
+                if bt == "COBERTURA_NORMATIVA":
+                    claims_validos.append(
+                        {
+                            "block_id": b["block_id"],
+                            "statement": (
+                                "A losartana potássica 50 mg tem acesso gratuito na "
+                                "Farmácia Popular."
+                            ),
+                            "canonical_item": "losartana potássica 50 mg",
+                            "resolution_status": "RESOLVIDO_APRESENTACAO",
+                            "route_or_channel": "FARMACIA_POPULAR",
+                            "cited_chunk_ids": [norm_chunks[0]],
+                        }
+                    )
+                elif bt == "NORMAS_E_DOCUMENTACAO":
+                    claims_validos.append(
+                        {
+                            "block_id": b["block_id"],
+                            "statement": "Apresente receita médica válida e CPF na retirada.",
+                            "cited_chunk_ids": [norm_chunks[0]],
+                        }
+                    )
+                elif bt == "REDE_CREDENCIADA_PFPB":
+                    claims_validos.append(
+                        {
+                            "block_id": b["block_id"],
+                            "statement": (
+                                "Farmácias credenciadas em Planaltina atendem pelo PFPB "
+                                "(sem consulta de estoque em tempo real)."
+                            ),
+                            "unit_code": pfpb_estabs[0],
+                            "network": "PFPB",
+                        }
+                    )
+                else:
+                    claims_validos.append(
+                        {
+                            "block_id": b["block_id"],
+                            "statement": f"Informação validada do bloco {bt}.",
+                        }
+                    )
+            conteudo = json.dumps(
+                {
+                    "direct_answer": (
+                        "A losartana potássica 50 mg é gratuita na Farmácia Popular em Planaltina."
+                    ),
+                    "claims": claims_validos,
+                    "glossary_terms": ["DCB"],
+                },
+                ensure_ascii=False,
+            )
+            finish_reason = "stop"
+        elif modo_transporte["modo"] == "truncado":
+            conteudo = '{"direct_answer": "TRECHO_TRUNCADO_REJEITADO sem fechar'
+            finish_reason = "length"
+        else:
+            # Contradição relacional acompanhada de chunk_id e establishment_id VÁLIDOS.
+            conteudo = json.dumps(
+                {
+                    "direct_answer": ("CONTRADICAO_CEAF_REJEITADA: Retire exclusivamente no CEAF."),
+                    "claims": [
+                        {
+                            "block_id": "BLK-1-COBERTURA",
+                            "statement": (
+                                "CONTRADICAO_CEAF_REJEITADA: dispensação exclusiva no CEAF."
+                            ),
+                            "canonical_item": "losartana potássica 50 mg",
+                            "resolution_status": "RESOLVIDO_APRESENTACAO",
+                            "route_or_channel": "FARMACIA_ALTO_CUSTO",
+                            "cited_chunk_ids": [norm_chunks[0]],
+                        },
+                        {
+                            "block_id": "BLK-2-NORMAS",
+                            "statement": "Norma citada.",
+                            "cited_chunk_ids": [norm_chunks[0]],
+                        },
+                        {
+                            "block_id": "BLK-4-PFPB",
+                            "statement": "Rede PFPB em Planaltina.",
+                            "unit_code": pfpb_estabs[0],
+                            "network": "PFPB",
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            finish_reason = "stop"
+
+        return _FakeHTTPResponse(
+            json.dumps(
+                {
+                    "model": "qwen/qwen3.8-27b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": finish_reason,
+                            "message": {"role": "assistant", "content": conteudo},
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+        )
+
+    with (
+        patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        TestClient(app) as client,
+    ):
+        container_mod.set_services(real_services)
+        try:
+            tok_sem_optin = client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": "52998224725",
+                    "senha": "SenhaTeste#2026Seguro",
+                    "consentimento": {
+                        "versao_termo": VERSAO_TERMO_LGPD,
+                        "aceito": True,
+                        "escopo_ia_externa": False,
+                    },
+                },
+            ).json()["access_token"]
+            tok_com_optin = client.post(
+                "/api/v1/auth/cadastro",
+                json={
+                    "cpf": "11144477735",
+                    "senha": "SenhaTeste#2026Seguro",
+                    "consentimento": {
+                        "versao_termo": VERSAO_TERMO_LGPD,
+                        "aceito": True,
+                        "escopo_ia_externa": True,
+                    },
+                },
+            ).json()["access_token"]
+
+            # Cenário 1: sem opt-in -> zero chamada ao provedor externo, resposta determinística.
+            r1 = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_sem_optin}"},
+                json=corpo_api,
+            )
+            assert r1.status_code == 200
+            d1 = r1.json()
+            assert len(chamadas_http) == 0
+            assert d1["generation"]["status"] == "DETERMINISTICO"
+            assert d1["primary_route"] == "FARMACIA_POPULAR"
+            assert any(b["block_type"] == "REDE_CREDENCIADA_PFPB" for b in d1["blocos"])
+            texto_det_referencia = d1["resposta_adicional"]
+            assert texto_det_referencia and "Planaltina" in texto_det_referencia
+
+            # Cenário 2: com opt-in e saída estruturada válida -> aceita síntese Q-LLM.
+            modo_transporte["modo"] = "valido"
+            r2 = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_com_optin}"},
+                json=corpo_api,
+            )
+            assert r2.status_code == 200
+            d2 = r2.json()
+            assert len(chamadas_http) == 1
+            assert d2["generation"]["status"] == "GERADO"
+            assert d2["generation"]["fallback_used"] is False
+            assert d2["generation"]["prompt_version"] == PROMPT_VERSION_QLLM_BLOCOS
+            assert "A losartana potássica 50 mg tem acesso gratuito na Farmácia Popular." in (
+                d2["resposta_adicional"] or ""
+            )
+            assert d2["primary_route"] == "FARMACIA_POPULAR"
+            assert len(d2["blocos"]) == len(d1["blocos"])
+
+            # Cenário 3: com opt-in e saída truncada -> SAIDA_REJEITADA + fallback determinístico.
+            modo_transporte["modo"] = "truncado"
+            r3 = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_com_optin}"},
+                json=corpo_api,
+            )
+            assert r3.status_code == 200
+            d3 = r3.json()
+            assert len(chamadas_http) == 2
+            assert d3["generation"]["status"] == "SAIDA_REJEITADA"
+            assert d3["generation"]["fallback_used"] is True
+            assert d3["generation"]["prompt_version"] == PROMPT_VERSION_QLLM_BLOCOS
+            assert d3["primary_route"] == "FARMACIA_POPULAR"
+            assert "TRECHO_TRUNCADO_REJEITADO" not in (d3["resposta_adicional"] or "")
+            assert d3["resposta_adicional"] == texto_det_referencia
+            assert d3["blocos"] == d1["blocos"]
+
+            # Cenário 4: com opt-in e contradição relacional com ID válido -> fallback íntegro.
+            modo_transporte["modo"] = "contraditorio"
+            r4 = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_com_optin}"},
+                json=corpo_api,
+            )
+            assert r4.status_code == 200
+            d4 = r4.json()
+            assert len(chamadas_http) == 3
+            assert d4["generation"]["status"] == "SAIDA_REJEITADA"
+            assert d4["generation"]["fallback_used"] is True
+            assert d4["generation"]["prompt_version"] == PROMPT_VERSION_QLLM_BLOCOS
+            assert "ESTAGIO4_" in (d4["generation"]["error_code"] or "")
+            assert d4["primary_route"] == "FARMACIA_POPULAR"
+            assert "CONTRADICAO_CEAF_REJEITADA" not in (d4["resposta_adicional"] or "")
+            assert d4["resposta_adicional"] == texto_det_referencia
+            assert d4["blocos"] == d1["blocos"]
+
+            # Regressão de abstenção sob Q-LLM com opt-in: pergunta off-topic e item
+            # NAO_PADRONIZADO puro NÃO chamam o provedor externo.
+            r_off = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_com_optin}"},
+                json={
+                    "itens": [{"nome_digitado": "Losartana potássica 50 mg"}],
+                    "pergunta_adicional": "Qual a cor do céu em Brasília?",
+                },
+            )
+            assert r_off.status_code == 200
+            d_off = r_off.json()
+            assert len(chamadas_http) == 3
+            assert d_off["generation"]["status"] == "ABSTENCAO"
+            assert "Não localizamos" in (d_off["resposta_adicional"] or "")
+
+            r_np = client.post(
+                "/api/v1/agents/orchestrate",
+                headers={"Authorization": f"Bearer {tok_com_optin}"},
+                json={"itens": [{"nome_digitado": "losartana 999 mg"}]},
+            )
+            assert r_np.status_code == 200
+            d_np = r_np.json()
+            assert len(chamadas_http) == 3
+            assert d_np["generation"]["status"] == "ABSTENCAO"
+        finally:
+            container_mod.set_services(None)
