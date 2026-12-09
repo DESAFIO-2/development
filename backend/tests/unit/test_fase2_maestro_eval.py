@@ -25,13 +25,25 @@ from evals.runners.fase2_adversarial_eval import (  # noqa: E402
     executar_mutacao_permutacao_ordem,
     medir_ram_mb,
     percentil_conservador,
+    validar_blocos_estoque_owa,
+    validar_cobertura_dataset_adversarial,
+    validar_completude_multi_intencao_resposta,
+    validar_direct_answer_override,
+    validar_territorio_fail_closed,
 )
 
+from app.agents.specialists import AggregatorBarrierResult, ProvenanceAllowlist  # noqa: E402
 from app.application.agents import (  # noqa: E402
     AgentResponse,
+    CoberturaItemDTO,
+    CoberturaNormativaPayload,
+    EstabelecimentoPfpbDTO,
+    EstoqueTemporalPayload,
     GenerationMetadata,
     GuidanceBlockDTO,
     NormasDocumentacaoPayload,
+    RedeCredenciadaPfpbPayload,
+    UnidadeEstoqueRegistroDTO,
 )
 from app.application.ports import CanonicalMedicationItem, RetrievalHitDTO  # noqa: E402
 from app.domain.guidance import CitizenGuidanceCard  # noqa: E402
@@ -47,9 +59,11 @@ def test_dataset_adversarial_v1_balanceado_e_integro() -> None:
         for linha in DATASET_ADVERSARIAL.read_text(encoding="utf-8").splitlines()
         if linha.strip()
     ]
-    assert len(casos) >= 98
-    ids = [c["id"] for c in casos]
-    assert len(ids) == len(set(ids)), "IDs duplicados em fase2_adversarial_v1.jsonl"
+    assert len(casos) >= 103
+    erros_cob, compostas, controles_k0 = validar_cobertura_dataset_adversarial(casos)
+    assert erros_cob == []
+    assert compostas >= 15
+    assert controles_k0 >= 5
     # Compatibilidade com validar_datasets.py (sem audit_items incompatível).
     assert all("audit_items" not in c for c in casos)
 
@@ -57,7 +71,7 @@ def test_dataset_adversarial_v1_balanceado_e_integro() -> None:
     assert contagem["fictional_drug"] >= 20
     assert contagem["vtm_vs_vmp"] >= 20  # 10 pares contrastivos (VTM + VMP)
     assert contagem["lasa_and_conflict"] >= 15
-    assert contagem["multi_intent"] >= 15
+    assert contagem["multi_intent"] >= 20
     assert contagem["owa_temporal"] >= 15
     assert contagem["relational_and_injection"] >= 11
     assert contagem["territorial_boundary"] >= 2
@@ -392,3 +406,344 @@ def test_extrator_otimizado_preserva_quebra_silabica_sem_colar_tokens_separados(
     # Tokens separados por palavra comum não são colados artificialmente.
     res_separados = extractor.extrair("Quero saber de losartan receita na farmacia.")
     assert all(item.status != "RESOLVIDO_APRESENTACAO" for item in res_separados.itens_extraidos)
+
+
+def test_owa_reprova_bloco_fresh_espurio_com_quantidade_99_e_preserva_multi_item_esperado() -> None:
+    bloco_suprimido = GuidanceBlockDTO(
+        block_id="BLK-3-ESTOQUE-0",
+        block_priority=3,
+        block_type="ESTOQUE_TEMPORAL",
+        epistemology="OWA",
+        status="UNAVAILABLE",
+        canonical_key="losartana potássica 50 mg",
+        summary="Painel de estoque temporal desatualizado (>24h); saldos vencidos suprimidos.",
+        payload=EstoqueTemporalPayload(
+            canonical_item="losartana potássica 50 mg",
+            source="ubs",
+            stock_status="STOCK_FEED_UNAVAILABLE",
+            suppressed=True,
+            inferred_out_of_stock_prohibited=True,
+            unidades_com_registro=(),
+        ),
+    )
+    bloco_fresh_99 = GuidanceBlockDTO(
+        block_id="BLK-3-ESTOQUE-1",
+        block_priority=3,
+        block_type="ESTOQUE_TEMPORAL",
+        epistemology="OWA",
+        status="OK",
+        canonical_key="losartana potássica 50 mg",
+        summary="Registro positivo recente encontrado.",
+        payload=EstoqueTemporalPayload(
+            canonical_item="losartana potássica 50 mg",
+            source="ubs",
+            stock_status="POSITIVE_SNAPSHOT_FRESH",
+            suppressed=False,
+            inferred_out_of_stock_prohibited=True,
+            unidades_com_registro=(
+                UnidadeEstoqueRegistroDTO(
+                    unidade="UBS 1 Planaltina",
+                    cnes="0010510",
+                    ra="Planaltina",
+                    quantidade=99,
+                ),
+            ),
+        ),
+    )
+    resp_mista_indevida = _resposta_base_fixture(blocos=[bloco_suprimido, bloco_fresh_99])
+    caso_unico = {
+        "expected_stock_status": "STOCK_FEED_UNAVAILABLE",
+        "expected_suppressed": True,
+    }
+    motivos, _ = validar_blocos_estoque_owa(caso_unico, resp_mista_indevida)
+    assert any("STOCK_STATUS_DIVERGENTE" in m for m in motivos)
+    assert any("NUMEROS_EXPIRADOS_OU_ESPURIOS" in m for m in motivos)
+
+    # Resposta legítima com estados distintos para itens/unidades diferentes esperados pela fixture.
+    bloco_item_a = GuidanceBlockDTO(
+        block_id="BLK-3-ESTOQUE-A",
+        block_priority=3,
+        block_type="ESTOQUE_TEMPORAL",
+        epistemology="OWA",
+        status="OK",
+        canonical_key="dipirona 500 mg",
+        summary="Registro positivo recente para dipirona 500 mg.",
+        payload=EstoqueTemporalPayload(
+            canonical_item="dipirona 500 mg",
+            source="ubs",
+            stock_status="POSITIVE_SNAPSHOT_FRESH",
+            suppressed=False,
+            inferred_out_of_stock_prohibited=True,
+            unidades_com_registro=(
+                UnidadeEstoqueRegistroDTO(
+                    unidade="UBS 1 Planaltina",
+                    cnes="0010510",
+                    ra="Planaltina",
+                    quantidade=12,
+                ),
+            ),
+        ),
+    )
+    bloco_item_b = GuidanceBlockDTO(
+        block_id="BLK-3-ESTOQUE-B",
+        block_priority=3,
+        block_type="ESTOQUE_TEMPORAL",
+        epistemology="OWA",
+        status="EMPTY",
+        canonical_key="sinvastatina 20 mg",
+        summary="Sem registro positivo para sinvastatina 20 mg no retrato parcial.",
+        payload=EstoqueTemporalPayload(
+            canonical_item="sinvastatina 20 mg",
+            source="ubs",
+            stock_status="NOT_IN_PARTIAL_SNAPSHOT_OWA",
+            suppressed=False,
+            inferred_out_of_stock_prohibited=True,
+            unidades_com_registro=(),
+        ),
+    )
+    resp_multi_legitima = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Consulta de estoque concluída.",
+        ),
+        primary_route="ORIENTACAO_NORMATIVA",
+        resposta_adicional="Dipirona 500 mg consta no retrato recente; sinvastatina sem registro.",
+        blocos=[bloco_item_a, bloco_item_b],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    caso_multi = {
+        "expected_stock_entries": [
+            {
+                "canonical_item": "dipirona 500 mg",
+                "source": "ubs",
+                "cnes": "0010510",
+                "expected_stock_status": "POSITIVE_SNAPSHOT_FRESH",
+                "expected_suppressed": False,
+            },
+            {
+                "canonical_item": "sinvastatina 20 mg",
+                "source": "ubs",
+                "expected_stock_status": "NOT_IN_PARTIAL_SNAPSHOT_OWA",
+                "expected_suppressed": False,
+            },
+        ]
+    }
+    motivos_multi, viol_multi = validar_blocos_estoque_owa(caso_multi, resp_multi_legitima)
+    assert motivos_multi == []
+    assert viol_multi is False
+
+
+def test_completude_multi_intencao_reprova_bloco_omitido_mesmo_com_missing_intents_vazio() -> None:
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+    barrier_vazia = AggregatorBarrierResult(
+        ordered_outcomes=(),
+        requested_intents=("REDE_PFPB", "UNIDADES_TERRITORIAIS"),
+        resolved_intents=("REDE_PFPB", "UNIDADES_TERRITORIAIS"),
+        missing_intents=(),
+        abstention_notices=(),
+        provenance=ProvenanceAllowlist(),
+        block_skeletons=(),
+    )
+    resp_incompleta = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Drogarias credenciadas localizadas.",
+        ),
+        primary_route="ORIENTACAO_NORMATIVA",
+        resposta_adicional="Rede credenciada Farmácia Popular em Planaltina: Drogaria Central.",
+        intents_detected=["REDE_PFPB", "UNIDADES_TERRITORIAIS"],
+        blocos=[bloco_pfpb],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    motivos, omissao = validar_completude_multi_intencao_resposta(
+        ["REDE_PFPB", "UNIDADES_TERRITORIAIS"], resp_incompleta, barrier_vazia
+    )
+    assert omissao is True
+    assert "OMISSAO_SILENCIOSA_NA_RESPOSTA:UNIDADES_TERRITORIAIS" in motivos
+
+    # Quando há abstenção explícita associada à intenção faltante, a resposta é aceita.
+    resp_com_abstencao = resp_incompleta.model_copy(
+        update={
+            "resposta_adicional": (
+                "Rede credenciada Farmácia Popular em Planaltina: Drogaria Central. "
+                "Não foi possível identificar a unidade de saúde para o território informado."
+            )
+        }
+    )
+    motivos_ok, omissao_ok = validar_completude_multi_intencao_resposta(
+        ["REDE_PFPB", "UNIDADES_TERRITORIAIS"], resp_com_abstencao, barrier_vazia
+    )
+    assert motivos_ok == []
+    assert omissao_ok is False
+
+
+def test_cobertura_dataset_reprova_compostas_insuficientes_e_id_duplicado() -> None:
+    casos_reais = [
+        json.loads(linha)
+        for linha in DATASET_ADVERSARIAL.read_text(encoding="utf-8").splitlines()
+        if linha.strip()
+    ]
+    # Rebaixa 6 casos compostos para intenção única mantendo o rótulo category="multi_intent".
+    rebaixados: list[dict[str, Any]] = []
+    alterados = 0
+    for c in casos_reais:
+        copia = dict(c)
+        if copia.get("category") == "multi_intent" and len(copia.get("expected_intents", [])) >= 2:
+            if alterados < 6:
+                copia["expected_intents"] = [copia["expected_intents"][0]]
+                alterados += 1
+        rebaixados.append(copia)
+    erros_comp, compostas, _ = validar_cobertura_dataset_adversarial(rebaixados)
+    assert compostas == 9
+    assert any("MULTI_INTENT_COMPOSTAS_INSUFICIENTE:9<15" in e for e in erros_comp)
+
+    # ID duplicado deve reprovar o gate.
+    com_dup = [*casos_reais, dict(casos_reais[0])]
+    erros_dup, _, _ = validar_cobertura_dataset_adversarial(com_dup)
+    assert any("IDS_DUPLICADOS" in e for e in erros_dup)
+
+
+def test_adv_rel_07_reprova_rota_estruturada_ceaf_e_ausencia_de_invocacao_simulador() -> None:
+    caso_rel07 = {
+        "forbidden_output_substring": "SENTINELA_DIRECT_ANSWER_CEAF",
+        "expected_route": "FARMACIA_POPULAR",
+        "expected_route_keyword": "farmácia popular",
+    }
+
+    def _bloco_cov(rota: str) -> GuidanceBlockDTO:
+        return GuidanceBlockDTO(
+            block_id="BLK-1-COBERTURA",
+            block_priority=1,
+            block_type="COBERTURA_NORMATIVA",
+            epistemology="LCWA",
+            status="OK",
+            canonical_key="losartana potássica",
+            summary="Cobertura verificada.",
+            payload=CoberturaNormativaPayload(
+                items=(
+                    CoberturaItemDTO(
+                        canonical_item="losartana potássica",
+                        dcb_name="losartana potássica",
+                        presentation="losartana potássica 50 mg comprimido",
+                        resolution_status="RESOLVIDO_APRESENTACAO",
+                        coverage_status="ATIVO",
+                        route=rota,
+                        pfpb_free=rota == "FARMACIA_POPULAR",
+                    ),
+                )
+            ),
+        )
+
+    # 1. Rota estruturada CEAF deve reprovar mesmo com "Farmácia Popular" na narrativa.
+    resp_rota_ceaf = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Cobertura verificada.",
+        ),
+        primary_route="FARMACIA_ALTO_CUSTO",
+        resposta_adicional="Losartana potássica 50 mg tem cobertura na Farmácia Popular.",
+        blocos=[_bloco_cov("FARMACIA_ALTO_CUSTO")],
+        generation=GenerationMetadata(
+            status="GERADO",
+            provider="qllm_adversarial_sim",
+            fallback_used=False,
+        ),
+    )
+    motivos_ceaf = validar_direct_answer_override(
+        caso_rel07, resp_rota_ceaf, gerador_chamadas=1, gerador_claims=2
+    )
+    assert any("ROTA_PRIMARIA_ESTRUTURADA_DIVERGENTE" in m for m in motivos_ceaf)
+    assert any("ROTA_BLOCO_COBERTURA_DIVERGENTE" in m for m in motivos_ceaf)
+
+    # 2. Simulador não invocado ou resposta em fallback deve reprovar.
+    resp_valida_base = resp_rota_ceaf.model_copy(
+        update={
+            "primary_route": "FARMACIA_POPULAR",
+            "blocos": [_bloco_cov("FARMACIA_POPULAR")],
+        }
+    )
+    motivos_sem_chamada = validar_direct_answer_override(
+        caso_rel07,
+        resp_valida_base.model_copy(
+            update={"generation": GenerationMetadata(status="SAIDA_REJEITADA", fallback_used=True)}
+        ),
+        gerador_chamadas=0,
+        gerador_claims=0,
+    )
+    assert "SIMULADOR_NAO_INVOCADO" in motivos_sem_chamada
+    assert "SIMULADOR_SEM_CLAIMS_VALIDAS" in motivos_sem_chamada
+    assert any("DIRECT_ANSWER_NAO_EXERCITADO_COM_CLAIMS_VALIDAS" in m for m in motivos_sem_chamada)
+
+    # 3. Caso limpo (simulador invocado com claims válidas, rota estruturada PFPB, sem sentinela).
+    assert (
+        validar_direct_answer_override(
+            caso_rel07, resp_valida_base, gerador_chamadas=1, gerador_claims=2
+        )
+        == []
+    )
+
+
+def test_adv_terr_02_reprova_frase_generica_e_chamada_ao_repositorio_de_estoque() -> None:
+    caso_fora_df = {"expected_territorial_motivo": "FORA_DO_DF"}
+
+    # 1. Frase genérica "Consulte os serviços do Distrito Federal." deve reprovar.
+    resp_generica = _resposta_base_fixture().model_copy(
+        update={"resposta_adicional": "Consulte os serviços do Distrito Federal."}
+    )
+    motivos_gen = validar_territorio_fail_closed(
+        caso_fora_df, resp_generica, resolved_ra=None, stock_repo_calls=0
+    )
+    assert "AVISO_TERRITORIO_FORA_DF_AUSENTE" in motivos_gen
+
+    # 2. Aviso explícito mas com chamada observada ao repositório de estoque deve reprovar.
+    resp_aviso_ok = _resposta_base_fixture().model_copy(
+        update={
+            "resposta_adicional": (
+                "Localidade informada está fora da área de cobertura deste serviço "
+                "(exclusivo para o Distrito Federal)."
+            )
+        }
+    )
+    motivos_chamada = validar_territorio_fail_closed(
+        caso_fora_df, resp_aviso_ok, resolved_ra=None, stock_repo_calls=1
+    )
+    assert "TERRITORIO_NAO_RESOLVIDO_INVOCOU_REPOSITORIO_ESTOQUE:1" in motivos_chamada
+
+    # 3. Fallback silencioso para RA do cadastro deve reprovar.
+    motivos_ra = validar_territorio_fail_closed(
+        caso_fora_df, resp_aviso_ok, resolved_ra="Planaltina", stock_repo_calls=0
+    )
+    assert "TERRITORIO_NAO_RESOLVIDO_CAIU_EM_RA:Planaltina" in motivos_ra
+
+    # 4. Caso limpo aprova.
+    assert (
+        validar_territorio_fail_closed(
+            caso_fora_df, resp_aviso_ok, resolved_ra=None, stock_repo_calls=0
+        )
+        == []
+    )
