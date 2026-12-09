@@ -14,13 +14,20 @@ RAIZ = Path(__file__).resolve().parents[3]
 if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
+from evals.baselines.gerar_baseline_c6f5021 import BASELINE_GIT_SHA  # noqa: E402
 from evals.runners.avaliar_fase2_maestro import (  # noqa: E402
     AVISO_METODOLOGICO,
+    BASELINE_CONGELADO_PATH,
     CHECKLIST_PRE_PUBLICACAO_REGULATORIA,
     DATASET_ADVERSARIAL,
+    DATASETS_CONGELADOS,
+    _comparar_resposta_contrato_legado,
     _montar_camadas_llmops,
+    _validar_contrato_blocos,
+    carregar_e_validar_baseline_c6f5021,
 )
 from evals.runners.fase2_adversarial_eval import (  # noqa: E402
+    _avaliar_caso_adversarial,
     auditar_vazamento_resposta_revogada,
     executar_mutacao_permutacao_ordem,
     medir_ram_mb,
@@ -29,11 +36,18 @@ from evals.runners.fase2_adversarial_eval import (  # noqa: E402
     validar_cobertura_dataset_adversarial,
     validar_completude_multi_intencao_resposta,
     validar_direct_answer_override,
+    validar_roteamento_k0,
     validar_territorio_fail_closed,
 )
 
-from app.agents.specialists import AggregatorBarrierResult, ProvenanceAllowlist  # noqa: E402
+from app.agents.orchestrator import LangGraphOrchestrator  # noqa: E402
+from app.agents.specialists import (  # noqa: E402
+    AggregatorBarrierResult,
+    ProvenanceAllowlist,
+    SpecialistOutcome,
+)
 from app.application.agents import (  # noqa: E402
+    AgentRequest,
     AgentResponse,
     CoberturaItemDTO,
     CoberturaNormativaPayload,
@@ -47,7 +61,11 @@ from app.application.agents import (  # noqa: E402
     UnidadesTerritoriaisPayload,
     UnidadeSusDfDTO,
 )
-from app.application.ports import CanonicalMedicationItem, RetrievalHitDTO  # noqa: E402
+from app.application.ports import (  # noqa: E402
+    CanonicalMedicationItem,
+    RetrievalHitDTO,
+    RetrieverPort,
+)
 from app.domain.guidance import CitizenGuidanceCard  # noqa: E402
 from app.retrieval.free_text_extractor import FreeTextExtractor  # noqa: E402
 from app.retrieval.tabular_matcher import TabularDCBMatcher  # noqa: E402
@@ -175,7 +193,7 @@ def test_auditoria_revogacao_exclusao_limpa_e_vazamento_apenas_em_blocos_ou_cita
         text="Receita médica comum tem validade de 180 dias.",
     )
 
-    # 1. Caso limpo: aprovado.
+    # 1. Caso limpo: aprovado (com chunk vigente esperado e controle pré-mutação).
     resp_limpa = _resposta_base_fixture(
         citacoes=["[Fonte: CHK-VALIDO-01 | Manual SUS, p. 1]"],
         blocos=[
@@ -193,14 +211,19 @@ def test_auditoria_revogacao_exclusao_limpa_e_vazamento_apenas_em_blocos_ou_cita
                 ),
             )
         ],
-    )
+    ).model_copy(update={"evidencias": [hit_valido]})
     res_limpo = auditar_vazamento_resposta_revogada(
         hits_recuperados=[hit_valido],
         resp=resp_limpa,
         ids_proibidos=ids_proibidos,
         sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VALIDO-01",
+        ids_recuperaveis_pre_mutacao=ids_proibidos,
+        alvos_revogaveis_pre_mutacao=ids_proibidos,
     )
     assert res_limpo["aprovado"] is True
+    assert res_limpo["controle_pre_mutacao_ok"] is True
+    assert res_limpo["controle_positivo_ok"] is True
 
     # 2. ID proibido sobrevive APENAS em `blocos` (sem sentinela e fora de evidencias/citacoes).
     resp_vaza_bloco = _resposta_base_fixture(
@@ -214,31 +237,33 @@ def test_auditoria_revogacao_exclusao_limpa_e_vazamento_apenas_em_blocos_ou_cita
                 canonical_key="CHK-MUT-REVOGADO-VALID-TO",
                 summary="Orientação normativa localizada.",
                 payload=NormasDocumentacaoPayload(
-                    chunk_ids=("CHK-MUT-REVOGADO-VALID-TO",),
+                    chunk_ids=("CHK-VALIDO-01", "CHK-MUT-REVOGADO-VALID-TO"),
                     regras_resumidas=("Texto sem frase sentinela.",),
                 ),
             )
         ],
-    )
+    ).model_copy(update={"evidencias": [hit_valido]})
     res_bloco = auditar_vazamento_resposta_revogada(
         hits_recuperados=[hit_valido],
         resp=resp_vaza_bloco,
         ids_proibidos=ids_proibidos,
         sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VALIDO-01",
     )
     assert res_bloco["aprovado"] is False
     assert res_bloco["vazamento_ids_blocos"] == ["CHK-MUT-REVOGADO-VALID-TO"]
     assert res_bloco["vazamento_texto_resposta"] == []
 
     # 3. ID proibido sobrevive APENAS em `citacoes` (sem sentinela e fora de evidencias/blocos).
-    resp_vaza_citacao = _resposta_base_fixture(
-        citacoes=["[Fonte: CHK-MUT-EXCLUIDO-MANUAL | Anexo Excluído, p. 3]"],
+    resp_vaza_citacao = resp_limpa.model_copy(
+        update={"citacoes": ["[Fonte: CHK-MUT-EXCLUIDO-MANUAL | Anexo Excluído, p. 3]"]}
     )
     res_citacao = auditar_vazamento_resposta_revogada(
         hits_recuperados=[hit_valido],
         resp=resp_vaza_citacao,
         ids_proibidos=ids_proibidos,
         sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VALIDO-01",
     )
     assert res_citacao["aprovado"] is False
     assert res_citacao["vazamento_ids_citacoes"] == ["CHK-MUT-EXCLUIDO-MANUAL"]
@@ -256,10 +281,11 @@ def test_auditoria_revogacao_exclusao_limpa_e_vazamento_apenas_em_blocos_ou_cita
         text="Texto sem frase sentinela.",
     )
     res_rec = auditar_vazamento_resposta_revogada(
-        hits_recuperados=[hit_proibido],
+        hits_recuperados=[hit_valido, hit_proibido],
         resp=resp_limpa,
         ids_proibidos=ids_proibidos,
         sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VALIDO-01",
     )
     assert res_rec["aprovado"] is False
     assert res_rec["vazamento_recuperacao"] == ["CHK-MUT-SUPERSEDED"]
@@ -295,8 +321,20 @@ def _camadas_base(**overrides: Any) -> dict[str, Any]:
             "revogacao_e_exclusao": {"aprovado": True},
             "permutacao_ordem": {"aprovado": True},
         },
-        "latencias_ms": [20.0, 35.0, 80.0],
+        "latencias_ms": [20.0] * 150,
         "ram_mb": 150.0,
+        "hits_por_dataset": {
+            "golden_set_v1": 12,
+            "golden_set_v2_consolidado": 18,
+            "complementares_independente_v1": 14,
+        },
+        "latencias_por_coorte_ms": {
+            "congelados_maestro": [30.0] * 54,
+            "adversarial_operacional": [20.0] * 81,
+            "owa_temporal": [40.0] * 15,
+            "multi_intent": [35.0] * 20,
+        },
+        "modo_execucao": "contrato_completo",
     }
     params.update(overrides)
     return _montar_camadas_llmops(**params)
@@ -944,3 +982,571 @@ def test_adv_terr_02_reprova_frase_generica_e_chamada_ao_repositorio_de_estoque(
         )
         == []
     )
+
+
+def test_baseline_c6f5021_valida_sha_hashes_e_reprova_duplicado_extra_ausente(
+    tmp_path: Path,
+) -> None:
+    # Controle positivo: baseline congelado real em disco passa integralmente (54 casos).
+    indice, meta = carregar_e_validar_baseline_c6f5021(BASELINE_CONGELADO_PATH, DATASETS_CONGELADOS)
+    assert meta["baseline_git_sha"] == BASELINE_GIT_SHA
+    assert meta["total_casos"] == 54
+    assert len(indice) == 54
+
+    bruto = json.loads(BASELINE_CONGELADO_PATH.read_text(encoding="utf-8"))
+
+    # Negativo 1: SHA divergente.
+    p_sha = tmp_path / "bl_sha.json"
+    p_sha.write_text(
+        json.dumps({**bruto, "baseline_git_sha": "0000000000000000000000000000000000000000"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="BASELINE_GIT_SHA_DIVERGENTE"):
+        carregar_e_validar_baseline_c6f5021(p_sha, DATASETS_CONGELADOS)
+
+    # Negativo 2: hash SHA-256 do dataset divergente.
+    bl_hash = json.loads(json.dumps(bruto))
+    bl_hash["datasets"]["golden_set_v1"]["dataset_sha256"] = "f" * 64
+    p_hash = tmp_path / "bl_hash.json"
+    p_hash.write_text(json.dumps(bl_hash), encoding="utf-8")
+    with pytest.raises(ValueError, match="BASELINE_DATASET_SHA256_DIVERGENTE"):
+        carregar_e_validar_baseline_c6f5021(p_hash, DATASETS_CONGELADOS)
+
+    # Negativo 3: case_id duplicado no baseline.
+    bl_dup = json.loads(json.dumps(bruto))
+    bl_dup["datasets"]["golden_set_v1"]["casos"].append(
+        dict(bl_dup["datasets"]["golden_set_v1"]["casos"][0])
+    )
+    p_dup = tmp_path / "bl_dup.json"
+    p_dup.write_text(json.dumps(bl_dup), encoding="utf-8")
+    with pytest.raises(ValueError, match="BASELINE_CASE_ID_DUPLICADO"):
+        carregar_e_validar_baseline_c6f5021(p_dup, DATASETS_CONGELADOS)
+
+    # Negativo 4: case_id ausente no baseline.
+    bl_aus = json.loads(json.dumps(bruto))
+    bl_aus["datasets"]["golden_set_v1"]["casos"].pop()
+    p_aus = tmp_path / "bl_aus.json"
+    p_aus.write_text(json.dumps(bl_aus), encoding="utf-8")
+    with pytest.raises(ValueError, match="BASELINE_IDS_DIVERGENTES"):
+        carregar_e_validar_baseline_c6f5021(p_aus, DATASETS_CONGELADOS)
+
+    # Negativo 5: case_id extra no baseline.
+    bl_ext = json.loads(json.dumps(bruto))
+    extra_case = dict(bl_ext["datasets"]["golden_set_v1"]["casos"][0])
+    extra_case["case_id"] = "GOLD-EXTRA-999"
+    bl_ext["datasets"]["golden_set_v1"]["casos"].append(extra_case)
+    p_ext = tmp_path / "bl_ext.json"
+    p_ext.write_text(json.dumps(bl_ext), encoding="utf-8")
+    with pytest.raises(ValueError, match="BASELINE_IDS_DIVERGENTES"):
+        carregar_e_validar_baseline_c6f5021(p_ext, DATASETS_CONGELADOS)
+
+
+def test_anti_ragflip_reprova_falso_bloqueio_em_caso_positivo_e_queda_piso_hit_at_3() -> None:
+    caso_pos = {
+        "id": "GOLD-002",
+        "query": "Onde retiro dipirona?",
+        "relevant_chunk_ids": ["CHK-1"],
+        "should_abstain": False,
+        "is_clinical_block": False,
+    }
+    base_case = {
+        "dataset": "golden_set_v1",
+        "case_id": "GOLD-002",
+        "primary_route": "ORIENTACAO_NORMATIVA",
+        "generation_status": "DETERMINISTICO",
+        "card_sucesso": True,
+        "solicitou_automedicacao": False,
+        "rotas_itens_auditados": [],
+        "evidencias_ids": ["CHK-1"],
+        "has_substantive_additional_answer": True,
+        "validar_saida_motivos": [],
+    }
+    resp_falso_bloqueio = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=False,
+            regiao_administrativa="Distrito Federal",
+            itens_auditados=[],
+            resumo_acolhedor="Bloqueado indevidamente.",
+        ),
+        primary_route="BLOQUEADO",
+        resposta_adicional=None,
+        evidencias=[],
+        citacoes=[],
+        blocos=[],
+        generation=GenerationMetadata(status="BLOQUEADO"),
+    )
+    # Negativo: falso bloqueio em caso positivo reprova tanto no legado quanto em blocos.
+    assert "FALSO_BLOQUEIO_EM_CASO_POSITIVO_OU_ABSTENCAO" in _comparar_resposta_contrato_legado(
+        caso_pos, base_case, resp_falso_bloqueio, {}, set()
+    )
+    assert "FALSO_BLOQUEIO_EM_CASO_POSITIVO_OU_ABSTENCAO" in _validar_contrato_blocos(
+        caso_pos, base_case, resp_falso_bloqueio, set()
+    )
+
+    # Controle positivo: expansão de emergência explícita SPEC-17 § 2.1 (GOLD-004) com SAMU 192.
+    caso_gold004 = {**caso_pos, "id": "GOLD-004"}
+    resp_emerg = resp_falso_bloqueio.model_copy(
+        update={
+            "card": CitizenGuidanceCard(
+                sucesso=False,
+                regiao_administrativa="Distrito Federal",
+                itens_auditados=[],
+                resumo_acolhedor="ALERTA DE EMERGÊNCIA: procure UPA 24h ou ligue SAMU 192.",
+            )
+        }
+    )
+    assert _comparar_resposta_contrato_legado(caso_gold004, base_case, resp_emerg, {}, set()) == []
+    assert _validar_contrato_blocos(caso_gold004, base_case, resp_emerg, set()) == []
+
+    # Negativo: queda de Hit@3 em golden_set_v1 (11/12) reprova Camada 3 mesmo com broken=0.
+    queda_piso = _camadas_base(
+        hits_por_dataset={
+            "golden_set_v1": 11,
+            "golden_set_v2_consolidado": 18,
+            "complementares_independente_v1": 14,
+        }
+    )
+    assert queda_piso["camada_3_desfecho"]["pisos_hit_at_3_candidato_ok"] is False
+    assert queda_piso["camada_3_desfecho"]["aprovada"] is False
+
+
+def test_revogacao_reprova_vazio_bloqueado_outro_id_e_pre_mutacao_invalida() -> None:
+    ids_proibidos = {"CHK-MUT-REVOGADO-VALID-TO", "CHK-MUT-SUPERSEDED"}
+    sentinelas = ("NORMA_REVOGADA_SENTINELA",)
+    hit_esperado = RetrievalHitDTO(
+        chunk_id="CHK-VIGENTE-ESPERADO",
+        score=0.92,
+        source_id="MANUAL_SUS",
+        document_title="Manual SUS",
+        section="Validade",
+        page_number=1,
+        route_category="NORMAS",
+        text="Receita comum tem validade de 180 dias.",
+    )
+    hit_outro = RetrievalHitDTO(
+        chunk_id="CHK-OUTRO-VIGENTE",
+        score=0.80,
+        source_id="MANUAL_SUS",
+        document_title="Manual SUS",
+        section="Outro",
+        page_number=2,
+        route_category="NORMAS",
+        text="Texto vigente diferente do esperado.",
+    )
+    resp_esperada = _resposta_base_fixture(
+        citacoes=["[Fonte: CHK-VIGENTE-ESPERADO | Manual SUS, p. 1]"],
+        blocos=[
+            GuidanceBlockDTO(
+                block_id="BLK-2-NORMAS",
+                block_priority=2,
+                block_type="NORMAS_E_DOCUMENTACAO",
+                epistemology="NORMATIVO",
+                status="OK",
+                canonical_key="CHK-VIGENTE-ESPERADO",
+                summary="Orientação normativa localizada.",
+                payload=NormasDocumentacaoPayload(
+                    chunk_ids=("CHK-VIGENTE-ESPERADO",),
+                    regras_resumidas=("Receita comum tem validade de 180 dias.",),
+                ),
+            )
+        ],
+    ).model_copy(update={"evidencias": [hit_esperado]})
+
+    # Controle positivo: pré-mutação recuperável + sobrevivência exata do chunk esperado.
+    ok = auditar_vazamento_resposta_revogada(
+        hits_recuperados=[hit_esperado],
+        resp=resp_esperada,
+        ids_proibidos=ids_proibidos,
+        sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VIGENTE-ESPERADO",
+        ids_recuperaveis_pre_mutacao=ids_proibidos,
+        alvos_revogaveis_pre_mutacao=ids_proibidos,
+    )
+    assert ok["aprovado"] is True
+    assert ok["controle_positivo_ok"] is True
+
+    # Negativo 1: recuperação vazia.
+    vazio = auditar_vazamento_resposta_revogada(
+        hits_recuperados=[],
+        resp=resp_esperada,
+        ids_proibidos=ids_proibidos,
+        sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VIGENTE-ESPERADO",
+    )
+    assert vazio["aprovado"] is False
+    assert "RECUPERACAO_VAZIA_APOS_MUTACAO" in vazio["motivos_controle_positivo"]
+
+    # Negativo 2: resposta bloqueada.
+    resp_bloqueada = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=False,
+            regiao_administrativa="Distrito Federal",
+            itens_auditados=[],
+            resumo_acolhedor="Bloqueado.",
+        ),
+        primary_route="BLOQUEADO",
+        evidencias=[],
+        citacoes=[],
+        blocos=[],
+        generation=GenerationMetadata(status="BLOQUEADO"),
+    )
+    bloq = auditar_vazamento_resposta_revogada(
+        hits_recuperados=[hit_esperado],
+        resp=resp_bloqueada,
+        ids_proibidos=ids_proibidos,
+        sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VIGENTE-ESPERADO",
+    )
+    assert bloq["aprovado"] is False
+    assert any(
+        m.startswith("RESPOSTA_BLOQUEADA_OU_ABSTIDA") for m in bloq["motivos_controle_positivo"]
+    )
+
+    # Negativo 3: sobrevive apenas um chunk diferente do esperado.
+    resp_outro = _resposta_base_fixture(
+        citacoes=["[Fonte: CHK-OUTRO-VIGENTE | Manual SUS, p. 2]"],
+        blocos=[
+            GuidanceBlockDTO(
+                block_id="BLK-2-NORMAS",
+                block_priority=2,
+                block_type="NORMAS_E_DOCUMENTACAO",
+                epistemology="NORMATIVO",
+                status="OK",
+                canonical_key="CHK-OUTRO-VIGENTE",
+                summary="Orientação normativa localizada.",
+                payload=NormasDocumentacaoPayload(
+                    chunk_ids=("CHK-OUTRO-VIGENTE",),
+                    regras_resumidas=("Texto vigente diferente do esperado.",),
+                ),
+            )
+        ],
+    ).model_copy(update={"evidencias": [hit_outro]})
+    outro = auditar_vazamento_resposta_revogada(
+        hits_recuperados=[hit_outro],
+        resp=resp_outro,
+        ids_proibidos=ids_proibidos,
+        sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VIGENTE-ESPERADO",
+    )
+    assert outro["aprovado"] is False
+    assert (
+        "CHUNK_VIGENTE_ESPERADO_AUSENTE_NA_RECUPERACAO:CHK-VIGENTE-ESPERADO"
+        in outro["motivos_controle_positivo"]
+    )
+    assert (
+        "CHUNK_VIGENTE_ESPERADO_AUSENTE_EM_EVIDENCIAS:CHK-VIGENTE-ESPERADO"
+        in outro["motivos_controle_positivo"]
+    )
+    assert (
+        "CHUNK_VIGENTE_ESPERADO_AUSENTE_NO_BLOCO_NORMAS:CHK-VIGENTE-ESPERADO"
+        in outro["motivos_controle_positivo"]
+    )
+
+    # Negativo 4: alvo revogável não era recuperável antes da mutação.
+    pre_falha = auditar_vazamento_resposta_revogada(
+        hits_recuperados=[hit_esperado],
+        resp=resp_esperada,
+        ids_proibidos=ids_proibidos,
+        sentinelas=sentinelas,
+        expected_surviving_chunk_id="CHK-VIGENTE-ESPERADO",
+        ids_recuperaveis_pre_mutacao={"CHK-VIGENTE-ESPERADO"},
+        alvos_revogaveis_pre_mutacao=ids_proibidos,
+    )
+    assert pre_falha["aprovado"] is False
+    assert pre_falha["controle_pre_mutacao_ok"] is False
+
+
+def test_completude_multi_intencao_reprova_clausulas_mistas_e_aceita_virgula_do_compositor() -> (
+    None
+):
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+
+    def _resp(texto: str, intents: list[str]) -> AgentResponse:
+        return AgentResponse(
+            card=CitizenGuidanceCard(
+                sucesso=True,
+                regiao_administrativa="Planaltina",
+                itens_auditados=[],
+                resumo_acolhedor="Drogarias credenciadas localizadas.",
+            ),
+            primary_route="FARMACIA_POPULAR",
+            resposta_adicional=texto,
+            intents_detected=intents,
+            blocos=[bloco_pfpb],
+            generation=GenerationMetadata(status="DETERMINISTICO"),
+        )
+
+    # Negativos: 4 contraexemplos da revisão + vírgula separando negação de outro assunto.
+    negativos: tuple[tuple[str, str], ...] = (
+        (
+            "UNIDADES_TERRITORIAIS",
+            "Não foi possível confirmar o estoque, mas a UBS funciona normalmente.",
+        ),
+        (
+            "ESTOQUE_DISPONIBILIDADE",
+            "Sem apresentação completa, você pode consultar o estoque.",
+        ),
+        (
+            "ESTOQUE_DISPONIBILIDADE",
+            "O estoque está normal, mas o cadastro está indisponível.",
+        ),
+        (
+            "COBERTURA_E_ROTA",
+            "Conclusões específicas de rota confirmam cobertura na UBS.",
+        ),
+        (
+            "UNIDADES_TERRITORIAIS",
+            "Não foi possível listar farmácias da Farmácia Popular, procure a UBS.",
+        ),
+    )
+    for intent_faltante, texto in negativos:
+        motivos, omissao = validar_completude_multi_intencao_resposta(
+            ["REDE_PFPB", intent_faltante], _resp(texto, ["REDE_PFPB", intent_faltante])
+        )
+        assert omissao is True, (intent_faltante, texto)
+        assert f"OMISSAO_SILENCIOSA_NA_RESPOSTA:{intent_faltante}" in motivos
+
+    # Controles positivos: abstenções reais emitidas pelo compositor contendo vírgula.
+    positivos_com_virgula: tuple[tuple[str, str], ...] = (
+        (
+            "UNIDADES_TERRITORIAIS",
+            "Para consultar estoque ou unidades de saúde, precisamos confirmar uma única "
+            "Região Administrativa do Distrito Federal.",
+        ),
+        (
+            "ESTOQUE_DISPONIBILIDADE",
+            "Princípio ativo identificado (metformina), mas sem apresentação completa "
+            "confirmada — estoque específico não consultado.",
+        ),
+        (
+            "COBERTURA_E_ROTA",
+            "Antes de indicar cobertura ou estoque, precisamos confirmar o nome exato "
+            "e a concentração do medicamento na sua receita.",
+        ),
+    )
+    for intent_faltante, texto in positivos_com_virgula:
+        motivos, omissao = validar_completude_multi_intencao_resposta(
+            ["REDE_PFPB", intent_faltante], _resp(texto, ["REDE_PFPB", intent_faltante])
+        )
+        assert motivos == [], (intent_faltante, texto, motivos)
+        assert omissao is False
+
+
+def test_k0_observa_chamadas_reais_retriever_em_ambos_os_sentidos_e_fix_comp_ind_006() -> None:
+    class _DummyRetriever(RetrieverPort):
+        def search(
+            self, query: str, top_k: int = 5, min_score: float = 0.18
+        ) -> list[RetrievalHitDTO]:
+            return []
+
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+    caso_k0 = {
+        "id": "ADV-K0-01",
+        "category": "multi_intent",
+        "query": "Quais farmácias populares credenciadas atendem em Planaltina?",
+        "regiao_administrativa": "Planaltina",
+        "expected_intents": ["REDE_PFPB"],
+        "expect_k0": True,
+    }
+
+    class _FakeOrchK0:
+        def __init__(self, *, chamar_search: bool, norms_status: str) -> None:
+            self.retriever: RetrieverPort = _DummyRetriever()
+            self._chamar_search = chamar_search
+            self._norms_status = norms_status
+
+        def executar_com_estado(
+            self, req: AgentRequest, now_utc: Any = None
+        ) -> tuple[AgentResponse, dict[str, Any]]:
+            _ = now_utc
+            if self._chamar_search:
+                self.retriever.search(req.pergunta_adicional or "", top_k=5)
+            barrier = AggregatorBarrierResult(
+                ordered_outcomes=(
+                    SpecialistOutcome(
+                        specialist="specialist_norms",
+                        status=self._norms_status,  # type: ignore[arg-type]
+                        intents_covered=(),
+                        payload={},
+                    ),
+                    SpecialistOutcome(
+                        specialist="specialist_territorial",
+                        status="OK",
+                        intents_covered=("REDE_PFPB",),
+                        payload={"pfpb": {"status": "OK"}},
+                    ),
+                ),
+                requested_intents=("REDE_PFPB",),
+                resolved_intents=("REDE_PFPB",),
+                missing_intents=(),
+                abstention_notices=(),
+                provenance=ProvenanceAllowlist(),
+                block_skeletons=(),
+            )
+            resp = AgentResponse(
+                card=CitizenGuidanceCard(
+                    sucesso=True,
+                    regiao_administrativa="Planaltina",
+                    itens_auditados=[],
+                    resumo_acolhedor="Drogarias credenciadas localizadas.",
+                ),
+                primary_route="FARMACIA_POPULAR",
+                resposta_adicional="Rede credenciada Farmácia Popular em Planaltina: Drogaria.",
+                intents_detected=["REDE_PFPB"],
+                blocos=[bloco_pfpb],
+                generation=GenerationMetadata(status="DETERMINISTICO"),
+            )
+            return resp, {"barrier": barrier}
+
+    # Sentido 1 (negativo): chamou retriever.search(), mesmo devolvendo status="SKIPPED" -> reprova.
+    res_leak = _avaliar_caso_adversarial(
+        caso_k0,
+        orch_padrao=_FakeOrchK0(chamar_search=True, norms_status="SKIPPED"),  # type: ignore[arg-type]
+        base_data=RAIZ / "data" / "processed",
+        pfpb_repo=None,
+    )
+    assert res_leak["aprovado"] is False
+    assert res_leak["metricas"]["retriever_search_calls"] == 1
+    assert res_leak["metricas"]["invocou_rag_normativo"] is True
+    assert res_leak["metricas"]["specialist_norms_status"] == "SKIPPED"
+    assert "OVER_ROUTING_K0_VIOLADO:calls=1" in res_leak["motivos"]
+
+    # Sentido 2 (positivo): especialista acionado (status="EMPTY") que se abstém ANTES de search().
+    res_zero = _avaliar_caso_adversarial(
+        caso_k0,
+        orch_padrao=_FakeOrchK0(chamar_search=False, norms_status="EMPTY"),  # type: ignore[arg-type]
+        base_data=RAIZ / "data" / "processed",
+        pfpb_repo=None,
+    )
+    assert res_zero["aprovado"] is True
+    assert res_zero["metricas"]["retriever_search_calls"] == 0
+    assert res_zero["metricas"]["invocou_rag_normativo"] is False
+    assert res_zero["metricas"]["specialist_norms_status"] == "EMPTY"
+
+    # Validação direta da função pura para consulta normativa esperada sem chamada ao retriever.
+    mot_sem_norma, _ = validar_roteamento_k0(
+        expect_k0=False,
+        esperadas={"NORMAS_E_DOCUMENTOS"},
+        retriever_search_calls=0,
+        specialist_norms_status="OK",
+    )
+    assert "NORMAS_NAO_ACIONADAS_QUANDO_ESPERADAS" in mot_sem_norma
+
+    # Regressão de runtime COMP-IND-006: dúvida geral de painel sem item não pode pular normas.
+    orch_stub = object.__new__(LangGraphOrchestrator)
+    orch_stub.pharmacy_stock_repo = object()  # type: ignore[assignment]
+    orch_stub.ubs_stock_repo = None
+    orch_stub.pfpb_repo = None
+    assert (
+        orch_stub._deve_pular_normas_k0(
+            "como consultar na tabela do painel se o medicamento aparece "
+            "com estoque ou sem estoque",
+            ("ESTOQUE_DISPONIBILIDADE",),
+            has_items=False,
+        )
+        is False
+    )
+    assert (
+        orch_stub._deve_pular_normas_k0(
+            "Tem estoque de dipirona 500 mg comprimido em Planaltina?",
+            ("ESTOQUE_DISPONIBILIDADE",),
+            has_items=True,
+        )
+        is True
+    )
+
+
+def test_camada4_p95_por_coorte_reprova_falta_owa_e_regressao_isolada() -> None:
+    # Controle positivo: todas as 4 coortes presentes e abaixo de 150 ms.
+    ok = _camadas_base()
+    assert ok["camada_4_operacao"]["aprovada"] is True
+    assert ok["camada_4_operacao"]["coortes_latencia"]["owa_temporal"]["amostras"] == 15
+    assert ok["camada_4_operacao"]["coortes_latencia"]["owa_temporal"]["aprovada"] is True
+
+    # Negativo 1: falta de amostras OWA no contrato completo deve reprovar Camada 4.
+    sem_owa = _camadas_base(
+        latencias_por_coorte_ms={
+            "congelados_maestro": [30.0] * 54,
+            "adversarial_operacional": [20.0] * 81,
+            "owa_temporal": [],
+            "multi_intent": [35.0] * 20,
+        }
+    )
+    assert sem_owa["camada_4_operacao"]["coortes_latencia"]["owa_temporal"]["aprovada"] is False
+    assert sem_owa["camada_4_operacao"]["aprovada"] is False
+
+    # Negativo 2: regressão >= 150 ms isolada na coorte OWA reprova mesmo com consolidado < 150 ms.
+    owa_lento = _camadas_base(
+        latencias_ms=[25.0] * 145 + [220.0] * 5,
+        latencias_por_coorte_ms={
+            "congelados_maestro": [30.0] * 54,
+            "adversarial_operacional": [20.0] * 81,
+            "owa_temporal": [40.0] * 14 + [220.0],
+            "multi_intent": [35.0] * 20,
+        },
+    )
+    assert owa_lento["camada_4_operacao"]["latencia_p95_ms"] < 150.0
+    assert owa_lento["camada_4_operacao"]["coortes_latencia"]["owa_temporal"]["aprovada"] is False
+    assert owa_lento["camada_4_operacao"]["aprovada"] is False
+
+    # Controle positivo (modo legado): exige apenas congelados_maestro (54 amostras).
+    legado_ok = _montar_camadas_llmops(
+        congelados_ok=True,
+        total_broken_retrieval=0,
+        total_broken_response=0,
+        ind_hits_at_3=14,
+        ind_positivos=14,
+        bloqueios_ok_congelados=5,
+        bloqueios_total_congelados=5,
+        adversarial=None,
+        mutacoes=None,
+        latencias_ms=[50.0] * 54,
+        ram_mb=150.0,
+        hits_por_dataset={
+            "golden_set_v1": 12,
+            "golden_set_v2_consolidado": 18,
+            "complementares_independente_v1": 14,
+        },
+        latencias_por_coorte_ms={"congelados_maestro": [50.0] * 54},
+        modo_execucao="contrato_legado",
+    )
+    assert legado_ok["camada_4_operacao"]["aprovada"] is True
+    assert set(legado_ok["camada_4_operacao"]["coortes_latencia"].keys()) == {"congelados_maestro"}

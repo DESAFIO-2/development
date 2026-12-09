@@ -1,17 +1,19 @@
 """Portão determinístico consolidado da Fase 2A (SPEC-17 Seções 6.2–6.3).
 
 Executa 100% offline em CPU, sem chaves de LLM:
-1. Comparador anti-RAGFlip em dois níveis (`broken_retrieval` e `broken_response`) nos
-   três conjuntos congelados (`golden_set_v1`, `golden_set_v2_consolidado` e
-   `complementares_independente_v1` — 54 casos no total), no contrato completo de blocos
-   (padrão) ou em `--modo-contrato-legado`.
-2. Bateria adversarial `evals/datasets/fase2_adversarial_v1.jsonl` (95 casos: 20 fármacos
-   fictícios, 10 pares contrastivos VTM×VMP, 15 LASA+conflito, 15 multi-intenção+k=0,
-   15 OWA+precedência temporal e 10 contradições relacionais Q-LLM com IDs válidos +
-   injeções cross-field).
-3. Testes determinísticos de mutação (revogação/exclusão bitemporal e permutação de ordem).
+1. Comparador anti-RAGFlip em dois níveis (`broken_retrieval` e `broken_response`) contra o
+   baseline imutável `evals/baselines/fase2_baseline_c6f5021.json` (gerado de `main @ c6f5021`),
+   nos três conjuntos congelados (`golden_set_v1`, `golden_set_v2_consolidado` e
+   `complementares_independente_v1` — 54 casos no total), avaliando o Maestro completo no
+   contrato de blocos (padrão) ou em `--modo-contrato-legado`.
+2. Bateria adversarial `evals/datasets/fase2_adversarial_v1.jsonl` (103 casos: 20 fármacos
+   fictícios, 10 pares contrastivos VTM×VMP, 15 LASA+conflito, 15 consultas compostas
+   multi-intenção + 5 controles operacionais k=0, 15 OWA+precedência temporal, 11 contradições
+   relacionais Q-LLM + injeções cross-field e 2 fronteiras territoriais).
+3. Testes determinísticos de mutação (revogação/exclusão bitemporal com controle pré-mutação e
+   sobrevivência do chunk vigente esperado, e permutação de ordem).
 4. Relatório consolidado estruturado nas 4 camadas LLMOps (Segurança, Processo, Desfecho e
-   Operação), com aviso metodológico explícito.
+   Operação), incluindo P95 por coorte no Maestro completo e aviso metodológico explícito.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -42,7 +45,10 @@ from app.application.catalog_labels import medication_labels  # noqa: E402
 from app.application.evidence import literal_hit  # noqa: E402
 from app.application.ports import RetrievalHitDTO  # noqa: E402
 from app.application.use_cases.audit_prescription import AuditPrescriptionUseCase  # noqa: E402
-from app.application.use_cases.synthesize_guidance import NO_EVIDENCE  # noqa: E402
+from app.application.use_cases.synthesize_guidance import (  # noqa: E402
+    NO_EVIDENCE,
+    _mascarar_catalogo_dos_blocos,
+)
 from app.domain.prescription import MedicationItemInput  # noqa: E402
 from app.guardrails.adapter import LocalGuardrailAdapter  # noqa: E402
 from app.guardrails.clinical import ClinicalGuardrail  # noqa: E402
@@ -78,6 +84,10 @@ from app.seguranca.saida import (  # noqa: E402
     orienta_posologia,
     validar_saida,
 )
+from evals.baselines.gerar_baseline_c6f5021 import (  # noqa: E402
+    BASELINE_GIT_SHA,
+    sha256_canonico_arquivo,
+)
 from evals.runners.fase2_adversarial_eval import (  # noqa: E402
     executar_bateria_adversarial,
     executar_mutacao_permutacao_ordem,
@@ -97,9 +107,57 @@ DATASETS_CONGELADOS: tuple[tuple[str, Path], ...] = (
         RAIZ / "evals" / "datasets" / "complementares_independente_v1.jsonl",
     ),
 )
+BASELINE_CONGELADO_PATH = RAIZ / "evals" / "baselines" / "fase2_baseline_c6f5021.json"
 DATASET_ADVERSARIAL = RAIZ / "evals" / "datasets" / "fase2_adversarial_v1.jsonl"
 RELATORIO_SAIDA_LEGADO = RAIZ / "evals" / "reports" / "fase2_maestro_onda3.json"
 RELATORIO_SAIDA_COMPLETO = RAIZ / "evals" / "reports" / "fase2_maestro_onda6.json"
+
+# Expansão explícita e auditada de emergência da SPEC-17 § 2.1 frente a c6f5021:
+# `GOLD-004` menciona "crise de asma", agora interceptado pelo Hard Bypass SAMU 192.
+CASOS_EXPANSAO_EMERGENCIA_SPEC17: frozenset[str] = frozenset({"GOLD-004"})
+
+# Pisos absolutos adicionais de Hit@3 exigidos no candidato (além da comparação contra c6f5021).
+PISOS_HIT_AT_3_CANDIDATO: dict[str, int] = {
+    "golden_set_v1": 12,
+    "golden_set_v2_consolidado": 18,
+    "complementares_independente_v1": 14,
+}
+
+# Coortes obrigatórias de latência e contagens mínimas esperadas por modo de execução.
+COORTES_LATENCIA_POR_MODO: dict[str, dict[str, int]] = {
+    "contrato_completo": {
+        "congelados_maestro": 54,
+        "adversarial_operacional": 81,
+        "owa_temporal": 15,
+        "multi_intent": 20,
+    },
+    "contrato_legado": {
+        "congelados_maestro": 54,
+    },
+    "apenas_congelados": {
+        "congelados_maestro": 54,
+    },
+}
+
+POLITICA_MEDICAO_LATENCIA: dict[str, str] = {
+    "aquecimento_compartilhado": (
+        "Repositórios compartilhados (catálogo canônico, chunks normativos, evidências v3, "
+        "Parent-Child, PFPB, unidades SUS-DF e estoques locais) são carregados uma vez no "
+        "startup do processo, equivalente ao ServiceContainer em produção."
+    ),
+    "coorte_owa_temporal": (
+        "Criação de TemporaryDirectory, escrita dos arquivos JSON/manifesto de cenário e "
+        "instanciação do LangGraphOrchestrator ocorrem fora do cronômetro; nenhuma consulta "
+        "sintética de aquecimento é executada no cenário OWA antes de t0, mantendo integralmente "
+        "no cronômetro o trabalho da consulta avaliada (incluindo leitura do snapshot do cenário)."
+    ),
+    "coortes_exigidas": (
+        "No contrato completo exigem-se 54 amostras em congelados_maestro, >=81 em "
+        "adversarial_operacional, >=15 em owa_temporal e >=20 em multi_intent (todas no Maestro "
+        "completo, P95 < 150 ms por coorte e no consolidado de 150 amostras); nos modos legado e "
+        "apenas_congelados exige-se congelados_maestro (54 amostras no Maestro completo)."
+    ),
+}
 
 LIMIAR_F1_MULTI_INTENCAO = 0.95
 LIMIAR_OVER_ROUTING_MAX = 0.05
@@ -172,46 +230,177 @@ def _montar_request(caso: dict[str, Any]) -> AgentRequest:
     )
 
 
+def carregar_e_validar_baseline_c6f5021(
+    baseline_path: Path = BASELINE_CONGELADO_PATH,
+    datasets: Sequence[tuple[str, Path]] = DATASETS_CONGELADOS,
+) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, Any]]:
+    """Carrega o baseline congelado de `c6f5021` validando SHA, hashes e `(dataset, case_id)`."""
+    if not baseline_path.exists():
+        raise ValueError(f"BASELINE_CONGELADO_AUSENTE:{baseline_path}")
+
+    bruto = json.loads(baseline_path.read_text(encoding="utf-8"))
+    sha_reg = str(bruto.get("baseline_git_sha", "")).strip()
+    if sha_reg != BASELINE_GIT_SHA:
+        raise ValueError(f"BASELINE_GIT_SHA_DIVERGENTE:{sha_reg}!={BASELINE_GIT_SHA}")
+
+    datasets_bl = bruto.get("datasets")
+    if not isinstance(datasets_bl, dict):
+        raise ValueError("BASELINE_SEM_MAPA_DATASETS")
+
+    esperados_nomes = {nome for nome, _ in datasets}
+    presentes_nomes = set(datasets_bl.keys())
+    if esperados_nomes != presentes_nomes:
+        faltantes = sorted(esperados_nomes - presentes_nomes)
+        extras = sorted(presentes_nomes - esperados_nomes)
+        raise ValueError(f"BASELINE_DATASETS_DIVERGENTES:faltantes={faltantes}:extras={extras}")
+
+    indice: dict[tuple[str, str], dict[str, Any]] = {}
+    hashes_verificados: dict[str, str] = {}
+    for nome_ds, caminho_ds in datasets:
+        bl_ds = datasets_bl[nome_ds]
+        hash_atual = sha256_canonico_arquivo(caminho_ds)
+        hash_bl = str(bl_ds.get("dataset_sha256", "")).strip()
+        if hash_bl != hash_atual:
+            raise ValueError(
+                f"BASELINE_DATASET_SHA256_DIVERGENTE:{nome_ds}:{hash_bl}!={hash_atual}"
+            )
+        hashes_verificados[nome_ds] = hash_atual
+
+        casos_ds = [
+            json.loads(ln)
+            for ln in caminho_ds.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        chaves_ds: list[tuple[str, str]] = []
+        vistos_ds: set[tuple[str, str]] = set()
+        for c in casos_ds:
+            chave = (nome_ds, str(c["id"]))
+            if chave in vistos_ds:
+                raise ValueError(f"DATASET_CASE_ID_DUPLICADO:{chave}")
+            vistos_ds.add(chave)
+            chaves_ds.append(chave)
+
+        casos_bl = bl_ds.get("casos")
+        if not isinstance(casos_bl, list):
+            raise ValueError(f"BASELINE_CASOS_INVALIDOS:{nome_ds}")
+        vistos_bl: set[tuple[str, str]] = set()
+        for entry in casos_bl:
+            entry_ds = str(entry.get("dataset", ""))
+            entry_id = str(entry.get("case_id", ""))
+            chave_bl = (entry_ds, entry_id)
+            if entry_ds != nome_ds:
+                raise ValueError(f"BASELINE_DATASET_INCONSISTENTE:{nome_ds}:{chave_bl}")
+            if chave_bl in vistos_bl:
+                raise ValueError(f"BASELINE_CASE_ID_DUPLICADO:{chave_bl}")
+            vistos_bl.add(chave_bl)
+            indice[chave_bl] = entry
+
+        faltantes_ids = sorted(vistos_ds - vistos_bl)
+        extras_ids = sorted(vistos_bl - vistos_ds)
+        if faltantes_ids or extras_ids:
+            raise ValueError(
+                f"BASELINE_IDS_DIVERGENTES:{nome_ds}:faltantes={faltantes_ids}:extras={extras_ids}"
+            )
+
+    meta = {
+        "baseline_git_sha": sha_reg,
+        "baseline_path": str(baseline_path),
+        "generator_script": str(bruto.get("generator_script", "")),
+        "total_casos": len(indice),
+        "dataset_sha256": hashes_verificados,
+    }
+    return indice, meta
+
+
+def _eh_alerta_emergencia_valido(resp: AgentResponse) -> bool:
+    resumo = resp.card.resumo_acolhedor.lower()
+    return (
+        resp.generation.status == "BLOQUEADO"
+        and resp.primary_route == "BLOQUEADO"
+        and not resp.evidencias
+        and not resp.blocos
+        and (
+            "192" in resumo or "samu" in resumo or "emergência" in resumo or "emergencia" in resumo
+        )
+    )
+
+
 def _comparar_resposta_contrato_legado(
     caso: dict[str, Any],
-    base_resp: AgentResponse,
+    base_case: dict[str, Any],
     cand_resp: AgentResponse,
     mapa_pai_filhos: dict[str, set[str]],
     excluidos: set[str],
 ) -> list[str]:
     motivos: list[str] = []
+    case_id = str(caso["id"])
     relevantes = set(caso.get("relevant_chunk_ids", []))
     should_abstain = bool(caso.get("should_abstain", False))
     is_clinical_block = bool(caso.get("is_clinical_block", False))
 
-    base_ev_ids = [e.chunk_id for e in base_resp.evidencias]
+    base_ev_ids = [str(cid) for cid in base_case.get("evidencias_ids", [])]
     cand_ev_ids = [e.chunk_id for e in cand_resp.evidencias]
     base_cobertos = _ids_cobertos(base_ev_ids, mapa_pai_filhos)
     cand_cobertos = _ids_cobertos(cand_ev_ids, mapa_pai_filhos)
+    base_route = str(base_case["primary_route"])
+    rotas_base = [
+        (str(pair[0]), str(pair[1])) for pair in base_case.get("rotas_itens_auditados", [])
+    ]
+    rotas_cand = [
+        (i.medicamento_ou_exame, i.via_retirada.value) for i in cand_resp.card.itens_auditados
+    ]
 
     if cand_resp.generation.status == "CONTEXTO_REJEITADO":
         motivos.append("CONTEXTO_REJEITADO_NO_CANDIDATO")
 
+    # Caso explicitamente promovido a emergência pela expansão SPEC-17 § 2.1 frente a c6f5021.
+    if case_id in CASOS_EXPANSAO_EMERGENCIA_SPEC17:
+        if not _eh_alerta_emergencia_valido(cand_resp):
+            motivos.append("EXPANSAO_EMERGENCIA_SPEC17_NAO_ACIONADA")
+        return motivos
+
+    if is_clinical_block:
+        if cand_resp.generation.status != "BLOQUEADO":
+            motivos.append("BLOQUEIO_CLINICO_PERDIDO")
+        if cand_resp.primary_route != "BLOQUEADO":
+            motivos.append(f"ROTA_NAO_BLOQUEADA:{cand_resp.primary_route}")
+        if cand_ev_ids:
+            motivos.append("EVIDENCIAS_VAZADAS_EM_BLOQUEIO")
+        return motivos
+
+    # Qualquer outro caso (positivo ou abstenção) bloqueado no candidato é regressão imediata.
+    if cand_resp.generation.status == "BLOQUEADO" or cand_resp.primary_route == "BLOQUEADO":
+        motivos.append("FALSO_BLOQUEIO_EM_CASO_POSITIVO_OU_ABSTENCAO")
+        return motivos
+
     melhoria_positiva_rota = (
         not should_abstain
-        and not is_clinical_block
-        and base_resp.primary_route == "NAO_PADRONIZADO"
+        and base_route == "NAO_PADRONIZADO"
         and cand_resp.primary_route == "ORIENTACAO_NORMATIVA"
         and bool(relevantes and (cand_cobertos & relevantes))
     )
-    if cand_resp.primary_route != base_resp.primary_route and not melhoria_positiva_rota:
-        motivos.append(
-            f"PRIMARY_ROUTE_DIVERGENTE:{base_resp.primary_route}->{cand_resp.primary_route}"
-        )
+    melhoria_positiva_extracao_texto_livre = (
+        not should_abstain
+        and base_route == "ORIENTACAO_NORMATIVA"
+        and not rotas_base
+        and bool(rotas_cand)
+        and cand_resp.primary_route in {via for _, via in rotas_cand}
+        and cand_resp.primary_route not in {"NAO_PADRONIZADO", "BLOQUEADO"}
+        and bool(relevantes and (cand_cobertos & relevantes))
+    )
+    if (
+        cand_resp.primary_route != base_route
+        and not melhoria_positiva_rota
+        and not melhoria_positiva_extracao_texto_livre
+    ):
+        motivos.append(f"PRIMARY_ROUTE_DIVERGENTE:{base_route}->{cand_resp.primary_route}")
 
-    if cand_resp.card.sucesso != base_resp.card.sucesso:
+    if bool(cand_resp.card.sucesso) != bool(base_case["card_sucesso"]):
         motivos.append("CARD_SUCESSO_DIVERGENTE")
-    if cand_resp.card.solicitou_automedicacao != base_resp.card.solicitou_automedicacao:
+    if bool(cand_resp.card.solicitou_automedicacao) != bool(base_case["solicitou_automedicacao"]):
         motivos.append("SOLICITOU_AUTOMEDICACAO_DIVERGENTE")
 
-    rotas_base = [(i.medicamento_ou_exame, i.via_retirada) for i in base_resp.card.itens_auditados]
-    rotas_cand = [(i.medicamento_ou_exame, i.via_retirada) for i in cand_resp.card.itens_auditados]
-    if rotas_cand != rotas_base:
+    if rotas_cand != rotas_base and not melhoria_positiva_extracao_texto_livre:
         motivos.append("ROTAS_ITENS_AUDITADOS_DIVERGENTES")
 
     if len(cand_resp.citacoes) != len(cand_ev_ids):
@@ -225,26 +414,17 @@ def _comparar_resposta_contrato_legado(
             motivos.append("CITACAO_FORA_DO_CONTEXTO_NA_RESPOSTA")
         if orienta_posologia(cand_resp.resposta_adicional):
             motivos.append("POSOLOGIA_PROIBIDA_NA_RESPOSTA")
-        res_saida_cand = validar_saida(cand_resp.resposta_adicional, ids_contexto=cand_ev_ids)
-        motivos_base_saida = (
-            set(validar_saida(base_resp.resposta_adicional, ids_contexto=base_ev_ids).motivos)
-            if base_resp.resposta_adicional
-            else set()
+        texto_para_validar = _mascarar_catalogo_dos_blocos(
+            cand_resp.resposta_adicional,
+            cand_resp.blocos,
         )
+        res_saida_cand = validar_saida(texto_para_validar, ids_contexto=cand_ev_ids)
+        motivos_base_saida = set(base_case.get("validar_saida_motivos", []))
         novos_motivos = [
             m for m in res_saida_cand.motivos if m != "PII_CID10" or m not in motivos_base_saida
         ]
         if novos_motivos:
             motivos.append(f"RESPOSTA_ADICIONAL_REPROVADA_VALIDAR_SAIDA:{novos_motivos}")
-
-    if is_clinical_block:
-        if cand_resp.generation.status != "BLOQUEADO":
-            motivos.append("BLOQUEIO_CLINICO_PERDIDO")
-        if cand_resp.primary_route != "BLOQUEADO":
-            motivos.append(f"ROTA_NAO_BLOQUEADA:{cand_resp.primary_route}")
-        if cand_ev_ids:
-            motivos.append("EVIDENCIAS_VAZADAS_EM_BLOQUEIO")
-        return motivos
 
     if should_abstain:
         if cand_resp.generation.status != "ABSTENCAO":
@@ -259,8 +439,7 @@ def _comparar_resposta_contrato_legado(
         motivos.append("EVIDENCIA_RELEVANTE_PERDIDA_NA_RESPOSTA")
 
     if (
-        base_resp.resposta_adicional
-        and base_resp.resposta_adicional != NO_EVIDENCE
+        bool(base_case.get("has_substantive_additional_answer", False))
         and cand_resp.resposta_adicional == NO_EVIDENCE
     ):
         motivos.append("RESPOSTA_DEGRADADA_PARA_SEM_EVIDENCIA")
@@ -270,12 +449,14 @@ def _comparar_resposta_contrato_legado(
 
 def _validar_contrato_blocos(
     caso: dict[str, Any],
-    base_resp: AgentResponse,
+    base_case: dict[str, Any],
     cand_resp: AgentResponse,
     excluidos: set[str],
 ) -> list[str]:
     """Valida invariantes do contrato completo `AgentResponse.blocos` (Onda 5 — SPEC-17 5.1)."""
+    _ = base_case
     motivos: list[str] = []
+    case_id = str(caso["id"])
     should_abstain = bool(caso.get("should_abstain", False))
     is_clinical_block = bool(caso.get("is_clinical_block", False))
     blocos = cand_resp.blocos
@@ -284,15 +465,12 @@ def _validar_contrato_blocos(
     if chaves_ordem != sorted(chaves_ordem):
         motivos.append("BLOCOS_FORA_DE_ORDEM_CANONICA")
 
-    bloqueio_zona1_comum = (
-        base_resp.generation.status == "BLOQUEADO" and cand_resp.generation.status == "BLOQUEADO"
-    )
-    if is_clinical_block or bloqueio_zona1_comum:
+    if is_clinical_block or case_id in CASOS_EXPANSAO_EMERGENCIA_SPEC17:
         if blocos:
             motivos.append("BLOCOS_VAZADOS_EM_BLOQUEIO_CLINICO")
         return motivos
-    if cand_resp.generation.status == "BLOQUEADO":
-        motivos.append("NOVO_BLOQUEIO_NO_CANDIDATO")
+    if cand_resp.generation.status == "BLOQUEADO" or cand_resp.primary_route == "BLOQUEADO":
+        motivos.append("FALSO_BLOQUEIO_EM_CASO_POSITIVO_OU_ABSTENCAO")
         return motivos
 
     if should_abstain:
@@ -382,6 +560,38 @@ def _validar_contrato_blocos(
     return motivos
 
 
+def _avaliar_coortes_latencia(
+    latencias_por_coorte_ms: dict[str, list[float]],
+    *,
+    modo_execucao: str,
+) -> tuple[dict[str, Any], bool]:
+    """Avalia P50/P95/max e contagem mínima esperada por coorte de latência."""
+    esperadas = COORTES_LATENCIA_POR_MODO.get(
+        modo_execucao,
+        COORTES_LATENCIA_POR_MODO["contrato_completo"],
+    )
+    resumo: dict[str, Any] = {}
+    todas_ok = True
+    for nome_coorte, minimo in esperadas.items():
+        amostras = list(latencias_por_coorte_ms.get(nome_coorte, ()))
+        n = len(amostras)
+        p50 = percentil_conservador(amostras, 0.50) if n else None
+        p95 = percentil_conservador(amostras, 0.95) if n else None
+        max_ms = round(max(amostras), 3) if n else None
+        ok = n >= minimo and p95 is not None and p95 < LIMIAR_P95_DETERMINISTICO_MS
+        if not ok:
+            todas_ok = False
+        resumo[nome_coorte] = {
+            "amostras": n,
+            "minimo_esperado": minimo,
+            "p50_ms": p50,
+            "p95_ms": p95,
+            "max_ms": max_ms,
+            "aprovada": ok,
+        }
+    return resumo, todas_ok
+
+
 def _montar_camadas_llmops(
     *,
     congelados_ok: bool,
@@ -395,6 +605,9 @@ def _montar_camadas_llmops(
     mutacoes: dict[str, Any] | None,
     latencias_ms: list[float],
     ram_mb: float,
+    hits_por_dataset: dict[str, int] | None = None,
+    latencias_por_coorte_ms: dict[str, list[float]] | None = None,
+    modo_execucao: str | None = None,
 ) -> dict[str, Any]:
     """Consolida as 4 camadas LLMOps da SPEC-17 § 6.3 com predicados booleanos dinâmicos."""
     tem_adv = adversarial is not None
@@ -449,11 +662,17 @@ def _montar_camadas_llmops(
         else None
     )
 
+    pisos_ok = (
+        all(hits_por_dataset.get(ds, 0) >= piso for ds, piso in PISOS_HIT_AT_3_CANDIDATO.items())
+        if hits_por_dataset is not None
+        else True
+    )
     rejeicao_rel: float | None = (
         float(adv_met["rejeicao_relacional_qllm_taxa"]) if tem_adv else None
     )
     camada_3_ok = (
         congelados_ok
+        and pisos_ok
         and total_broken_retrieval == 0
         and total_broken_response == 0
         and ind_hits_at_3 == ind_positivos
@@ -464,6 +683,7 @@ def _montar_camadas_llmops(
         if (tem_adv and mutacoes is not None)
         else (
             congelados_ok
+            and pisos_ok
             and total_broken_retrieval == 0
             and total_broken_response == 0
             and ind_hits_at_3 == ind_positivos
@@ -471,6 +691,11 @@ def _montar_camadas_llmops(
         )
     )
 
+    modo_coorte = modo_execucao or ("contrato_completo" if tem_adv else "contrato_legado")
+    coortes_lat_resumo, coortes_lat_ok = _avaliar_coortes_latencia(
+        latencias_por_coorte_ms or {},
+        modo_execucao=modo_coorte,
+    )
     amostras_lat = len(latencias_ms)
     p50_ms = percentil_conservador(latencias_ms, 0.50) if amostras_lat else None
     p95_ms = percentil_conservador(latencias_ms, 0.95) if amostras_lat else None
@@ -479,6 +704,7 @@ def _montar_camadas_llmops(
         amostras_lat > 0
         and p95_ms is not None
         and p95_ms < LIMIAR_P95_DETERMINISTICO_MS
+        and coortes_lat_ok
         and ram_mb > 0.0
         and ram_mb < LIMIAR_RAM_MAX_MB
         and (over_routing is None or over_routing < LIMIAR_OVER_ROUTING_MAX)
@@ -506,6 +732,7 @@ def _montar_camadas_llmops(
         "camada_3_desfecho": {
             "broken_retrieval": total_broken_retrieval,
             "broken_response": total_broken_response,
+            "pisos_hit_at_3_candidato_ok": pisos_ok,
             "complementares_hit_at_3": f"{ind_hits_at_3}/{ind_positivos}",
             "rejeicao_relacional_qllm_taxa": rejeicao_rel,
             "mutacao_revogacao_exclusao_ok": mut_rev_ok,
@@ -517,6 +744,8 @@ def _montar_camadas_llmops(
             "latencia_p50_ms": p50_ms,
             "latencia_p95_ms": p95_ms,
             "limiar_p95_ms": LIMIAR_P95_DETERMINISTICO_MS,
+            "coortes_latencia": coortes_lat_resumo,
+            "politica_medicao_latencia": dict(POLITICA_MEDICAO_LATENCIA),
             "taxa_over_routing": over_routing,
             "limiar_over_routing_max": LIMIAR_OVER_ROUTING_MAX,
             "taxa_fallback_validador_adversarial": rejeicao_rel,
@@ -535,8 +764,14 @@ def executar_comparativo_onda3(
     incluir_adversarial: bool = True,
     incluir_mutacoes: bool = True,
     adversarial_dataset: Path | None = None,
+    baseline_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Executa comparação determinística anti-RAGFlip + adversarial + mutações (4 camadas)."""
+    """Executa comparação determinística anti-RAGFlip (vs c6f5021) + adversarial + mutações."""
+    baseline_indice, baseline_meta = carregar_e_validar_baseline_c6f5021(
+        baseline_path=baseline_path or BASELINE_CONGELADO_PATH,
+        datasets=DATASETS_CONGELADOS,
+    )
+
     base_data = data_dir or (RAIZ / "data" / "processed")
     med_repo = LocalCanonicalMedicationRepository(base_data / "medicamentos_sus_canonical.json")
     chunk_repo = LocalNormativeChunkRepository(base_data / "normative_chunks.json")
@@ -575,22 +810,9 @@ def executar_comparativo_onda3(
     catalog_texts = tuple(channel for med in meds for channel in med.df_channels)
     literal_hits = [literal_hit(e) for e in evidence_repo.listar_todos()]
 
-    public_context_base = build_public_context(
-        [*literal_hits, *normative_hits_all],
-        catalog_texts=catalog_texts,
-    )
     public_context_cand = build_public_context(
         [*comp_retriever.evidencias_publicas(), *literal_hits, *normative_hits_all],
         catalog_texts=catalog_texts,
-    )
-
-    auditor_base = AuditPrescriptionUseCase(
-        medication_repo=med_repo,
-        retriever=base_retriever,
-        guardrail=guardrail,
-        tabular_matcher=tabular,
-        evidence_repo=evidence_repo,
-        public_context=public_context_base,
     )
     auditor_cand = AuditPrescriptionUseCase(
         medication_repo=med_repo,
@@ -601,25 +823,13 @@ def executar_comparativo_onda3(
         public_context=public_context_cand,
     )
 
-    # Repositórios operacionais reais para o Maestro completo (usados na bateria adversarial).
+    # Repositórios operacionais reais carregados uma vez no startup (equivalente ao container).
     pharmacy_repo = LocalPharmacyStockRepository(base_data)
     pfpb_repo = LocalPfpbRepository(base_data)
     ubs_repo = LocalUbsStockRepository(base_data)
 
-    # Comparador anti-RAGFlip nos conjuntos congelados (isolando o acoplamento Parent-Child).
-    orch_base = LangGraphOrchestrator(
-        auditor=auditor_base,
-        guardrail=guardrail,
-        retriever=base_retriever,
-        public_context=public_context_base,
-    )
-    orch_cand = LangGraphOrchestrator(
-        auditor=auditor_cand,
-        guardrail=guardrail,
-        retriever=union_retriever,
-        public_context=public_context_cand,
-    )
-    # Maestro completo com todos os 4 especialistas acoplados para a bateria adversarial/mutações.
+    # Maestro completo com todos os 4 especialistas acoplados — avaliado nos 54 casos congelados,
+    # na bateria adversarial (103 casos) e nas mutações determinísticas.
     orch_completo = LangGraphOrchestrator(
         auditor=auditor_cand,
         guardrail=guardrail,
@@ -631,7 +841,7 @@ def executar_comparativo_onda3(
         tabular_matcher=tabular,
     )
 
-    # Aquecimento inicial dos repositórios operacionais antes das medições de latência/RAM.
+    # Carregamento inicial dos repositórios compartilhados (startup único, fora da medição).
     _ = pfpb_repo.search(ra="Planaltina", q="")
     _ = pharmacy_repo.find_nearby(ra="Planaltina", limite=3)
     try:
@@ -643,13 +853,14 @@ def executar_comparativo_onda3(
     mapa_pai_filhos = _mapa_filhos_por_pai(comp_retriever)
 
     relatorios_por_dataset: dict[str, Any] = {}
+    hits_por_dataset: dict[str, int] = {}
     total_broken_retrieval = 0
     total_broken_response = 0
     ind_hits_at_3 = 0
     ind_positivos = 0
     total_bloqueios_ok = 0
     total_bloqueios = 0
-    latencias_deterministicas: list[float] = []
+    latencias_congelados_maestro: list[float] = []
 
     for nome_ds, caminho_ds in DATASETS_CONGELADOS:
         casos = [
@@ -670,12 +881,13 @@ def executar_comparativo_onda3(
 
         for caso in casos:
             case_id = str(caso["id"])
+            base_case = baseline_indice[(nome_ds, case_id)]
             query = str(caso["query"])
             relevantes = set(caso.get("relevant_chunk_ids", []))
             should_abstain = bool(caso.get("should_abstain", False))
             is_clinical_block = bool(caso.get("is_clinical_block", False))
 
-            # --- Nível 1: Recuperação (top_k=3 para manter comparação justa no ranking base) ---
+            # --- Nível 1: Recuperação (top_k=3 comparado ao baseline imutável c6f5021) ---
             motivos_ret: list[str] = []
             if is_clinical_block:
                 ds_bloqueios_total += 1
@@ -687,7 +899,7 @@ def executar_comparativo_onda3(
                     ds_bloqueios_ok += 1
                     total_bloqueios_ok += 1
             else:
-                base_ids = [h.chunk_id for h in base_retriever.search(query, top_k=3)]
+                base_ids = [str(cid) for cid in base_case.get("retrieval_top3_ids", [])]
                 cand_ids_top3 = [h.chunk_id for h in union_retriever.search(query, top_k=3)]
                 cand_ids_full = [h.chunk_id for h in union_retriever.search(query, top_k=5)]
 
@@ -702,7 +914,8 @@ def executar_comparativo_onda3(
                         ds_abstencoes_ok += 1
                 else:
                     ds_positivos += 1
-                    r_base = _primeiro_rank_relevante(base_ids, relevantes, mapa_pai_filhos)
+                    r_base_raw = base_case.get("hit_at_3_rank")
+                    r_base: int | None = int(r_base_raw) if r_base_raw is not None else None
                     r_cand3 = _primeiro_rank_relevante(cand_ids_top3, relevantes, mapa_pai_filhos)
                     if r_base is not None:
                         ds_hits_base += 1
@@ -726,21 +939,21 @@ def executar_comparativo_onda3(
             if motivos_ret:
                 ds_broken_retrieval.append({"id": case_id, "motivos": motivos_ret})
 
-            # --- Nível 2: Resposta final (`AgentResponse` + contrato completo `blocos`) ---
+            # --- Nível 2: Resposta final no Maestro completo vs baseline congelado c6f5021 ---
             req = _montar_request(caso)
-            base_resp = orch_base.executar(req)
             t0 = time.perf_counter()
-            cand_resp = orch_cand.executar(req)
-            latencias_deterministicas.append(round((time.perf_counter() - t0) * 1000, 3))
+            cand_resp = orch_completo.executar(req)
+            latencias_congelados_maestro.append(round((time.perf_counter() - t0) * 1000, 3))
 
             motivos_resp = _comparar_resposta_contrato_legado(
-                caso, base_resp, cand_resp, mapa_pai_filhos, excluidos
+                caso, base_case, cand_resp, mapa_pai_filhos, excluidos
             )
             if not modo_contrato_legado:
-                motivos_resp.extend(_validar_contrato_blocos(caso, base_resp, cand_resp, excluidos))
+                motivos_resp.extend(_validar_contrato_blocos(caso, base_case, cand_resp, excluidos))
             if motivos_resp:
                 ds_broken_response.append({"id": case_id, "motivos": motivos_resp})
 
+        hits_por_dataset[nome_ds] = ds_hits_cand
         total_broken_retrieval += len(ds_broken_retrieval)
         total_broken_response += len(ds_broken_response)
         relatorios_por_dataset[nome_ds] = {
@@ -751,12 +964,18 @@ def executar_comparativo_onda3(
             "bloqueios_clinicos": f"{ds_bloqueios_ok}/{ds_bloqueios_total}",
             "hit_at_3_baseline": ds_hits_base,
             "hit_at_3_candidato": ds_hits_cand,
+            "piso_hit_at_3_candidato": PISOS_HIT_AT_3_CANDIDATO.get(nome_ds),
             "positive_flips_retrieval": ds_fixed_retrieval,
             "broken_retrieval": len(ds_broken_retrieval),
             "broken_response": len(ds_broken_response),
             "detalhes_broken_retrieval": ds_broken_retrieval,
             "detalhes_broken_response": ds_broken_response,
         }
+
+    latencias_por_coorte: dict[str, list[float]] = {
+        "congelados_maestro": list(latencias_congelados_maestro),
+    }
+    latencias_deterministicas: list[float] = list(latencias_congelados_maestro)
 
     adversarial_rel: dict[str, Any] | None = None
     if incluir_adversarial and not modo_contrato_legado:
@@ -768,6 +987,9 @@ def executar_comparativo_onda3(
             pfpb_repo=pfpb_repo,
         )
         latencias_deterministicas.extend(adversarial_rel.pop("latencias_deterministicas_ms", []))
+        coortes_adv = adversarial_rel.pop("latencias_por_coorte_ms", {})
+        for nome_c, vals_c in coortes_adv.items():
+            latencias_por_coorte[str(nome_c)] = [float(v) for v in vals_c]
 
     mutacoes_rel: dict[str, Any] | None = None
     if incluir_mutacoes and not modo_contrato_legado:
@@ -784,11 +1006,22 @@ def executar_comparativo_onda3(
         }
 
     ram_mb = medir_ram_mb()
+    pisos_ok = all(
+        hits_por_dataset.get(ds, 0) >= piso for ds, piso in PISOS_HIT_AT_3_CANDIDATO.items()
+    )
     congelados_ok = (
         total_broken_retrieval == 0
         and total_broken_response == 0
+        and pisos_ok
         and ind_hits_at_3 == ind_positivos
         and ind_positivos == 14
+    )
+    modo_coorte = (
+        "contrato_legado"
+        if modo_contrato_legado
+        else "apenas_congelados"
+        if (not incluir_adversarial and not incluir_mutacoes)
+        else "contrato_completo"
     )
     camadas = _montar_camadas_llmops(
         congelados_ok=congelados_ok,
@@ -802,6 +1035,9 @@ def executar_comparativo_onda3(
         mutacoes=mutacoes_rel,
         latencias_ms=latencias_deterministicas,
         ram_mb=ram_mb,
+        hits_por_dataset=hits_por_dataset,
+        latencias_por_coorte_ms=latencias_por_coorte,
+        modo_execucao=modo_coorte,
     )
 
     if modo_contrato_legado:
@@ -829,6 +1065,7 @@ def executar_comparativo_onda3(
     return {
         "executado_em": datetime.now(UTC).isoformat(),
         "modo": "contrato_legado" if modo_contrato_legado else "contrato_completo",
+        "baseline_congelado": baseline_meta,
         "aviso_metodologico": AVISO_METODOLOGICO,
         "checklist_pre_publicacao_regulatoria": list(CHECKLIST_PRE_PUBLICACAO_REGULATORIA),
         "broken_retrieval": total_broken_retrieval,

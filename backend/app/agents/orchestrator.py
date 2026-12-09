@@ -297,12 +297,18 @@ class LangGraphOrchestrator:
         self,
         sanitized_question: str,
         requested_intents: tuple[IntentType, ...],
+        *,
+        has_items: bool = True,
     ) -> bool:
         if not sanitized_question.strip():
             return False
         if not requested_intents:
             return False
         if not set(requested_intents).issubset(_OPERATIONAL_ONLY_INTENTS):
+            return False
+        # Dúvida geral sobre estoque/painel sem nenhum medicamento identificado (ex.: "como
+        # consultar na tabela do painel se aparece com estoque ou sem estoque") exige normas.
+        if "ESTOQUE_DISPONIBILIDADE" in requested_intents and not has_items:
             return False
         # Regionalização de Alto Custo (polos CEAF) reside no corpus normativo quando não é
         # consulta explícita de estoque/UBS/PFPB.
@@ -434,7 +440,11 @@ class LangGraphOrchestrator:
 
         # Especialista normativo com k=0 adaptativo: omitido totalmente em consultas puramente
         # operacionais (estoque, PFPB, endereço de UBS), eliminando poluição contextual.
-        pular_normas_k0 = self._deve_pular_normas_k0(sanitized_question, requested_intents)
+        pular_normas_k0 = self._deve_pular_normas_k0(
+            sanitized_question,
+            requested_intents,
+            has_items=bool(merge.itens),
+        )
         if not pular_normas_k0:
             sends.append(
                 Send(
