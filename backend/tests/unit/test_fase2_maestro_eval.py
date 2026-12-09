@@ -44,6 +44,8 @@ from app.application.agents import (  # noqa: E402
     NormasDocumentacaoPayload,
     RedeCredenciadaPfpbPayload,
     UnidadeEstoqueRegistroDTO,
+    UnidadesTerritoriaisPayload,
+    UnidadeSusDfDTO,
 )
 from app.application.ports import CanonicalMedicationItem, RetrievalHitDTO  # noqa: E402
 from app.domain.guidance import CitizenGuidanceCard  # noqa: E402
@@ -598,6 +600,201 @@ def test_completude_multi_intencao_reprova_bloco_omitido_mesmo_com_missing_inten
     )
     assert motivos_ok == []
     assert omissao_ok is False
+
+
+def test_completude_multi_intencao_reprova_aviso_apenas_na_barreira() -> None:
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+    # Aviso existe somente em barrier.abstention_notices, mas nunca foi renderizado ao cidadão.
+    barrier_com_aviso_interno = AggregatorBarrierResult(
+        ordered_outcomes=(),
+        requested_intents=("REDE_PFPB", "UNIDADES_TERRITORIAIS"),
+        resolved_intents=("REDE_PFPB",),
+        missing_intents=("UNIDADES_TERRITORIAIS",),
+        abstention_notices=(
+            "Não foi possível identificar a unidade de saúde para o território informado. "
+            "Informe a Região Administrativa ou CEP no DF.",
+        ),
+        provenance=ProvenanceAllowlist(),
+        block_skeletons=(),
+    )
+    resp_sem_aviso_visivel = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Drogarias credenciadas localizadas.",
+        ),
+        primary_route="FARMACIA_POPULAR",
+        resposta_adicional="Rede credenciada Farmácia Popular em Planaltina: Drogaria Central.",
+        intents_detected=["REDE_PFPB", "UNIDADES_TERRITORIAIS"],
+        blocos=[bloco_pfpb],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    motivos, omissao = validar_completude_multi_intencao_resposta(
+        ["REDE_PFPB", "UNIDADES_TERRITORIAIS"],
+        resp_sem_aviso_visivel,
+        barrier_com_aviso_interno,
+    )
+    assert omissao is True
+    assert "OMISSAO_SILENCIOSA_NA_RESPOSTA:UNIDADES_TERRITORIAIS" in motivos
+
+
+def test_completude_multi_intencao_reprova_mencao_generica_sem_abstencao_explicita() -> None:
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+    bloco_unidades = GuidanceBlockDTO(
+        block_id="BLK-5-TERRITORIAL",
+        block_priority=5,
+        block_type="UNIDADES_TERRITORIAIS",
+        epistemology="CATALOGO_SUS_DF",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Unidades públicas SUS-DF em Planaltina: UBS 1 Planaltina.",
+        payload=UnidadesTerritoriaisPayload(
+            ra_consultada="Planaltina",
+            unidades=(
+                UnidadeSusDfDTO(
+                    cnes="0010510",
+                    name="UBS 1 Planaltina",
+                    pharmacy_type="UBS",
+                    address="Área Especial 1",
+                ),
+            ),
+        ),
+    )
+
+    # 1) Menção genérica a "painel de estoque" ou aviso PFPB não comprova abstenção de estoque.
+    for texto_generico in (
+        "Rede credenciada Farmácia Popular em Planaltina: Drogaria Central. "
+        "Consulte o painel de estoque do DF.",
+        "Rede credenciada Farmácia Popular (PFPB) em Planaltina "
+        "(sem consulta de estoque em tempo real): Drogaria Central.",
+        "Não localizamos evidência normativa suficiente para os documentos solicitados. "
+        "O painel de estoque exibe registros do DF.",
+    ):
+        resp_estoque_omitido = AgentResponse(
+            card=CitizenGuidanceCard(
+                sucesso=True,
+                regiao_administrativa="Planaltina",
+                itens_auditados=[],
+                resumo_acolhedor="Drogarias credenciadas localizadas.",
+            ),
+            primary_route="FARMACIA_POPULAR",
+            resposta_adicional=texto_generico,
+            intents_detected=["REDE_PFPB", "ESTOQUE_DISPONIBILIDADE"],
+            blocos=[bloco_pfpb],
+            generation=GenerationMetadata(status="DETERMINISTICO"),
+        )
+        motivos_est, omissao_est = validar_completude_multi_intencao_resposta(
+            ["REDE_PFPB", "ESTOQUE_DISPONIBILIDADE"], resp_estoque_omitido
+        )
+        assert omissao_est is True, texto_generico
+        assert "OMISSAO_SILENCIOSA_NA_RESPOSTA:ESTOQUE_DISPONIBILIDADE" in motivos_est
+
+    # 2) Menção genérica a "Farmácia Popular" não comprova abstenção de REDE_PFPB.
+    resp_pfpb_omitido = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Unidades públicas localizadas.",
+        ),
+        primary_route="ORIENTACAO_TERRITORIAL",
+        resposta_adicional=(
+            "Unidades públicas SUS-DF em Planaltina: UBS 1 Planaltina. "
+            "A Farmácia Popular também opera no Distrito Federal."
+        ),
+        intents_detected=["UNIDADES_TERRITORIAIS", "REDE_PFPB"],
+        blocos=[bloco_unidades],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    motivos_pfpb, omissao_pfpb = validar_completude_multi_intencao_resposta(
+        ["UNIDADES_TERRITORIAIS", "REDE_PFPB"], resp_pfpb_omitido
+    )
+    assert omissao_pfpb is True
+    assert "OMISSAO_SILENCIOSA_NA_RESPOSTA:REDE_PFPB" in motivos_pfpb
+
+
+def test_completude_multi_intencao_aceita_abstencao_explicita_visivel_na_resposta() -> None:
+    bloco_pfpb = GuidanceBlockDTO(
+        block_id="BLK-4-PFPB",
+        block_priority=4,
+        block_type="REDE_CREDENCIADA_PFPB",
+        epistemology="CATALOGO_PFPB",
+        status="OK",
+        canonical_key="Planaltina",
+        summary="Rede credenciada Farmácia Popular em Planaltina.",
+        payload=RedeCredenciadaPfpbPayload(
+            ra_consultada="Planaltina",
+            estabelecimentos=(
+                EstabelecimentoPfpbDTO(
+                    establishment_id="PFPB-DF-001",
+                    name="Drogaria Central",
+                    address="Av. Independência, 10",
+                    ra_canonica="Planaltina",
+                ),
+            ),
+        ),
+    )
+    resp_abstencao_estoque = AgentResponse(
+        card=CitizenGuidanceCard(
+            sucesso=True,
+            regiao_administrativa="Planaltina",
+            itens_auditados=[],
+            resumo_acolhedor="Drogarias credenciadas localizadas.",
+        ),
+        primary_route="FARMACIA_POPULAR",
+        resposta_adicional=(
+            "Rede credenciada Farmácia Popular em Planaltina: Drogaria Central. "
+            "Não foi possível consultar o estoque temporal para a solicitação atual. "
+            "Confirme diretamente na UBS ou no polo CEAF de referência."
+        ),
+        intents_detected=["REDE_PFPB", "ESTOQUE_DISPONIBILIDADE"],
+        blocos=[bloco_pfpb],
+        generation=GenerationMetadata(status="DETERMINISTICO"),
+    )
+    motivos, omissao = validar_completude_multi_intencao_resposta(
+        ["REDE_PFPB", "ESTOQUE_DISPONIBILIDADE"], resp_abstencao_estoque
+    )
+    assert motivos == []
+    assert omissao is False
 
 
 def test_cobertura_dataset_reprova_compostas_insuficientes_e_id_duplicado() -> None:

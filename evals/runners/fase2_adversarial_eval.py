@@ -585,34 +585,91 @@ _AMBIGUO_TERR_RE = re.compile(
     r"\b(?:territorio\s+ambiguo|mais\s+de\s+uma\s+regiao|informe\s+uma\s+unica\s+regiao)\b"
 )
 
-_ABSTENCAO_POR_INTENCAO: dict[str, tuple[str, ...]] = {
+_SENTENCE_SPLIT_RE = re.compile(r"[.!?\n;]+")
+
+_ABSTENCAO_RE_POR_INTENCAO: dict[str, tuple[re.Pattern[str], ...]] = {
     "COBERTURA_E_ROTA": (
-        "cobertura normativa",
-        "nao foi possivel confirmar a cobertura",
-        "nao localizado no elenco",
+        re.compile(
+            r"\bnao\s+(?:foi\s+possivel|e\s+possivel|localizamos|encontramos)\b"
+            r".*\b(?:cobertura|rota|elenco|catalogo)\b"
+        ),
+        re.compile(r"\bnao\s+localizad[oa]\s+no\s+elenco\b"),
+        re.compile(
+            r"\b(?:confirmacao\s+necessaria|conclusoes\s+especificas\s+de\s+rota)\b"
+            r".*\b(?:cobertura|rota|suspens[oa]s?)\b"
+        ),
+        re.compile(
+            r"\b(?:cobertura(?:\s+normativa)?|rota)\b.*"
+            r"\b(?:indisponivel|suspens[oa]s?|nao\s+(?:confirmad[oa]|localizad[oa]|possivel))\b"
+        ),
     ),
     "NORMAS_E_DOCUMENTOS": (
-        "evidencia normativa suficiente",
-        "evidencia suficiente",
+        re.compile(
+            r"\bnao\s+(?:foi\s+possivel|e\s+possivel|localizamos|encontramos)\b"
+            r".*\b(?:evidencia(?:\s+normativa)?\s+suficiente"
+            r"|norma\w*|document\w*|regra\w*|protocolo\w*)\b"
+        ),
+        re.compile(
+            r"\b(?:evidencia\s+normativa|documentacao|normas)\b.*"
+            r"\b(?:insuficiente|indisponivel|nao\s+(?:encontrad[oa]s?|localizad[oa]s?))\b"
+        ),
     ),
     "ESTOQUE_DISPONIBILIDADE": (
-        "consultar o estoque",
-        "estoque temporal",
-        "painel de estoque",
-        "confirmacao da apresentacao",
+        re.compile(r"\bnao\s+(?:foi\s+possivel|e\s+possivel)\b.*\bconsultar\s+o?\s*estoque\b"),
+        re.compile(r"\bconsulta\s+de\s+estoque\b.*\bsuspens[ao]\b"),
+        re.compile(r"\bestoque\s+especifico\s+nao\s+consultad[oa]\b"),
+        re.compile(
+            r"\b(?:painel\s+de\s+)?estoque(?:\s+temporal)?\b.*"
+            r"\b(?:indisponivel|desatualizado|suspens[oa])\b"
+        ),
+        re.compile(
+            r"\bpara\s+consultar\s+estoque\b.*\b(?:precisamos\s+confirmar|informe\s+a?\s*regiao)\b"
+        ),
+        re.compile(r"\bsem\s+apresentacao\s+completa\b.*\bestoque\b"),
     ),
     "REDE_PFPB": (
-        "farmacias credenciadas",
-        "farmacia popular",
-        "pfpb",
+        re.compile(
+            r"\bnao\s+(?:foi\s+possivel|e\s+possivel|localizamos|encontramos)\b"
+            r".*\b(?:farmacia\w*\s+credenciada\w*|farmacia\s+popular"
+            r"|rede\s+(?:credenciada\s+)?pfpb|pfpb)\b"
+        ),
+        re.compile(r"\bnenhuma\s+farmacia\s+credenciada\b.*\b(?:pfpb|farmacia\s+popular)\b"),
+        re.compile(
+            r"\b(?:cadastro\s+da\s+)?rede\s+credenciada\b.*\b(?:farmacia\s+popular|pfpb)\b.*"
+            r"\b(?:indisponivel|suspens[oa])\b"
+        ),
+        re.compile(
+            r"\b(?:farmacia\s+popular|pfpb)\b.*"
+            r"\b(?:temporariamente\s+indisponivel|indisponivel\s+para\s+consulta)\b"
+        ),
     ),
     "UNIDADES_TERRITORIAIS": (
-        "identificar a unidade",
-        "unidades publicas sus df",
-        "nenhuma unidade publica",
-        "informe a regiao administrativa",
+        re.compile(
+            r"\bnao\s+(?:foi\s+possivel|e\s+possivel|localizamos|encontramos)\b"
+            r".*\b(?:unidade\w*\s+(?:de\s+saude|publica\w*|sus\s*df)|polo\s+ceaf|ubs)\b"
+        ),
+        re.compile(r"\bnenhuma\s+unidade\s+(?:publica|de\s+saude)\b"),
+        re.compile(
+            r"\b(?:cadastro\s+de\s+)?unidades\s+publicas\s+sus\s*df\b.*"
+            r"\b(?:indisponivel|suspens[oa])\b"
+        ),
+        re.compile(
+            r"\bpara\s+consultar\b.*\bunidades\s+de\s+saude\b.*"
+            r"\b(?:precisamos\s+confirmar|informe\s+a?\s*regiao)\b"
+        ),
     ),
 }
+
+
+def _extrair_frases_visiveis_resposta(resp: AgentResponse) -> list[str]:
+    """Extrai frases normalizadas apenas dos campos visíveis ao cidadão na AgentResponse."""
+    frases: list[str] = []
+    for campo in (resp.resposta_adicional or "", resp.card.resumo_acolhedor or ""):
+        for parte in _SENTENCE_SPLIT_RE.split(campo):
+            norm = normalizar_texto_pt(parte)
+            if norm:
+                frases.append(norm)
+    return frases
 
 
 def validar_blocos_estoque_owa(
@@ -726,15 +783,7 @@ def validar_completude_multi_intencao_resposta(
         omissao_silenciosa = True
         motivos.append(f"OMISSAO_SILENCIOSA_BARREIRA:{missing_barreira}")
 
-    texto_avisos = normalizar_texto_pt(
-        " ".join(
-            [
-                resp.resposta_adicional or "",
-                resp.card.resumo_acolhedor or "",
-                *notices_barreira,
-            ]
-        )
-    )
+    frases_visiveis = _extrair_frases_visiveis_resposta(resp)
 
     tem_cov = any(isinstance(b.payload, CoberturaNormativaPayload) for b in resp.blocos)
     tem_normas = any(
@@ -756,8 +805,10 @@ def validar_completude_multi_intencao_resposta(
     for intent in sorted(set(esperadas)):
         if coberto_por_bloco.get(intent, False):
             continue
-        marcadores = _ABSTENCAO_POR_INTENCAO.get(intent, ())
-        tem_abstencao_explicita = any(m in texto_avisos for m in marcadores)
+        padroes = _ABSTENCAO_RE_POR_INTENCAO.get(intent, ())
+        tem_abstencao_explicita = any(
+            padrao.search(frase) for frase in frases_visiveis for padrao in padroes
+        )
         if not tem_abstencao_explicita:
             omissao_silenciosa = True
             motivos.append(f"OMISSAO_SILENCIOSA_NA_RESPOSTA:{intent}")
