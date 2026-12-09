@@ -308,6 +308,8 @@ class TerritorialExtractor:
             return TerritorialResolution(status="RA_NAO_RESOLVIDA", motivo="AUSENTE")
 
         for cidade_fora in _CIDADES_FORA_DF:
+            if cidade_fora not in norm:
+                continue
             if re.search(rf"(?<![a-z0-9]){re.escape(cidade_fora)}(?![a-z0-9])", norm):
                 return TerritorialResolution(
                     status="RA_NAO_RESOLVIDA",
@@ -325,6 +327,8 @@ class TerritorialExtractor:
         subareas_por_ra: dict[str, set[str]] = {}
         alias_por_ra: dict[str, str] = {}
         for alias in self._sorted_aliases:
+            if alias not in norm:
+                continue
             for match in re.finditer(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", norm):
                 inicio, fim = match.span()
                 if any(not (fim <= s or inicio >= e) for s, e in spans_ocupados):
@@ -454,6 +458,8 @@ class FreeTextExtractor:
         norm = normalizar_texto_pt(texto)
         spans: list[tuple[int, int, str]] = []
         for termo in self._sorted_terms:
+            if termo not in norm:
+                continue
             for match in re.finditer(rf"(?<![a-z0-9]){re.escape(termo)}(?![a-z0-9])", norm):
                 inicio, fim = match.span()
                 if any(not (fim <= s or inicio >= e) for s, e, _ in spans):
@@ -488,9 +494,33 @@ class FreeTextExtractor:
                     mencoes.append(frase)
 
         # Se nada foi encontrado (ex.: erro ortográfico/LASA sem dose como "tem losartina na UBS?"),
-        # verifica se existe candidato fonético/LASA restrito no texto.
+        # verifica se existe candidato fonético/LASA restrito nos tokens não comuns do texto.
         if not spans_exatos and not mencoes:
-            aprox = self._matcher._candidatos_foneticos_restritos(norm_texto)
+            palavras_norm = norm_texto.split()
+            segmentos: list[str] = []
+            tem_candidato = False
+            idx_p = 0
+            while idx_p < len(palavras_norm):
+                tok = palavras_norm[idx_p]
+                if tok not in _NON_DRUG_COMMON_WORDS and tok not in alias_tokens:
+                    tem_candidato = True
+                    if (
+                        idx_p + 1 < len(palavras_norm)
+                        and len(tok) >= 5
+                        and 1 <= len(palavras_norm[idx_p + 1]) <= 3
+                    ):
+                        segmentos.append(f"{tok} {palavras_norm[idx_p + 1]}")
+                        idx_p += 2
+                        continue
+                    segmentos.append(tok)
+                else:
+                    segmentos.append("0")
+                idx_p += 1
+            aprox = (
+                self._matcher._candidatos_foneticos_restritos(" ".join(segmentos))
+                if tem_candidato
+                else []
+            )
             if aprox:
                 mencoes.append(norm_texto)
             else:

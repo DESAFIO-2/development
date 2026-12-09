@@ -195,9 +195,34 @@ class TabularDCBMatcher:
     def __init__(self, medications: list[CanonicalMedicationItem]) -> None:
         self.medications = medications
         self._labels: dict[str, list[CanonicalMedicationItem]] = {}
+        self._cache_nucleos_foneticos: (
+            tuple[tuple[str, str, int, tuple[str, str] | None, str], ...] | None
+        ) = None
+        self._cache_mapa_nucleos: dict[str, str] | None = None
+        indexed: list[tuple[CanonicalMedicationItem, str, tuple[str, ...], str, str]] = []
         for med in medications:
             for label in medication_labels(med):
                 self._labels.setdefault(label_key(label), []).append(med)
+            norm_dcb = normalizar_texto_pt(med.dcb_name)
+            dcb_tokens = [t for t in norm_dcb.split() if len(t) > 2]
+            core_tokens = tuple(
+                [t for t in dcb_tokens if t not in self._IGNORED_SALTS] or dcb_tokens
+            )
+            indexed.append(
+                (
+                    med,
+                    norm_dcb,
+                    core_tokens,
+                    self.normalizar_concentracao(med.concentration),
+                    normalizar_texto_pt(med.concentration),
+                )
+            )
+        self._indexed_meds: tuple[
+            tuple[CanonicalMedicationItem, str, tuple[str, ...], str, str], ...
+        ] = tuple(indexed)
+        self._indexed_by_obj: dict[
+            int, tuple[CanonicalMedicationItem, str, tuple[str, ...], str, str]
+        ] = {id(entry[0]): entry for entry in self._indexed_meds}
 
     def rotulo_documental(self, texto: str) -> list[CanonicalMedicationItem]:
         """Reconhece inclusive números da DCB e descrições compostas literais."""
@@ -240,35 +265,31 @@ class TabularDCBMatcher:
         matches: list[tuple[float, CanonicalMedicationItem]] = []
 
         dose = self.normalizar_concentracao(concentracao)
+        padded_query = f" {norm_query} "
 
-        candidatos = (
-            self._associacoes_intercaladas(consulta)
-            if self._INTERLEAVED_DOSE.search(consulta)
-            else self.medications
-        )
-        for med in candidatos:
-            norm_dcb = normalizar_texto_pt(med.dcb_name)
-            if not self._doses_equivalentes(
-                norm_dcb, dose, self.normalizar_concentracao(med.concentration)
-            ):
-                continue
-            if not self._forma_compativel(forma, med.pharmaceutical_form):
-                continue
-            dcb_tokens = [t for t in norm_dcb.split() if len(t) > 2]
-            core_tokens = [t for t in dcb_tokens if t not in self._IGNORED_SALTS] or dcb_tokens
+        if self._INTERLEAVED_DOSE.search(consulta):
+            candidatos_idx = [
+                self._indexed_by_obj[id(med)]
+                for med in self._associacoes_intercaladas(consulta)
+                if id(med) in self._indexed_by_obj
+            ]
+        else:
+            candidatos_idx = list(self._indexed_meds)
+
+        for med, norm_dcb, core_tokens, conc_dose, norm_conc in candidatos_idx:
             if not core_tokens:
                 continue
-
-            if f" {norm_dcb} " in f" {norm_query} ":
+            if f" {norm_dcb} " in padded_query:
                 score = 0.95
             else:
-                matched_core = [t for t in core_tokens if t in query_tokens]
-                if len(matched_core) < len(core_tokens):
+                if not all(t in query_tokens for t in core_tokens):
                     continue
-                coverage = len(matched_core) / len(core_tokens)
-                score = 0.70 + 0.25 * coverage
+                score = 0.95
+            if dose and not self._doses_equivalentes(norm_dcb, dose, conc_dose):
+                continue
+            if forma and not self._forma_compativel(forma, med.pharmaceutical_form):
+                continue
 
-            norm_conc = normalizar_texto_pt(med.concentration)
             if norm_conc and norm_conc in norm_query:
                 score = min(1.0, score + 0.05)
 
@@ -444,11 +465,14 @@ class TabularDCBMatcher:
     def _tem_concentracao_numerica(cls, concentracao: str) -> bool:
         return normalizar_texto_pt(concentracao) not in NON_NUMERIC_CONCENTRATIONS
 
-    def _candidatos_foneticos_restritos(
-        self, consulta: str
-    ) -> list[tuple[str, str, int, tuple[str, str] | None]]:
-        """Estágio aproximado restrito a DCBs >= 5 letras, edição <= 20% e <= 2, nunca em doses."""
-        norm_query = normalizar_texto_pt(consulta)
+    def _obter_indice_fonetico(
+        self,
+    ) -> tuple[
+        dict[str, str],
+        tuple[tuple[str, str, int, tuple[str, str] | None, str], ...],
+    ]:
+        if self._cache_nucleos_foneticos is not None and self._cache_mapa_nucleos is not None:
+            return self._cache_mapa_nucleos, self._cache_nucleos_foneticos
         nomes_unicos = self._indice_nucleos_unicos()
         # Inclui também núcleos de 5 letras fora de _indice_nucleos_unicos (que começa em 6).
         por_nucleo_5: dict[str, set[str]] = {}
@@ -463,6 +487,20 @@ class TabularDCBMatcher:
         for nucleo, dcbs in por_nucleo_5.items():
             if nucleo not in nomes_unicos:
                 nomes_unicos[nucleo] = sorted(dcbs, key=len)[0]
+        entradas = tuple(
+            (nucleo, dcb_orig, len(nucleo), LASA_LOOKUP.get(nucleo), metaphone_ptbr(nucleo))
+            for nucleo, dcb_orig in nomes_unicos.items()
+        )
+        self._cache_mapa_nucleos = nomes_unicos
+        self._cache_nucleos_foneticos = entradas
+        return nomes_unicos, entradas
+
+    def _candidatos_foneticos_restritos(
+        self, consulta: str
+    ) -> list[tuple[str, str, int, tuple[str, str] | None]]:
+        """Estágio aproximado restrito a DCBs >= 5 letras, edição <= 20% e <= 2, nunca em doses."""
+        norm_query = normalizar_texto_pt(consulta)
+        nomes_unicos, entradas = self._obter_indice_fonetico()
 
         candidatos: dict[str, tuple[str, str, int, tuple[str, str] | None]] = {}
         tokens_alpha = [
@@ -479,6 +517,7 @@ class TabularDCBMatcher:
                 tokens_alpha.append(t1 + t2)
 
         for token in tokens_alpha:
+            tok_len = len(token)
             meta_tok = metaphone_ptbr(token)
             # Token igual a membro LASA ausente no catálogo (ex.: "hidroxizina" quando
             # "hidralazina" existe) aciona guarda LASA explicitamente sem chutar.
@@ -487,12 +526,20 @@ class TabularDCBMatcher:
                 for membro in par_direto:
                     if membro in nomes_unicos and membro != token:
                         candidatos[membro] = (membro, nomes_unicos[membro], 0, par_direto)
-            for nucleo, dcb_orig in nomes_unicos.items():
+            for nucleo, dcb_orig, n_len, lasa_par, meta_nucleo in entradas:
                 if token == nucleo:
                     continue
+                max_dist = 3 if lasa_par is not None else 2
+                if abs(tok_len - n_len) > max_dist:
+                    continue
                 dist = distancia_edicao(token, nucleo)
-                max_len = max(len(token), len(nucleo))
-                lasa_par = LASA_LOOKUP.get(nucleo)
+                if dist > max_dist:
+                    continue
+                max_len = tok_len if tok_len >= n_len else n_len
+                if lasa_par is None and (dist / max_len) > 0.20:
+                    continue
+                if lasa_par is not None and (dist / max_len) > 0.28:
+                    continue
                 sim = similaridade_bigramas(token, nucleo)
                 # Portmanteau / colisão LASA (ex.: "clonazepina" entre "clonazepam" e "clozapina"):
                 # tolera até 3 edições apenas para disparar alerta AMBIGUO_DESAMBIGUACAO.
@@ -501,7 +548,7 @@ class TabularDCBMatcher:
                 )
                 if not e_colisao_lasa and (dist > 2 or (dist / max_len) > 0.20):
                     continue
-                meta_match = bool(meta_tok) and meta_tok == metaphone_ptbr(nucleo)
+                meta_match = bool(meta_tok) and meta_tok == meta_nucleo
                 limiar_sim = 0.55 if lasa_par is not None else 0.65
                 if not (
                     e_colisao_lasa or meta_match or (dist == 1 and sim >= 0.55) or sim >= limiar_sim

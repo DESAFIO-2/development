@@ -57,3 +57,48 @@ def test_bearer_usado_em_json_e_multipart(monkeypatch: pytest.MonkeyPatch) -> No
         smoke.SemRedirecionamento().redirect_request(None, None, 302, "", {}, "https://outro")
         is None
     )
+
+
+def test_smoke_valida_blocos_texto_livre_aprovado_e_rejeicoes() -> None:
+    resposta_valida: dict[str, Any] = {
+        "card": {"sucesso": True},
+        "input_conflict": False,
+        "intents_detected": ["COBERTURA_E_ROTA", "REDE_PFPB"],
+        "resposta_adicional": "Dipirona 500 mg está coberta na UBS.",
+        "blocos": [
+            {
+                "block_id": "BLK-1-COBERTURA",
+                "block_priority": 1,
+                "block_type": "COBERTURA_NORMATIVA",
+                "epistemology": "LCWA",
+                "status": "OK",
+                "canonical_key": "dipirona",
+                "payload": {"items": []},
+            },
+            {
+                "block_id": "BLK-4-PFPB",
+                "block_priority": 4,
+                "block_type": "REDE_CREDENCIADA_PFPB",
+                "epistemology": "CATALOGO_PFPB",
+                "status": "OK",
+                "canonical_key": "Planaltina",
+                "payload": {"estabelecimentos": []},
+            },
+        ],
+    }
+    smoke.validar_resposta_blocos_texto_livre(resposta_valida)
+
+    # Rejeita blocos vazios.
+    sem_blocos = {**resposta_valida, "blocos": []}
+    with pytest.raises(AssertionError, match="blocos"):
+        smoke.validar_resposta_blocos_texto_livre(sem_blocos)
+
+    # Rejeita blocos fora de ordem canônica.
+    fora_de_ordem = {**resposta_valida, "blocos": list(reversed(resposta_valida["blocos"]))}
+    with pytest.raises(AssertionError, match="ordem canônica"):
+        smoke.validar_resposta_blocos_texto_livre(fora_de_ordem)
+
+    # Rejeita input_conflict inesperado.
+    com_conflito = {**resposta_valida, "input_conflict": True}
+    with pytest.raises(AssertionError, match="input_conflict"):
+        smoke.validar_resposta_blocos_texto_livre(com_conflito)

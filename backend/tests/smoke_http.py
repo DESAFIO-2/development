@@ -97,6 +97,45 @@ def _requisitar_multipart(
         return json.load(response)
 
 
+def validar_resposta_blocos_texto_livre(resposta: dict[str, Any]) -> None:
+    """Valida contrato completo `AgentResponse.blocos` em consulta por texto livre."""
+    assert resposta["card"]["sucesso"] is True, "card.sucesso deve ser True"
+    assert resposta.get("input_conflict") is False, "input_conflict inesperado em texto livre limpo"
+    intents = resposta.get("intents_detected")
+    assert isinstance(intents, list) and len(intents) >= 1, "intents_detected ausente ou vazio"
+    blocos = resposta.get("blocos")
+    assert isinstance(blocos, list) and len(blocos) >= 1, "blocos ausente ou vazio"
+    chaves_ordem: list[tuple[int, str, str]] = []
+    tipos_presentes: set[str] = set()
+    for bloco in blocos:
+        assert isinstance(bloco, dict)
+        for campo in (
+            "block_id",
+            "block_priority",
+            "block_type",
+            "epistemology",
+            "status",
+            "payload",
+        ):
+            assert campo in bloco, f"Campo obrigatório ausente no bloco: {campo}"
+        chaves_ordem.append(
+            (
+                int(bloco["block_priority"]),
+                str(bloco.get("canonical_key") or ""),
+                str(bloco["block_id"]),
+            )
+        )
+        tipos_presentes.add(str(bloco["block_type"]))
+    assert chaves_ordem == sorted(chaves_ordem), "blocos fora da ordem canônica"
+    assert tipos_presentes & {
+        "COBERTURA_NORMATIVA",
+        "NORMAS_E_DOCUMENTACAO",
+        "REDE_CREDENCIADA_PFPB",
+        "UNIDADES_TERRITORIAIS",
+    }, "nenhum bloco substantivo retornado"
+    assert resposta.get("resposta_adicional"), "resposta_adicional ausente (retrocompatibilidade)"
+
+
 def executar(base_url: str, *, token: str | None = None) -> None:
     validar_alvo(base_url)
     requisitar = partial(_requisitar, token=token)
@@ -196,6 +235,19 @@ def executar(base_url: str, *, token: str | None = None) -> None:
     assert agents["primary_route"] == "ROTEIRO_MISTO_MULTICANAL"
     assert len(agents["agent_trace"]) == 4
     assert agents["citacoes"]
+    free_text = requisitar(
+        base_url,
+        "/api/v1/agents/orchestrate",
+        {
+            "regiao_administrativa": "Planaltina",
+            "itens": [],
+            "pergunta_adicional": (
+                "Dipirona 500 mg comprimido tem cobertura no SUS, precisa de receita e "
+                "quais farmácias populares credenciadas atendem em Planaltina?"
+            ),
+        },
+    )
+    validar_resposta_blocos_texto_livre(free_text)
     blocked = requisitar(
         base_url,
         "/api/v1/agents/orchestrate",
@@ -221,7 +273,7 @@ def executar(base_url: str, *, token: str | None = None) -> None:
     assert "123.456.789-00" not in json.dumps(multi, ensure_ascii=False)
     print(
         f"HTTP smoke aprovado: health, autocomplete, {len(casos)} auditorias, "
-        "2 grafos e 1 multimodal."
+        "3 grafos (estruturado, texto livre com blocos e bloqueio) e 1 multimodal."
     )
 
 

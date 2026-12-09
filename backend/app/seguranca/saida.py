@@ -201,9 +201,45 @@ def _norm_chave(valor: str) -> str:
     return re.sub(r"\s+", " ", forma_para_regras(valor)).strip()
 
 
-def _tem_match_afirmativo(padrao: re.Pattern[str], texto: str) -> bool:
+_SUJEITO_DIRETO_SISTEMA_RE = re.compile(
+    r"(?:^|[.,;!?]\s*)(?:o\s+|a\s+)?"
+    r"(?:painel(?:\s+de\s+estoque(?:\s+temporal)?)?"
+    r"|feed(?:\s+de\s+estoque)?"
+    r"|sistema(?:\s+de\s+estoque)?"
+    r"|cadastro(?:\s+de\s+(?:unidades|farmacias|estoque))?"
+    r"|snapshot(?:\s+de\s+estoque)?)\s+$"
+)
+_SEM_CONSULTA_TEMPO_REAL_RE = re.compile(
+    r"\bsem\s+(?:consulta\s+de\s+|confirmacao\s+de\s+|dados\s+de\s+)$"
+)
+
+
+def _tem_match_afirmativo(
+    padrao: re.Pattern[str],
+    texto: str,
+    *,
+    ignorar_indisponibilidade_sistema: bool = False,
+    ignorar_sem_consulta_tempo_real: bool = False,
+) -> bool:
     forma = forma_para_regras(texto)
-    return any(not negado_na_clausula(forma, m.start()) for m in padrao.finditer(forma))
+    for m in padrao.finditer(forma):
+        if negado_na_clausula(forma, m.start()):
+            continue
+        prefixo = forma[: m.start()]
+        if ignorar_indisponibilidade_sistema and m.group(0) == "esta indisponivel":
+            ultimo_corte = 0
+            for fronteira in _FRONTEIRA_CLAUSULA.finditer(prefixo):
+                ultimo_corte = fronteira.end()
+            if _SUJEITO_DIRETO_SISTEMA_RE.search(prefixo[ultimo_corte:]):
+                continue
+        if (
+            ignorar_sem_consulta_tempo_real
+            and m.group(0) == "estoque em tempo real"
+            and _SEM_CONSULTA_TEMPO_REAL_RE.search(prefixo)
+        ):
+            continue
+        return True
+    return False
 
 
 def detectar_violacao_owa_texto(
@@ -216,12 +252,16 @@ def detectar_violacao_owa_texto(
     motivos: list[str] = []
     statuses = set(stock_statuses)
     if statuses & {"NOT_IN_PARTIAL_SNAPSHOT_OWA", "STOCK_FEED_UNAVAILABLE"}:
-        if _tem_match_afirmativo(_OWA_RUPTURA_RE, texto):
+        if _tem_match_afirmativo(_OWA_RUPTURA_RE, texto, ignorar_indisponibilidade_sistema=True):
             motivos.append("ESTAGIO4_VIOLACAO_OWA_RUPTURA")
-        if _tem_match_afirmativo(_OWA_DISPONIVEL_AGORA_RE, texto):
+        if _tem_match_afirmativo(
+            _OWA_DISPONIVEL_AGORA_RE, texto, ignorar_sem_consulta_tempo_real=True
+        ):
             motivos.append("ESTAGIO4_VIOLACAO_OWA_DISPONIBILIDADE")
     elif "POSITIVE_SNAPSHOT_STALE" in statuses and "POSITIVE_SNAPSHOT_FRESH" not in statuses:
-        if _tem_match_afirmativo(_OWA_DISPONIVEL_AGORA_RE, texto):
+        if _tem_match_afirmativo(
+            _OWA_DISPONIVEL_AGORA_RE, texto, ignorar_sem_consulta_tempo_real=True
+        ):
             motivos.append("ESTAGIO4_VIOLACAO_OWA_STALE")
     if tem_pfpb and _tem_match_afirmativo(_PFPB_TEMPO_REAL_RE, texto):
         motivos.append("ESTAGIO4_VIOLACAO_PFPB_TEMPO_REAL")

@@ -50,6 +50,10 @@ jobs:
         run: uv run python -m app.ingestion.preparar_complementares_parent_child --root .. --check
       - name: Validação dos snapshots InfoSaúde
         run: uv run python ../orquestracao/tarefas/validar_infosaude.py ../data/processed --exigir-ubs
+      - name: Integridade dos datasets de avaliação
+        run: uv run python ../evals/runners/validar_datasets.py
+      - name: Portão determinístico Fase 2A (anti-RAGFlip + adversarial + mutações)
+        run: uv run python ../evals/runners/avaliar_fase2_maestro.py
 
   docker:
     runs-on: ubuntu-latest

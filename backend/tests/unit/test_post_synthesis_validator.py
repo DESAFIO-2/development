@@ -263,7 +263,7 @@ def test_estagio2_rejeita_json_truncado_markdown_e_nan_sem_reparo() -> None:
 
 def test_estagio3_rejeita_campos_extras_e_schema_invalido() -> None:
     blocos, prov = _blocos_base()
-    for invalido in (
+    casos_invalidos: tuple[dict[str, object], ...] = (
         {"direct_answer": "Ok", "claims": [], "campo_extra_nao_previsto": True},
         {"claims": []},
         {
@@ -276,7 +276,8 @@ def test_estagio3_rejeita_campos_extras_e_schema_invalido() -> None:
                 }
             ],
         },
-    ):
+    )
+    for invalido in casos_invalidos:
         r = validar_sintese_4_estagios(_res(invalido), blocos=blocos, provenance=prov)
         assert not r.aprovada
         assert r.estagio_falha == 3
