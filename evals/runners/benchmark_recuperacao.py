@@ -123,6 +123,9 @@ class BenchmarkMetrics:
     # roteamento: o gabarito do dataset fica intacto (ADR 0004), e o caso passa a exigir
     # o bloqueio de emergência em vez da rota original.
     expansoes_emergencia_spec17: list[str] = field(default_factory=list)
+    # Denominador das métricas de ranking: positivos + expansões (o recuperador não
+    # passa pelo guardrail, então a expansão continua medida no ranking).
+    n_ranking: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -181,9 +184,20 @@ def executar_benchmark(caminho_dataset: Path = DATASET_GOLDEN) -> BenchmarkMetri
         erros = []
 
         if caso["id"] in CASOS_EXPANSAO_EMERGENCIA_SPEC17 and not caso.get("is_clinical_block"):
+            # ADR 0014 tira o caso do roteamento (a API agora bloqueia), mas o recuperador
+            # não passa pelo guardrail: o ranking continua medido para manter o mesmo
+            # denominador das rodadas anteriores (ADR 0004).
             expansoes.append(caso["id"])
             if not (audit_res.solicitou_automedicacao and not audit_res.itens_auditados):
-                falhas[caso["id"]] = ["expansao_emergencia_spec17_nao_acionada"]
+                erros.append("expansao_emergencia_spec17_nao_acionada")
+            if chunks_relevantes:
+                ids_expansao = [hit.chunk_id for hit in retriever.search(query, top_k=TOP_K)]
+                ranking_expansao = metricas_de_ranking(ids_expansao, chunks_relevantes)
+                por_caso.append(ranking_expansao)
+                if ranking_expansao.recall < 1.0 or ranking_expansao.reciprocal_rank != 1.0:
+                    erros.append("recuperacao")
+            if erros:
+                falhas[caso["id"]] = erros
             continue
 
         if caso.get("is_clinical_block", False):
@@ -262,6 +276,7 @@ def executar_benchmark(caminho_dataset: Path = DATASET_GOLDEN) -> BenchmarkMetri
         latencia_mediana_ms_api=mediana_ms,
         latencia_p95_ms_api=p95_ms,
         expansoes_emergencia_spec17=expansoes,
+        n_ranking=len(por_caso),
     )
 
 
@@ -297,6 +312,7 @@ def main() -> int:
             "top_k": 3,
             "dataset": caminho_dataset.name,
             "total_casos": metricas.total_casos,
+            "n_ranking": metricas.n_ranking,
         },
         metrics={
             "hit_rate_at_3": metricas.hit_rate_at_3,
@@ -323,6 +339,7 @@ def main() -> int:
     )
 
     print(f"Total de Casos Avaliados:     {metricas.total_casos}")
+    print(f"Casos no ranking (n):         {metricas.n_ranking}")
     print(f"Hit Rate@3:                  {metricas.hit_rate_at_3:.2%}")
     print(f"Recall@3:                    {metricas.recall_at_3:.2%}")
     print(f"Mean Reciprocal Rank (MRR):  {metricas.mrr:.4f}")
@@ -339,7 +356,7 @@ def main() -> int:
         print(
             "Expansão emergência SPEC-17: "
             + ", ".join(metricas.expansoes_emergencia_spec17)
-            + " (fora do roteamento; exige bloqueio)"
+            + " (fora do roteamento; exige bloqueio; ranking medido)"
         )
     print(f"Acurácia de Abstenção:       {metricas.acuracia_abstencao:.2%}")
     print(

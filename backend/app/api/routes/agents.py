@@ -16,7 +16,7 @@ from app.api.schemas.prescription_request import (
     PrescriptionAuditRequestDTO,
     tem_visivel,
 )
-from app.application.agents import AgentRequest, AgentResponse
+from app.application.agents import AgentRequest, AgentResponse, houve_chamada_llm
 from app.container import get_services
 from app.core.runtime_metrics import record_orchestrate_metrics
 
@@ -70,8 +70,6 @@ def orchestrate(
         status=gen.status if gen else None,
         fallback_used=bool(gen and gen.fallback_used),
         latency_ms=gen.latency_ms if gen else None,
-        uses_external_attempt=bool(
-            gen and gen.status in {"GERADO", "FALHA_PROVEDOR", "SAIDA_REJEITADA"}
-        ),
+        uses_external_attempt=houve_chamada_llm(gen),
     )
     return resposta

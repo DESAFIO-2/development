@@ -8,6 +8,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.application.agents import (
+    ERRO_VALIDACAO_RESPOSTA_DETERMINISTICA,
+    STATUS_COM_CHAMADA_LLM,
     AgentRequest,
     AgentResponse,
     CoberturaNormativaPayload,
@@ -520,8 +522,15 @@ def synthesize(
         return all(validar_saida(text, ids).aprovada for text in texts)
 
     if not _validar_resposta_completa(additional, gerado_por_llm=metadata.status == "GERADO"):
+        # Sem chamada ao gerador, a rejeição é do texto determinístico: código próprio
+        # para que as métricas não contem uma tentativa de LLM que não aconteceu.
+        houve_chamada_llm = metadata.status in STATUS_COM_CHAMADA_LLM
         metadata.status = "SAIDA_REJEITADA"
-        metadata.error_code = "VALIDACAO_RESPOSTA_FINAL"
+        metadata.error_code = (
+            "VALIDACAO_RESPOSTA_FINAL"
+            if houve_chamada_llm
+            else ERRO_VALIDACAO_RESPOSTA_DETERMINISTICA
+        )
         if strict:
             raise GenerationFailure(metadata)
         metadata.fallback_used = True
