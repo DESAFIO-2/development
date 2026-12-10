@@ -8,16 +8,15 @@
     "scheme": "remedia",
     "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "A RemedIA usa o microfone para ouvir suas dúvidas por voz.",
-        "NSCameraUsageDescription": "A câmera é usada para fotografar receitas e exames."
+        "NSMicrophoneUsageDescription": "A RemedIA usa o microfone para ouvir suas dúvidas por voz."
       }
     },
     "android": {
       "package": "com.desafio2.remedia",
       "adaptiveIcon": {
-        "backgroundColor": "#00254d",
+        "backgroundColor": "#ffffff",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -37,12 +36,20 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#00254d",
+          "backgroundColor": "#ffffff",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 160
         }
       ],
       "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "A câmera é usada para fotografar a receita e guardar a foto só neste aparelho.",
+          "photosPermission": "A galeria é usada para escolher a foto da receita e guardar só neste aparelho.",
+          "microphonePermission": false
+        }
+      ],
       [
         "expo-local-authentication",
         {

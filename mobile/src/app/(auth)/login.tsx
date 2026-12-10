@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Logo } from '@/components/layout/app-header';
+import { LogoCompleto } from '@/components/layout/app-header';
 import { Icon } from '@/components/ui/icon';
 import { Button, LinearGradient, Pill } from '@/components/ui/primitives';
 import { maskCpf, TextField } from '@/components/ui/text-field';
@@ -54,16 +54,11 @@ export default function Login() {
         contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}>
         {/* Topo: marca */}
         <View className="flex-row items-center justify-between">
-          <View className="flex-row items-center gap-2.5">
-            <Logo />
-            <View>
-              <Txt v="title-md" className="text-primary">
-                RemedIA
-              </Txt>
-              <Txt v="label-sm" w="medium" className="text-on-surface-variant">
-                Ministério da Saúde
-              </Txt>
-            </View>
+          <View className="gap-1">
+            <LogoCompleto height={44} />
+            <Txt v="label-sm" w="medium" className="text-on-surface-variant">
+              Ministério da Saúde
+            </Txt>
           </View>
           <Pill label="Seguro" tone="success" dot upper />
         </View>

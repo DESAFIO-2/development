@@ -32,6 +32,8 @@ export type Receita = {
   /** "DD/MM/AAAA". */
   validade: string;
   tipo: TipoReceita;
+  /** Nome do arquivo da foto na pasta privada do app (só neste aparelho; nunca é lida nem enviada). */
+  foto?: string;
 };
 
 export type Consulta = {

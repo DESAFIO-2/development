@@ -323,3 +323,104 @@ test('F05: termo LGPD versionado, acessível fora dos guards e sem promessas eng
   assert.ok(!/só neste celular|só no aparelho/i.test(cadastroSource + perfilSource));
   assert.ok(!/Alarme sonoro dos remédios|RemedIA responde por voz|Letras maiores/.test(cadastroSource + perfilSource));
 });
+
+// Leitura de receita em PDF: só sugere remédios; nunca esconde orientação de bloqueio.
+function leituraReceita() {
+  return load('utils/leitura-receita.ts', {});
+}
+
+function respostaLeitura(extra) {
+  return {
+    sucesso: true,
+    modalidades_recebidas: ['pdf'],
+    requer_confirmacao_usuario: false,
+    candidatos_extraidos: [],
+    relatorios_entrada: [],
+    resultado_agentes: null,
+    motivo_falha_ou_bloqueio: null,
+    mensagem_orientacao: null,
+    ...extra,
+  };
+}
+
+function candidato(extra) {
+  return {
+    texto_origem: 'Losartana Potássica 50 mg - Comprimido',
+    dcb_sugerido: 'LOSARTANA POTÁSSICA',
+    concentracao_sugerida: '50 mg',
+    forma_sugerida: 'comprimido',
+    origem_canal: 'pdf',
+    status_resolucao: 'EXATO_CATALOGO',
+    opcoes_autocomplete: [],
+    ...extra,
+  };
+}
+
+test('leitura de PDF marca só o que o catálogo reconheceu exatamente', () => {
+  const { interpretarLeitura } = leituraReceita();
+  const { aviso, opcoes } = interpretarLeitura(
+    respostaLeitura({
+      candidatos_extraidos: [
+        candidato({}),
+        candidato({}),
+        candidato({ dcb_sugerido: 'OMEPRAZOL', concentracao_sugerida: '20 mg', status_resolucao: 'SUGESTAO_ORTOGRAFICA', texto_origem: 'Omeprazou 20 mg' }),
+        candidato({ status_resolucao: 'AMBIGUO_REQUER_CONFIRMACAO', dcb_sugerido: 'FLUOXETINA', opcoes_autocomplete: ['Fluoxetina 20 mg cápsula', 'Fluoxetina 20 mg comprimido'] }),
+        candidato({ status_resolucao: 'NAO_IDENTIFICADO', dcb_sugerido: null, texto_origem: 'Remédio X 10 mg' }),
+        candidato({ origem_canal: 'voz', dcb_sugerido: 'DIPIRONA' }),
+      ],
+    })
+  );
+  assert.equal(aviso, null);
+  // JSON: o módulo roda em outro contexto `vm`, com outro protótipo de Array.
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(opcoes.map((o) => [o.rotulo, o.sugerida]))),
+    [
+      ['Losartana Potássica 50 mg', true],
+      ['Omeprazol 20 mg', false],
+      ['Fluoxetina 20 mg cápsula', false],
+      ['Fluoxetina 20 mg comprimido', false],
+      ['Remédio X 10 mg', false],
+    ]
+  );
+  assert.ok(opcoes.slice(1).every((o) => o.aviso));
+});
+
+test('orientação de bloqueio (SAMU 192) aparece mesmo com remédios na lista', () => {
+  const { interpretarLeitura } = leituraReceita();
+  const orientacao = 'Em caso de emergência, ligue agora para o SAMU 192.';
+  const { aviso, opcoes } = interpretarLeitura(
+    respostaLeitura({
+      candidatos_extraidos: [candidato({})],
+      motivo_falha_ou_bloqueio: 'BLOQUEADO',
+      resultado_agentes: { card: { resumo_acolhedor: orientacao } },
+    })
+  );
+  assert.equal(aviso, orientacao);
+  assert.equal(opcoes.length, 1);
+});
+
+test('PDF escaneado e erros de envio explicam o que fazer sem ecoar o arquivo', () => {
+  const { interpretarLeitura, mensagemErroEnvio } = leituraReceita();
+  const escaneado = interpretarLeitura(
+    respostaLeitura({ sucesso: false, motivo_falha_ou_bloqueio: 'PDF_SEM_TEXTO_DIGITAL', mensagem_orientacao: 'texto do servidor' })
+  );
+  assert.match(escaneado.aviso, /foto ou digitalização/);
+  assert.equal(escaneado.opcoes.length, 0);
+  assert.match(interpretarLeitura(respostaLeitura({ sucesso: false, motivo_falha_ou_bloqueio: 'PDF_OPENACTION_ACAO' })).aviso, /com segurança/);
+  assert.match(interpretarLeitura(respostaLeitura({})).aviso, /Não achamos nomes de remédio/);
+  assert.match(mensagemErroEnvio(413), /5 MB/);
+  assert.match(mensagemErroEnvio(429), /um minuto/);
+  assert.match(mensagemErroEnvio(null), /internet/);
+});
+
+test('pasta de fotos de receita não expõe o CPF e separa um CPF do outro', () => {
+  const { pastaFotosDoCpf } = load('services/sessao.ts', {
+    'react-native': { Platform: { OS: 'android' } },
+    'expo-secure-store': {},
+  });
+  const a = pastaFotosDoCpf('529.982.247-25');
+  assert.match(a, /^fotos-[0-9a-f]{16}$/);
+  assert.ok(!a.includes('52998224725') && !a.includes('529982'));
+  assert.equal(a, pastaFotosDoCpf('52998224725'));
+  assert.notEqual(a, pastaFotosDoCpf('11144477735'));
+});
