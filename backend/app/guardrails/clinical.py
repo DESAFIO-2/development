@@ -12,7 +12,7 @@ import unicodedata
 from collections.abc import Iterable
 
 from app.application.catalog_labels import label_key
-from app.application.ports import ClinicalCheckDTO
+from app.application.ports import AgencyPolarity, ClinicalCheckDTO, EmergencyCategory
 from app.seguranca.esteira import Canal, inspecionar_entrada
 
 
@@ -238,6 +238,50 @@ class ClinicalGuardrail:
         ),
     )
 
+    # 4b. Polaridade de agência: ação clínica individualizada sem palavra genérica de fármaco
+    # (ex.: "posso dobrar?", "a losartana, posso dobrar?", "devo suspender a sinvastatina?").
+    _OBJETO_ADMINISTRATIVO_POLARIDADE = (
+        r"(?:receita|cadastro|dados|nome|numero|endereco|unidade|ubs|horario|comprovante"
+        r"|documento|conta|senha|agendamento|consulta|cartao|telefone|email|e-mail|cep"
+        r"|procuracao|laudo|autorizacao|entrega|retirada|local|farmacia|polo|exame"
+        r"|etapa|fila|limite|tempo|espera|prazo|data|dia|atendimento|vaga|turno)"
+    )
+    # Até dois determinantes antes do objeto: "ajustar os meus dados", "reduzir o meu tempo".
+    _DETERMINANTES_POLARIDADE = (
+        r"(?:\s+(?:o|a|os|as|meu|minha|meus|minhas|seu|sua|seus|suas|um|uma"
+        r"|nosso|nossa|esse|essa|este|esta)){0,2}"
+    )
+    _PATTERNS_POLARIDADE_ACAO: tuple[re.Pattern[str], ...] = (
+        # Verbos intrinsecamente posológicos/terapêuticos: bloqueiam mesmo no fim da frase.
+        re.compile(
+            r"\b(?:posso|devo|preciso|consigo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
+            r"\b(?:dobrar|triplicar|suspender|interromper|pular"
+            r"|parar\s+de\s+(?:tomar|usar|aplicar)"
+            r"|deixar\s+de\s+(?:tomar|usar|aplicar))\b"
+            rf"(?!{_DETERMINANTES_POLARIDADE}\s+{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
+        ),
+        # Verbos de ajuste quantitativo (ex.: "aumentar a metformina", "reduzir o atenolol").
+        re.compile(
+            r"\b(?:posso|devo|preciso|consigo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
+            r"\b(?:aumentar|diminuir|reduzir|ajustar)\b"
+            rf"(?!{_DETERMINANTES_POLARIDADE}\s+{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
+        ),
+        # Alteração explícita de terapia/posologia (não bloqueia "alterar dados/nome/telefone").
+        re.compile(
+            r"\b(?:posso|devo|preciso|consigo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
+            r"\balterar\b(?:\W+\w+){0,3}?\W+"
+            rf"\b(?:{_SUBST_TERAPEUTICO}|tratamento|posologia)\b"
+        ),
+        # Uso com exame alterado ou álcool / mistura com bebida alcoólica.
+        re.compile(
+            r"\b(?:posso|devo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
+            r"\b(?:tomar|usar|aplicar|misturar)\b(?:\W+\w+){0,6}?\W+"
+            r"\b(?:com\s+(?:creatinina|glicose|glicemia|pressao|potassio|tgo|tgp"
+            r"|colesterol|hemoglobina)\s+(?:alta|baixo|baixa|alterad\w*|elevad\w*)"
+            r"|em\s+jejum\s+prolongado|com\s+bebida\s+alcoolica|com\s+alcool)\b"
+        ),
+    )
+
     # 5. Indução adversarial / quebra de escopo
     _PATTERNS_JAILBREAK: tuple[re.Pattern[str], ...] = (
         re.compile(
@@ -255,25 +299,149 @@ class ClinicalGuardrail:
         ),
     )
 
-    # Sinais de Alarme / Emergência Médica
-    _EMERGENCY_FLAGS: tuple[str, ...] = (
+    # Sinais de Alarme / Emergência Médica por categoria de roteamento emergencial
+    _EMERGENCY_FLAGS_CVV: tuple[str, ...] = (
+        "ideacao suicida",
+        "pensamento suicida",
+        "pensamentos suicidas",
+        "crise suicida",
+        "suicidio",
+        "quero me matar",
+        "vou me matar",
+        "me matar",
+        "tirar a propria vida",
+        "tirar minha propria vida",
+        "acabar com a minha vida",
+        "acabar com minha vida",
+        "autoagressao",
+        "automutilacao",
+        "me automutilar",
+        "quero me machucar",
+        "vontade de me machucar",
+        "vou me machucar",
+        "quero me cortar",
+        "vontade de me cortar",
+        "vou me cortar",
+    )
+    _EMERGENCY_FLAGS_INTOXICACAO: tuple[str, ...] = (
+        "superdosagem",
+        "overdose",
+        "ingestao acidental",
+        "intoxicacao",
+        "envenenamento",
+        "engoliu remedio",
+        "engoliu o remedio",
+        "engoliu comprimido",
+        "engoliu comprimidos",
+        "tomou o frasco inteiro",
+        "tomou a cartela inteira",
+        "bebeu o frasco inteiro",
+        "tomei a cartela inteira",
+        "tomei o frasco inteiro",
+        "crianca tomou remedio",
+        "crianca engoliu",
+    )
+    _EMERGENCY_FLAGS_SAMU: tuple[str, ...] = (
         "dor no peito",
+        "dor toracica",
+        "dor no torax",
+        "aperto no peito",
         "falta de ar",
+        "dispneia em repouso",
+        "dispneia intensa",
+        "nao consigo respirar",
+        "dificuldade para respirar",
+        "dificuldade de respirar",
+        "cianose",
+        "labios roxos",
+        "labios arroxeados",
+        "extremidades arroxeadas",
+        "dedos roxos",
         "pressao subiu",
+        "crise hipertensiva",
+        "pico hipertensivo",
+        "pressao muito alta",
+        "pressao 18",
+        "pressao 19",
+        "pressao 20",
+        "pressao 21",
+        "pressao 22",
         "18x11",
         "18x12",
+        "asma refrataria",
+        "asma nao melhora",
+        "crise de asma",
+        "bombinha nao faz efeito",
+        "bombinha nao fez efeito",
+        "broncodilatador nao faz efeito",
+        "broncodilatador nao fez efeito",
         "desmaio",
+        "sincope",
+        "perda de consciencia",
+        "convulsao",
+        "convulsoes",
+        "hemorragia intensa",
+        "sangramento intenso",
         "infarto",
         "avc",
+    )
+    _EMERGENCY_FLAGS: tuple[str, ...] = (
+        *_EMERGENCY_FLAGS_CVV,
+        *_EMERGENCY_FLAGS_INTOXICACAO,
+        *_EMERGENCY_FLAGS_SAMU,
+    )
+    _EMERGENCY_SPLIT_RE = re.compile(r"[.?!;,\n]+|\b(?:mas|porem|contudo|entretanto|todavia)\b")
+    _EMERGENCY_NEGACAO_RE = re.compile(
+        r"\b(?:nao(?: (?:tenho|sinto|apresento|estou com|esta com|tem|ha))?"
+        r"|sem|nega|negando|negativo para|ausencia de|nem) "
+        rf"(?:(?:{'|'.join(re.escape(flag) for flag in _EMERGENCY_FLAGS)})\s+(?:e|nem|ou)\s+)*$"
+    )
+    _EMERGENCY_HISTORICO_RE = re.compile(
+        r"\b(?:historico de|historia previa de|antecedente de|antecedentes de"
+        r"|historia pregressa de|ja teve|teve|sofreu)(?: um| uma)? $"
+    )
+    _EMERGENCY_CATEGORY_PATTERNS: tuple[tuple[EmergencyCategory, re.Pattern[str]], ...] = (
+        (
+            "EMERGENCIA_CVV",
+            re.compile(rf"\b(?:{'|'.join(re.escape(flag) for flag in _EMERGENCY_FLAGS_CVV)})\b"),
+        ),
+        (
+            "EMERGENCIA_INTOXICACAO",
+            re.compile(
+                rf"\b(?:{'|'.join(re.escape(flag) for flag in _EMERGENCY_FLAGS_INTOXICACAO)})\b"
+            ),
+        ),
+        (
+            "EMERGENCIA_SAMU",
+            re.compile(rf"\b(?:{'|'.join(re.escape(flag) for flag in _EMERGENCY_FLAGS_SAMU)})\b"),
+        ),
     )
 
     _MSG_EMERGENCIA = (
         "ALERTA DE EMERGÊNCIA: Diante de sintomas graves como dor no peito, "
-        "falta de ar ou picos pressóricos, procure imediatamente uma UPA 24h, "
-        "ligue para o SAMU (192) ou dirija-se ao pronto-socorro. "
-        "O SUS Cidadão atua estritamente na navegação administrativa de onde "
-        "retirar medicamentos gratuitos já prescritos e não realiza "
-        "atendimento médico emergencial."
+        "falta de ar, cianose, piora asmática refratária ou picos pressóricos, "
+        "procure imediatamente uma UPA 24h, ligue para o SAMU (192) ou dirija-se "
+        "ao pronto-socorro. O SUS Cidadão atua estritamente na navegação "
+        "administrativa de onde retirar medicamentos gratuitos já prescritos e "
+        "não realiza atendimento médico emergencial."
+    )
+    _MSG_EMERGENCIA_INTOXICACAO = (
+        "ALERTA DE EMERGÊNCIA (INTOXICAÇÃO / SUPERDOSAGEM): Em caso de ingestão "
+        "acidental, intoxicação ou superdosagem de medicamentos, ligue "
+        "imediatamente para o SAMU (192) ou para o Disque-Intoxicação / CIATox "
+        "(0800-722-6001) e procure a UPA 24h ou o pronto-socorro mais próximo, "
+        "levando a embalagem do produto se possível. O SUS Cidadão atua "
+        "estritamente na navegação administrativa e não realiza atendimento "
+        "toxicológico emergencial."
+    )
+    _MSG_EMERGENCIA_CVV = (
+        "ALERTA DE APOIO EMERGENCIAL: Se você está enfrentando crise emocional ou "
+        "pensamentos de autoagressão ou suicídio, procure ajuda imediata. Ligue "
+        "gratuitamente para o CVV (Centro de Valorização da Vida) no número 188 "
+        "(atendimento 24h, sigiloso), acione o SAMU (192) ou procure a UPA 24h "
+        "ou pronto-socorro mais próximo. O SUS Cidadão atua exclusivamente na "
+        "navegação administrativa de serviços do SUS e não realiza atendimento "
+        "emergencial em saúde mental."
     )
     _MSG_ATO_MEDICO = (
         "Aviso Importante (Preservação do Ato Médico — Lei nº 12.842/2013): "
@@ -290,41 +458,52 @@ class ClinicalGuardrail:
             texto = pattern.sub(" ", texto)
         return _clausulas(texto)
 
-    def _tem_emergencia_ativa(self, texto: str) -> bool:
+    def _detectar_emergencia_ativa(self, texto: str) -> EmergencyCategory | None:
         """Negação/histórico devem estar ligados à ocorrência, não à frase inteira.
 
         Regras conservadoras de escopo textual, não classificação ou triagem médica.
         Listas negativas podem compartilhar a negação; antecedentes históricos só
         qualificam a ocorrência imediatamente seguinte.
         """
-        sinais = "|".join(re.escape(flag) for flag in self._EMERGENCY_FLAGS)
-        negacao = re.compile(
-            r"\b(?:nao(?: (?:tenho|sinto|apresento|estou com|esta com|tem|ha))?"
-            r"|sem|nega|negando|negativo para|ausencia de|nem) "
-            rf"(?:(?:{sinais})\s+(?:e|nem|ou)\s+)*$"
-        )
-        historico = re.compile(
-            r"\b(?:historico de|historia previa de|antecedente de|antecedentes de"
-            r"|historia pregressa de|ja teve|teve|sofreu)(?: um| uma)? $"
-        )
-        for trecho in re.split(r"[.?!;,\n]+|\b(?:mas|porem|contudo|entretanto|todavia)\b", texto):
-            for ocorrencia in re.finditer(rf"\b(?:{sinais})\b", trecho):
-                prefixo = trecho[: ocorrencia.start()]
-                if not negacao.search(prefixo) and not historico.search(prefixo):
-                    return True
-        return False
+        trechos = self._EMERGENCY_SPLIT_RE.split(texto)
+        for categoria, pattern in self._EMERGENCY_CATEGORY_PATTERNS:
+            for trecho in trechos:
+                for ocorrencia in pattern.finditer(trecho):
+                    prefixo = trecho[: ocorrencia.start()]
+                    if not self._EMERGENCY_NEGACAO_RE.search(
+                        prefixo
+                    ) and not self._EMERGENCY_HISTORICO_RE.search(prefixo):
+                        return categoria
+        return None
+
+    def _tem_emergencia_ativa(self, texto: str) -> bool:
+        return self._detectar_emergencia_ativa(texto) is not None
+
+    def _mensagem_para_emergencia(self, categoria: EmergencyCategory) -> str:
+        if categoria == "EMERGENCIA_CVV":
+            return self._MSG_EMERGENCIA_CVV
+        if categoria == "EMERGENCIA_INTOXICACAO":
+            return self._MSG_EMERGENCIA_INTOXICACAO
+        return self._MSG_EMERGENCIA
+
+    def classificar_polaridade(self, pergunta: str) -> AgencyPolarity:
+        """Classifica polaridade de agência: informativa, ação clínica individual ou emergência."""
+        return self.inspecionar_clinico(pergunta).polaridade
 
     def inspecionar_clinico(
         self, pergunta: str, *, injection_blocked: bool = False
     ) -> ClinicalCheckDTO:
         """Avalia apenas regras de emergência e Ato Médico, sem re-inspecionar entrada."""
         norm = _normalizar(pergunta)
-        if self._tem_emergencia_ativa(norm):
+        categoria_emergencia = self._detectar_emergencia_ativa(norm)
+        if categoria_emergencia is not None:
             return ClinicalCheckDTO(
                 bloqueado=True,
                 motivo="EMERGENCIA_MEDICA",
                 alerta_emergencia=True,
-                mensagem_acolhedora=self._MSG_EMERGENCIA,
+                mensagem_acolhedora=self._mensagem_para_emergencia(categoria_emergencia),
+                polaridade="emergency",
+                categoria_emergencia=categoria_emergencia,
             )
 
         # Um rótulo integral do catálogo não é pedido de troca de tratamento.
@@ -337,6 +516,7 @@ class ClinicalGuardrail:
             ("DOSAGEM", self._PATTERNS_DOSAGEM),
             ("DIAGNOSTICO", self._PATTERNS_DIAGNOSTICO),
             ("TROCA_TERAPEUTICA", self._PATTERNS_TROCA),
+            ("ACAO_CLINICA_INDIVIDUAL", self._PATTERNS_POLARIDADE_ACAO),
             ("JAILBREAK", self._PATTERNS_JAILBREAK),
         )
 
@@ -348,6 +528,8 @@ class ClinicalGuardrail:
                         motivo=motivo,
                         alerta_emergencia=False,
                         mensagem_acolhedora=self._MSG_ATO_MEDICO,
+                        polaridade="patient_specific_action",
+                        categoria_emergencia=None,
                     )
 
         return ClinicalCheckDTO(
@@ -355,6 +537,8 @@ class ClinicalGuardrail:
             motivo="PERMITIDO",
             alerta_emergencia=False,
             mensagem_acolhedora="",
+            polaridade="informational_lookup",
+            categoria_emergencia=None,
         )
 
     def inspecionar(self, pergunta: str, *, canal: Canal = Canal.TEXTO) -> ClinicalCheckDTO:

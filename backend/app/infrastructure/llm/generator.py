@@ -141,6 +141,36 @@ PROMPTS[PROMPT_VERSION_AGENTS_V4] = (
     "prescrição ou laudo. Separe requisitos gerais, alternativas e condições de aplicação "
     "em frases curtas; não apresente alternativas como exigências cumulativas."
 )
+PROMPT_VERSION_QLLM_BLOCOS = "fase2-qllm-v1"
+PROMPTS[PROMPT_VERSION_QLLM_BLOCOS] = (
+    "Você atua em quarentena (Q-LLM) sem ferramentas e recebe exclusivamente blocos "
+    "estruturados validados pela Barreira Agregadora do SUS-DF. "
+    "Responda APENAS com um objeto JSON estrito (sem markdown, sem texto extra) no formato "
+    '{"direct_answer": str, "claims": [{"block_id": str, "statement": str, '
+    '"canonical_item": str|null, "resolution_status": str|null, "route_or_channel": str|null, '
+    '"unit_code": str|null, "network": "SUS_DF"|"PFPB"|null, "stock_status": str|null, '
+    '"timestamp_utc": str|null, "cited_chunk_ids": [str]}], "glossary_terms": [str]}. '
+    "Use apenas IDs, CNES, códigos de estabelecimento, timestamps e fatos presentes nos blocos. "
+    "Nunca infira falta de estoque em retrato parcial (NOT_IN_PARTIAL_SNAPSHOT_OWA) nem afirme "
+    "estoque em feed indisponível (STOCK_FEED_UNAVAILABLE). "
+    "Sob input_conflict=true ou RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO, nunca emita rota "
+    "fechada nem estoque específico. Nunca faça diagnóstico, prescrição ou posologia."
+)
+
+
+def normalizar_finish_reason(raw: Any) -> str | None:
+    """Normaliza o motivo de término de provedores LLM (`stop`, `length`, etc.)."""
+    if not isinstance(raw, str):
+        return None
+    limpo = raw.strip()
+    if not limpo:
+        return None
+    lower = limpo.lower()
+    if lower in {"stop", "end_turn", "stop_sequence"}:
+        return "stop"
+    if lower in {"length", "max_tokens"}:
+        return "length"
+    return lower
 
 
 def montar_prompt(
@@ -148,6 +178,8 @@ def montar_prompt(
     evidences: tuple[RetrievalHitDTO, ...],
     prompt_version: str = PROMPT_VERSION,
 ) -> str:
+    if prompt_version == PROMPT_VERSION_QLLM_BLOCOS:
+        return question
     pergunta = delimitar_nao_confiavel(PIIMasker().mascarar(question).texto_sanitizado, Canal.TEXTO)
 
     def cabecalho(h: RetrievalHitDTO) -> str:
@@ -209,16 +241,18 @@ class RESTGenerator(GeneratorPort):
         ) -> GenerationResultDTO:
             raw_rep = metadata.get("model")
             reported = raw_rep.strip() if isinstance(raw_rep, str) and raw_rep.strip() else None
+            finish_reason = normalizar_finish_reason(metadata.get("finish_reason"))
             return GenerationResultDTO(
                 text=text,
                 provider=self.provider,
                 model_name=self.model_name,
-                grounded=is_rag,
+                grounded=is_rag or self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS,
                 latency_ms=round((time.perf_counter() - inicio) * 1000, 2),
                 error_code=error,
                 execution_kind=kind,
                 provider_metadata=metadata or None,
                 reported_model=reported,
+                finish_reason=finish_reason,
             )
 
         if not self.skip_input_guardrail:
@@ -315,10 +349,11 @@ class GeminiRESTGeneratorAdapter(RESTGenerator):
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{urllib.parse.quote(self.model_name, safe='')}:generateContent"
         )
+        max_out = 1024 if self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS else 450
         payload = {
             "system_instruction": {"parts": [{"text": self.system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 450},
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": max_out},
         }
         return urllib.request.Request(
             url,
@@ -326,6 +361,30 @@ class GeminiRESTGeneratorAdapter(RESTGenerator):
             headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
             method="POST",
         )
+
+    def _processar_metadados_e_truncamento(self, body: Any, metadata: dict[str, Any]) -> str | None:
+        if not isinstance(body, dict):
+            return None
+        if isinstance(body.get("modelVersion"), str):
+            metadata["model"] = body["modelVersion"]
+        candidates = body.get("candidates")
+        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
+            raw_reason = candidates[0].get("finishReason")
+            norm_reason = normalizar_finish_reason(raw_reason)
+            if norm_reason is not None:
+                metadata["finish_reason"] = norm_reason
+            if norm_reason == "length":
+                content = candidates[0].get("content")
+                parts = content.get("parts") if isinstance(content, dict) else None
+                if isinstance(parts, list):
+                    texts = [
+                        p["text"]
+                        for p in parts
+                        if isinstance(p, dict) and isinstance(p.get("text"), str)
+                    ]
+                    return "\n".join(texts)
+                return ""
+        return None
 
     def _text(self, body: Any) -> str:
         parts = body["candidates"][0]["content"]["parts"]
@@ -408,13 +467,26 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
                 if key in body
             }
         )
-        if body.get("done_reason") == "length" or body.get("done") is False:
+        done_reason = body.get("done_reason")
+        norm_reason = normalizar_finish_reason(done_reason)
+        if norm_reason is None and body.get("done") is True:
+            norm_reason = "stop"
+        elif body.get("done") is False:
+            norm_reason = "length"
+        if norm_reason is not None:
+            metadata["finish_reason"] = norm_reason
+        if norm_reason == "length" or body.get("done") is False:
             return str(body.get("response", ""))
         return None
 
     def _request(self, prompt: str) -> urllib.request.Request:
         if urllib.parse.urlparse(self.base_url).scheme not in {"http", "https"}:
             raise ValueError("Esquema de URL inválido")
+        num_predict = (
+            1024
+            if self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS and self.num_predict == 450
+            else self.num_predict
+        )
         payload: dict[str, Any] = {
             "model": self.model_name,
             "system": self.system_prompt,
@@ -422,7 +494,7 @@ class OllamaRESTGeneratorAdapter(RESTGenerator):
             "stream": False,
             "options": {
                 "temperature": 0.0,
-                "num_predict": self.num_predict,
+                "num_predict": num_predict,
                 "num_ctx": self.num_ctx,
                 "seed": 42,
             },
@@ -486,9 +558,10 @@ class GroqRESTGeneratorAdapter(RESTGenerator):
         choices = body.get("choices")
         if isinstance(choices, list) and choices and isinstance(choices[0], dict):
             finish_reason = choices[0].get("finish_reason")
-            if isinstance(finish_reason, str):
-                metadata["finish_reason"] = finish_reason
-            if finish_reason == "length":
+            norm_reason = normalizar_finish_reason(finish_reason)
+            if norm_reason is not None:
+                metadata["finish_reason"] = norm_reason
+            if norm_reason == "length":
                 msg = choices[0].get("message")
                 content = msg.get("content") if isinstance(msg, dict) else ""
                 return content if isinstance(content, str) else ""
@@ -497,6 +570,11 @@ class GroqRESTGeneratorAdapter(RESTGenerator):
     def _request(self, prompt: str) -> urllib.request.Request:
         if not self.api_key:
             raise ValueError("Chave não configurada")
+        max_tokens = (
+            1024
+            if self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS and self.max_tokens == 450
+            else self.max_tokens
+        )
         payload = {
             "model": self.model_name,
             "messages": [
@@ -504,7 +582,7 @@ class GroqRESTGeneratorAdapter(RESTGenerator):
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.0,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens,
         }
         return urllib.request.Request(
             self.ENDPOINT_URL,

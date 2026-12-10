@@ -475,6 +475,22 @@ def test_groq_multimodal_e_agentes_com_optin_ativo_chamam_provedor(
                     }
                 ).encode("utf-8")
             )
+        req_payload = json.loads(req.data.decode("utf-8"))
+        assert "tools" not in req_payload
+        user_msg = req_payload["messages"][1]["content"]
+        blocos_json = json.loads(user_msg.split("\n", 1)[1])["blocos"]
+        claims = [
+            {
+                "block_id": b["block_id"],
+                "statement": f"Resumo validado para {b['block_type']}.",
+            }
+            for b in blocos_json
+        ]
+        qllm_json = {
+            "direct_answer": "A Farmácia de Alto Custo de Ceilândia atende na Praça do Cidadão.",
+            "claims": claims,
+            "glossary_terms": ["CEAF"],
+        }
         return _FakeHTTPResponse(
             json.dumps(
                 {
@@ -485,10 +501,7 @@ def test_groq_multimodal_e_agentes_com_optin_ativo_chamam_provedor(
                             "finish_reason": "stop",
                             "message": {
                                 "role": "assistant",
-                                "content": (
-                                    "A Farmácia de Alto Custo de Ceilândia atende na "
-                                    "Praça do Cidadão."
-                                ),
+                                "content": json.dumps(qllm_json, ensure_ascii=False),
                             },
                         }
                     ],

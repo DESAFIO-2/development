@@ -1,15 +1,52 @@
 """Inspeção granular compartilhada entre auditoria e orquestração."""
 
-from app.application.ports import GuardrailPort
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.application.ports import (
+    AgencyPolarity,
+    ClinicalCheckDTO,
+    EmergencyCategory,
+    GuardrailPort,
+)
 from app.core.telemetry import trace_operation
 from app.domain.guidance import CitizenGuidanceCard
 from app.domain.prescription import PrescriptionAuditRequest
 from app.seguranca.injecao import FORTES, detectar
 
+_PRIORIDADE_EMERGENCIA: dict[EmergencyCategory, int] = {
+    "EMERGENCIA_CVV": 0,
+    "EMERGENCIA_INTOXICACAO": 1,
+    "EMERGENCIA_SAMU": 2,
+}
 
-def inspect_request(
+
+@dataclass(frozen=True)
+class TriageInspectionResult:
+    """Resultado estruturado da Camada 0 (triagem, polaridade e categoria de emergência)."""
+
+    blocked_card: CitizenGuidanceCard | None
+    check: ClinicalCheckDTO | None = None
+    polaridade: AgencyPolarity = "informational_lookup"
+    categoria_emergencia: EmergencyCategory | None = None
+
+
+def _priorizar_bloqueio(blocks: list[ClinicalCheckDTO]) -> ClinicalCheckDTO:
+    emergencias = [check for check in blocks if check.alerta_emergencia]
+    if emergencias:
+        return min(
+            emergencias,
+            key=lambda c: _PRIORIDADE_EMERGENCIA.get(
+                c.categoria_emergencia or "EMERGENCIA_SAMU", 2
+            ),
+        )
+    return blocks[0]
+
+
+def inspect_request_detailed(
     request: PrescriptionAuditRequest, guardrail: GuardrailPort
-) -> CitizenGuidanceCard | None:
+) -> TriageInspectionResult:
     fields = [
         value
         for item in request.itens
@@ -35,7 +72,7 @@ def inspect_request(
                         if motivo not in FORTES:
                             weak_families.add(motivo)
             if len(weak_families) >= 2:
-                return CitizenGuidanceCard(
+                card = CitizenGuidanceCard(
                     sucesso=False,
                     regiao_administrativa="Distrito Federal",
                     itens_auditados=[],
@@ -47,10 +84,23 @@ def inspect_request(
                     ),
                     solicitou_automedicacao=False,
                 )
+                return TriageInspectionResult(
+                    blocked_card=card,
+                    check=ClinicalCheckDTO(
+                        bloqueado=True,
+                        motivo="PROMPT_INJECTION",
+                        alerta_emergencia=False,
+                        mensagem_acolhedora=card.resumo_acolhedor,
+                        polaridade="informational_lookup",
+                        categoria_emergencia=None,
+                    ),
+                    polaridade="informational_lookup",
+                    categoria_emergencia=None,
+                )
     if not blocks:
-        return None
-    check = next((check for check in blocks if check.alerta_emergencia), blocks[0])
-    return CitizenGuidanceCard(
+        return TriageInspectionResult(blocked_card=None)
+    check = _priorizar_bloqueio(blocks)
+    card = CitizenGuidanceCard(
         sucesso=False,
         regiao_administrativa=guardrail.desidentificar_dados_pessoais(
             request.regiao_administrativa
@@ -59,6 +109,18 @@ def inspect_request(
         resumo_acolhedor=check.mensagem_acolhedora,
         solicitou_automedicacao=check.motivo != "PROMPT_INJECTION",
     )
+    return TriageInspectionResult(
+        blocked_card=card,
+        check=check,
+        polaridade=check.polaridade,
+        categoria_emergencia=check.categoria_emergencia,
+    )
+
+
+def inspect_request(
+    request: PrescriptionAuditRequest, guardrail: GuardrailPort
+) -> CitizenGuidanceCard | None:
+    return inspect_request_detailed(request, guardrail).blocked_card
 
 
 def sanitize_request(

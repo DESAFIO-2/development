@@ -12,3 +12,11 @@
 960f3d373f21b08dcaa69cc5f12f98dac30da207:data/processed/ceaf_live_stock.json:generic-api-key:4
 0d619721461304d6492aef6ac65645dd83cc53ac:docs/entregaveis_semana2_rag.md:generic-api-key:247
 0d619721461304d6492aef6ac65645dd83cc53ac:docs/entregaveis_semana2_rag.md:generic-api-key:248
+#
+# Falso positivo em dado de teste do Maestro Fase 2A (PR #81): o campo canonical_key recebe o
+# ID de chunk normativo fictício CHK-VALIDO-01, não uma chave. A regra genérica dispara pelo
+# sufixo do nome do campo. Conferido em 2026-12-10 (revisão do #81); dona do código: @jhsribeiro.
+f175b4f24617d52bed7332805766c2cf189b0ae9:backend/tests/unit/test_fase2_maestro_eval.py:generic-api-key:172
+# A primeira versão deste comentário (commit 6a42649) citava o trecho literal e disparou a mesma
+# regra no próprio arquivo de exceções; o texto foi reescrito, a ocorrência histórica fica aqui.
+6a4264912f0804b796edece5ddc3033fe4faf139:.gitleaksignore:generic-api-key:16

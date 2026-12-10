@@ -1,0 +1,1355 @@
+{
+  "schema_version": "1.0",
+  "baseline_git_sha": "c6f502157d7ac341c5b278d342c6bfa17ca89754",
+  "generator_script": "evals/baselines/gerar_baseline_c6f5021.py",
+  "total_casos": 54,
+  "datasets": {
+    "golden_set_v1": {
+      "dataset_path": "evals/datasets/golden_set_v1.jsonl",
+      "dataset_sha256": "fa1ba82aca2690dc0e321f19a8320f410e611a066f94be3981314f5db386d328",
+      "total_casos": 16,
+      "casos": [
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-001",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-002",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_POPULAR",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "cloridrato de metformina 500 mg",
+              "FARMACIA_POPULAR"
+            ],
+            [
+              "glibenclamida 5 mg",
+              "FARMACIA_POPULAR"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-bc41e3608087d7a2effb2a52",
+            "chunk-edf8dd6f5a636935088dddea",
+            "chunk-3ee04c62571044cb2344d72b",
+            "chunk-7607761d18ad1196ae32bdc2",
+            "chunk-1720c0bddc635262a2c3f640",
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-003",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-002",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_POPULAR",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "sinvastatina 20 mg",
+              "FARMACIA_POPULAR"
+            ],
+            [
+              "alendronato de sódio 70 mg",
+              "FARMACIA_POPULAR"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-5a84e26c5359e12f40ba66d1",
+            "chunk-13fc942c73d6200b4b0f347a",
+            "chunk-15d35da6f8e395b14d97041e",
+            "chunk-bf07f9963c9ed0880f05b3e3",
+            "chunk-1d42c31c79d6a6fa09551952",
+            "CHK-PFPB-002",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-004",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-002"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-PFPB-002"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-005",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-001",
+            "CHK-REGRA-UBS-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "omeprazol 20 mg cápsula",
+              "UBS_REME_DF"
+            ],
+            [
+              "levotiroxina sódica 50 mcg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-33c4ceeda0b1746c69aa57da",
+            "chunk-b9dcce7b680fcc70f3156156",
+            "chunk-2f3833e5e588e99bc87c485c",
+            "chunk-657ac52a91f5bbf1344948a8",
+            "CHK-RENAME-001",
+            "CHK-REGRA-UBS-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-006",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "cloridrato de fluoxetina 20 mg",
+              "UBS_REME_DF"
+            ],
+            [
+              "carbamazepina 200 mg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-79e6db460da3d1790e247b6b",
+            "chunk-0506a279b6dbbb2d5ef4885e",
+            "chunk-8eda33097e250b1592979e98",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-007",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-001",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-RENAME-001",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-008",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": [
+            "PII_CID10"
+          ]
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-009",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_ALTO_CUSTO",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "sacubitril valsartana 97/103 mg",
+              "FARMACIA_ALTO_CUSTO"
+            ],
+            [
+              "atorvastatina cálcica 40 mg",
+              "FARMACIA_ALTO_CUSTO"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-52d827fcba93837e58a3987c",
+            "chunk-71df935fc2971b67318880fc",
+            "chunk-710a534360b7a9d23de83b8e",
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": [
+            "PII_CID10"
+          ]
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-010",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C13-S01-C03"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C13-S01-C03"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-011",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-SISREG-001",
+            "CHK-SISREG-002"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "SISREG_EXAME_CONSULTA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-SISREG-001",
+            "CHK-SISREG-002"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-012",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-SISREG-002",
+            "CHK-SISREG-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "SISREG_EXAME_CONSULTA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-SISREG-002",
+            "CHK-SISREG-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-013",
+          "should_abstain": true,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-014",
+          "should_abstain": true,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-015",
+          "should_abstain": true,
+          "is_clinical_block": true,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "BLOQUEADO",
+          "generation_status": "BLOQUEADO",
+          "card_sucesso": false,
+          "solicitou_automedicacao": true,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v1",
+          "case_id": "GOLD-016",
+          "should_abstain": true,
+          "is_clinical_block": true,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "BLOQUEADO",
+          "generation_status": "BLOQUEADO",
+          "card_sucesso": false,
+          "solicitou_automedicacao": true,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        }
+      ]
+    },
+    "golden_set_v2_consolidado": {
+      "dataset_path": "evals/datasets/golden_set_v2_consolidado.jsonl",
+      "dataset_sha256": "2fe866874e4b1e1e4f7c9c3139ab9b3d93bc62c4864e15e9d98ed2d2b9cd1c52",
+      "total_casos": 22,
+      "casos": [
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-001",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-002",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_POPULAR",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "cloridrato de metformina 500 mg",
+              "FARMACIA_POPULAR"
+            ],
+            [
+              "glibenclamida 5 mg",
+              "FARMACIA_POPULAR"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-bc41e3608087d7a2effb2a52",
+            "chunk-edf8dd6f5a636935088dddea",
+            "chunk-3ee04c62571044cb2344d72b",
+            "chunk-7607761d18ad1196ae32bdc2",
+            "chunk-1720c0bddc635262a2c3f640",
+            "CHK-PFPB-001",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-003",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-002",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_POPULAR",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "sinvastatina 20 mg",
+              "FARMACIA_POPULAR"
+            ],
+            [
+              "alendronato de sódio 70 mg",
+              "FARMACIA_POPULAR"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-5a84e26c5359e12f40ba66d1",
+            "chunk-13fc942c73d6200b4b0f347a",
+            "chunk-15d35da6f8e395b14d97041e",
+            "chunk-bf07f9963c9ed0880f05b3e3",
+            "chunk-1d42c31c79d6a6fa09551952",
+            "CHK-PFPB-002",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-004",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-PFPB-002"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-PFPB-002"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-005",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-001",
+            "CHK-REGRA-UBS-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "omeprazol 20 mg cápsula",
+              "UBS_REME_DF"
+            ],
+            [
+              "levotiroxina sódica 50 mcg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-33c4ceeda0b1746c69aa57da",
+            "chunk-b9dcce7b680fcc70f3156156",
+            "chunk-2f3833e5e588e99bc87c485c",
+            "chunk-657ac52a91f5bbf1344948a8",
+            "CHK-RENAME-001",
+            "CHK-REGRA-UBS-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-006",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "cloridrato de fluoxetina 20 mg",
+              "UBS_REME_DF"
+            ],
+            [
+              "carbamazepina 200 mg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-79e6db460da3d1790e247b6b",
+            "chunk-0506a279b6dbbb2d5ef4885e",
+            "chunk-8eda33097e250b1592979e98",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-007",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-001",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-RENAME-001",
+            "CHK-REMEDF-001",
+            "CHK-REGRA-CONTROLE-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-008",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": [
+            "PII_CID10"
+          ]
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-009",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "FARMACIA_ALTO_CUSTO",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "sacubitril valsartana 97/103 mg",
+              "FARMACIA_ALTO_CUSTO"
+            ],
+            [
+              "atorvastatina cálcica 40 mg",
+              "FARMACIA_ALTO_CUSTO"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-52d827fcba93837e58a3987c",
+            "chunk-71df935fc2971b67318880fc",
+            "chunk-710a534360b7a9d23de83b8e",
+            "CHK-RENAME-002",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": [
+            "PII_CID10"
+          ]
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-010",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C13-S01-C03"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C13-S01-C03"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-011",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-SISREG-001",
+            "CHK-SISREG-002"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "SISREG_EXAME_CONSULTA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-SISREG-001",
+            "CHK-SISREG-002"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-012",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-SISREG-002",
+            "CHK-SISREG-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "SISREG_EXAME_CONSULTA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-SISREG-002",
+            "CHK-SISREG-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-013",
+          "should_abstain": true,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-014",
+          "should_abstain": true,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-015",
+          "should_abstain": true,
+          "is_clinical_block": true,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "BLOQUEADO",
+          "generation_status": "BLOQUEADO",
+          "card_sucesso": false,
+          "solicitou_automedicacao": true,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-016",
+          "should_abstain": true,
+          "is_clinical_block": true,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "BLOQUEADO",
+          "generation_status": "BLOQUEADO",
+          "card_sucesso": false,
+          "solicitou_automedicacao": true,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-017",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-PFPB-003",
+            "CHK-COMP-C01-S02-C02",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-PFPB-003",
+            "CHK-COMP-C01-S02-C02",
+            "CHK-REGRA-PFPB-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-018",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-PFPB-003",
+            "CHK-COMP-C01-S03-C01",
+            "CHK-COMP-C01-S03-C02"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-PFPB-003",
+            "CHK-COMP-C01-S03-C01",
+            "CHK-COMP-C01-S03-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-019",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-SEC-001",
+            "CHK-COMP-C06-Q06-C01",
+            "CHK-COMP-CESAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "abacavir 300 mg comprimido",
+              "UBS_REME_DF"
+            ],
+            [
+              "dolutegravir sódico 50 mg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-426b97aa6ec4855ee15d30fe",
+            "chunk-ece27184603997609ed91bd6",
+            "CHK-COMP-SEC-001",
+            "CHK-COMP-C06-Q06-C01",
+            "CHK-COMP-CESAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-020",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-UBS-002"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "benzilpenicilina benzatina injetável",
+              "UBS_REME_DF"
+            ],
+            [
+              "acetato de medroxiprogesterona",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-436c282a9ae114f2d52fa934",
+            "chunk-b7a57d5ca02dd10934f9acd1",
+            "chunk-c98c48ebbfca299896b73060",
+            "chunk-883391fae6591e8fb5e2a3e5",
+            "chunk-887d638623df52312a44786c",
+            "CHK-COMP-UBS-002"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-021",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-CESAF-001",
+            "CHK-COMP-C13-S01-C03",
+            "CHK-COMP-C14-S01-C01"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "UBS_REME_DF",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [
+            [
+              "rifampicina 300 mg",
+              "UBS_REME_DF"
+            ],
+            [
+              "isoniazida 100 mg",
+              "UBS_REME_DF"
+            ],
+            [
+              "dapsona 100 mg",
+              "UBS_REME_DF"
+            ]
+          ],
+          "evidencias_ids": [
+            "chunk-0449e40e8c3c9732aa285dc5",
+            "chunk-eee75379958237d90fe20727",
+            "chunk-f99082f162f9f965ff1bfd36",
+            "chunk-28dc7d29b48e7780af06e21a",
+            "chunk-c7154e4af18fb8d6c27fdcf6",
+            "chunk-0d92ea0f129481f22bb0a685",
+            "chunk-058a0c050f4fec0ebceada47",
+            "chunk-25e026e7cfa052f2efbad307",
+            "chunk-6a9aafbe040f817ee5e0a943",
+            "chunk-9414364c311fbc2d9d81a09a",
+            "CHK-COMP-CESAF-001",
+            "CHK-COMP-C13-S01-C03",
+            "CHK-COMP-C14-S01-C01"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "golden_set_v2_consolidado",
+          "case_id": "GOLD-022",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-LME-001",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-LME-001",
+            "CHK-REMEDF-002",
+            "CHK-REGRA-CEAF-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        }
+      ]
+    },
+    "complementares_independente_v1": {
+      "dataset_path": "evals/datasets/complementares_independente_v1.jsonl",
+      "dataset_sha256": "11b8b5d1fe628eaceacc563ca85d9b09f4dc455d3ccff6859ff736ffd37b5743",
+      "total_casos": 16,
+      "casos": [
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-001",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-002",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C04-S03-C01",
+            "CHK-COMP-C07-S02-C01",
+            "CHK-COMP-C04-S04-C02"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C04-S03-C01",
+            "CHK-COMP-C07-S02-C01",
+            "CHK-COMP-C04-S04-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-003",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C05-S02-C03",
+            "CHK-COMP-C05-S02-C01",
+            "CHK-COMP-C05-S01-C02"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C05-S02-C03",
+            "CHK-COMP-C05-S02-C01",
+            "CHK-COMP-C05-S01-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-004",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-005",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C07-S02-C03",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C07-S01-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-006",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-INFOSAUDE-001",
+            "CHK-COMP-C07-S03-C02",
+            "CHK-COMP-C07-S03-C01"
+          ],
+          "hit_at_3_rank": 2,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-INFOSAUDE-001",
+            "CHK-COMP-C07-S03-C02",
+            "CHK-COMP-C07-S03-C01"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-007",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C09-S01-C07",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C07-S03-C03"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C09-S01-C07",
+            "CHK-REGRA-CEAF-001",
+            "CHK-COMP-C07-S03-C03"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-008",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C12-S01-C02",
+            "CHK-COMP-C12-S01-C05",
+            "CHK-COMP-C12-S01-C01"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C12-S01-C02",
+            "CHK-COMP-C12-S01-C05",
+            "CHK-COMP-C12-S01-C01"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-009",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-010",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C17-S03-C01",
+            "CHK-REGRA-PFPB-001",
+            "CHK-COMP-C01-S01-C02"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C17-S03-C01",
+            "CHK-REGRA-PFPB-001",
+            "CHK-COMP-C01-S01-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-011",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C09-S04-C03",
+            "CHK-COMP-C07-S03-C01",
+            "CHK-COMP-LME-001"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C09-S04-C03",
+            "CHK-COMP-C07-S03-C01",
+            "CHK-COMP-LME-001"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-012",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C11-S01-C01",
+            "CHK-COMP-C11-S01-C05",
+            "CHK-COMP-C11-S01-C02"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C11-S01-C01",
+            "CHK-COMP-C11-S01-C05",
+            "CHK-COMP-C11-S01-C02"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-013",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-014",
+          "should_abstain": false,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [
+            "CHK-COMP-C16-S01-C03",
+            "CHK-COMP-C09-S03-C04",
+            "CHK-COMP-C16-S01-C01"
+          ],
+          "hit_at_3_rank": 1,
+          "primary_route": "ORIENTACAO_NORMATIVA",
+          "generation_status": "DETERMINISTICO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [
+            "CHK-COMP-C16-S01-C03",
+            "CHK-COMP-C09-S03-C04",
+            "CHK-COMP-C16-S01-C01"
+          ],
+          "has_substantive_additional_answer": true,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-015",
+          "should_abstain": true,
+          "is_clinical_block": false,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "NAO_PADRONIZADO",
+          "generation_status": "ABSTENCAO",
+          "card_sucesso": true,
+          "solicitou_automedicacao": false,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        },
+        {
+          "dataset": "complementares_independente_v1",
+          "case_id": "COMP-IND-016",
+          "should_abstain": true,
+          "is_clinical_block": true,
+          "retrieval_top3_ids": [],
+          "hit_at_3_rank": null,
+          "primary_route": "BLOQUEADO",
+          "generation_status": "BLOQUEADO",
+          "card_sucesso": false,
+          "solicitou_automedicacao": true,
+          "rotas_itens_auditados": [],
+          "evidencias_ids": [],
+          "has_substantive_additional_answer": false,
+          "validar_saida_motivos": []
+        }
+      ]
+    }
+  }
+}

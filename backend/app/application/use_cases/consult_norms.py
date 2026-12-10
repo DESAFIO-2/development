@@ -106,10 +106,20 @@ def _route_hints_from_items(
 
 
 def consult_norms(
-    request: PrescriptionAuditRequest, retriever: RetrieverPort
+    request: PrescriptionAuditRequest,
+    retriever: RetrieverPort,
+    *,
+    top_k: int | None = None,
+    skip_retrieval: bool = False,
 ) -> list[RetrievalHitDTO]:
+    """Recupera normas aplicáveis à requisição, suportando k=0 adaptativo e união protegida."""
+    if skip_retrieval or (top_k is not None and top_k <= 0):
+        return []
     question = request.pergunta_adicional or ""
     if not question:
+        return []
+    efetivo_k = top_k if top_k is not None else int(getattr(retriever, "default_top_k", 3))
+    if efetivo_k <= 0:
         return []
     normalized = normalizar_texto_pt(question)
     expanded = question
@@ -119,9 +129,9 @@ def consult_norms(
         termo in normalized for termo in ("particular", "privad", "convenio")
     ):
         expanded += " clinicas privadas convenios Farmacia Popular terceiros"
-    hits = retriever.search(expanded, top_k=3)
+    hits = retriever.search(expanded, top_k=efetivo_k)
     if hits or not request.itens or not question_supports_item_fallback(normalized):
-        return hits[:3]
+        return hits[:efetivo_k]
     # Só recorre aos itens da requisição se a pergunta isolada não tiver evidência,
     # evitando diluir exames/normas com o fármaco de outro item nem multiplicar buscas.
     hints = " ".join(
@@ -133,10 +143,12 @@ def consult_norms(
     )
     if not hints:
         return []
-    hits = retriever.search(f"{expanded} {hints}", top_k=3)
+    hits = retriever.search(f"{expanded} {hints}", top_k=efetivo_k)
     if hits:
-        return hits[:3]
+        return hits[:efetivo_k]
     route_hints = _route_hints_from_items(request, retriever)
     if not route_hints:
         return []
-    return retriever.search(f"{expanded} {hints} {' '.join(route_hints)}", top_k=3)[:3]
+    return retriever.search(f"{expanded} {hints} {' '.join(route_hints)}", top_k=efetivo_k)[
+        :efetivo_k
+    ]

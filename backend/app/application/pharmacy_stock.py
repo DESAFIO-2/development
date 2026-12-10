@@ -6,6 +6,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from app.domain.stock_dates import StockStatusCode
+
 STALE_AFTER_HOURS = 48
 
 
@@ -91,6 +93,10 @@ class CeafStockResponseDTO(BaseModel):
     aviso_cobertura: str = AVISO_ESTOQUE_CEAF
     total: int
     items: list[CeafStockItemDTO] = Field(default_factory=list)
+    stock_status: StockStatusCode | None = None
+    age_hours: float | None = None
+    panel_updated_at_utc: str | None = None
+    suppressed: bool = False
 
 
 class PharmacyStockRepositoryPort(Protocol):
@@ -136,3 +142,7 @@ class UbsStockResponse(BaseModel):
     )
     total: int
     items: list[UbsStockRow] = Field(default_factory=list)
+    stock_status: StockStatusCode | None = None
+    age_hours: float | None = None
+    panel_updated_at_utc: str | None = None
+    suppressed: bool = False

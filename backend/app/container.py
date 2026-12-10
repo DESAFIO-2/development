@@ -25,7 +25,7 @@ from app.core.politica_llm import validar_politica_llm, validar_politica_stt
 from app.guardrails.adapter import LocalGuardrailAdapter
 from app.guardrails.clinical import ClinicalGuardrail
 from app.infrastructure.external.cep_client import HttpxCepProvider
-from app.infrastructure.llm.generator import PROMPT_VERSION_AGENTS, build_generator
+from app.infrastructure.llm.generator import PROMPT_VERSION_QLLM_BLOCOS, build_generator
 from app.infrastructure.multimodal import PyPDFDigitalExtractor, build_audio_transcriber
 from app.infrastructure.persistence.repositories.canonical_medication_repository import (
     LocalCanonicalMedicationRepository,
@@ -148,7 +148,7 @@ def build_services() -> ServiceContainer:
             settings.agents_provider,
             model_name=agents_model,
             timeout_seconds=settings.agents_timeout_seconds,
-            prompt_version=PROMPT_VERSION_AGENTS,
+            prompt_version=PROMPT_VERSION_QLLM_BLOCOS,
             skip_input_guardrail=True,
             # Teto diário só para o provedor pago; Ollama local não tem custo por chamada.
             cota_diaria=(
@@ -167,12 +167,20 @@ def build_services() -> ServiceContainer:
                 else None
             ),
         )
+    pharmacy_stock_repo = LocalPharmacyStockRepository()
+    pfpb_repo = LocalPfpbRepository()
+    ubs_stock_repo = LocalUbsStockRepository()
     agents = LangGraphOrchestrator(
         auditor=agents_auditor,
         guardrail=guardrail,
         retriever=hybrid_retriever,
         generator=generator,
         public_context=public_context,
+        pharmacy_stock_repo=pharmacy_stock_repo,
+        pfpb_repo=pfpb_repo,
+        ubs_stock_repo=ubs_stock_repo,
+        complementary_retriever=complementares,
+        tabular_matcher=tabular_matcher,
     )
     pdf_extractor = PyPDFDigitalExtractor()
     stt_model = settings.resolver_stt_model()
@@ -211,7 +219,6 @@ def build_services() -> ServiceContainer:
         pdf_extractor=pdf_extractor,
         audio_transcriber=audio_transcriber,
     )
-    pharmacy_stock_repo = LocalPharmacyStockRepository()
     return ServiceContainer(
         medication_repo=medication_repo,
         chunk_repo=chunk_repo,
@@ -226,8 +233,8 @@ def build_services() -> ServiceContainer:
         audio_transcriber=audio_transcriber,
         multimodal_use_case=multimodal_use_case,
         pharmacy_stock_repo=pharmacy_stock_repo,
-        pfpb_repo=LocalPfpbRepository(),
-        ubs_stock_repo=LocalUbsStockRepository(),
+        pfpb_repo=pfpb_repo,
+        ubs_stock_repo=ubs_stock_repo,
         complementary_retriever=complementares,
     )
 
@@ -250,6 +257,11 @@ def build_orchestrator(
         retriever=services.hybrid_retriever,
         generator=generator,
         public_context=services.public_context,
+        pharmacy_stock_repo=services.pharmacy_stock_repo,
+        pfpb_repo=services.pfpb_repo,
+        ubs_stock_repo=services.ubs_stock_repo,
+        complementary_retriever=services.complementary_retriever,
+        tabular_matcher=services.tabular_matcher,
     )
 
 

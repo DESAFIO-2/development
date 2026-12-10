@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.domain.guidance import CitizenGuidanceCard
 from app.domain.prescription import PrescriptionAuditRequest
+
+AgencyPolarity = Literal["informational_lookup", "patient_specific_action", "emergency"]
+EmergencyCategory = Literal["EMERGENCIA_SAMU", "EMERGENCIA_INTOXICACAO", "EMERGENCIA_CVV"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +21,8 @@ class ClinicalCheckDTO:
     motivo: str
     alerta_emergencia: bool
     mensagem_acolhedora: str
+    polaridade: AgencyPolarity = "informational_lookup"
+    categoria_emergencia: EmergencyCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,10 @@ class RetrievalHitDTO:
     text: str
     matched_dcb: str | None = None
     retriever_name: str = "hybrid_dcb_rrf"
+    valid_from: str | None = None
+    valid_to: str | None = None
+    recorded_at: str | None = None
+    superseded_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -164,6 +173,7 @@ class GenerationResultDTO:
     execution_kind: str = "llm"
     provider_metadata: dict[str, Any] | None = None
     reported_model: str | None = None
+    finish_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -278,6 +288,8 @@ def adaptador_usa_terceiro_externo(adaptador: object | None) -> bool:
 
 
 __all__ = [
+    "AgencyPolarity",
+    "EmergencyCategory",
     "ClinicalCheckDTO",
     "PIIMaskingDTO",
     "RetrievalHitDTO",

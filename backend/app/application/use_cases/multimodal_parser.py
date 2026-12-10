@@ -24,6 +24,7 @@ from app.application.ports import (
 )
 from app.domain.prescription import MedicationItemInput
 from app.guardrails.clinical import ClinicalGuardrail
+from app.retrieval.free_text_extractor import extrair_intencoes
 from app.retrieval.tabular_matcher import TabularDCBMatcher
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
@@ -972,7 +973,18 @@ def parsear_conteudo_multimodal(
         partes_pergunta.append(" ".join(pergunta_texto.split()))
     if audio_texto and audio_texto.strip():
         limpa_v = " ".join(audio_texto.split())
-        if limpa_v and limpa_v not in partes_pergunta:
+        # Quando o usuário arbitrou explicitamente os itens (confirmado_pelo_usuario + itens_json),
+        # não reinjetar ditado puro de medicamento do áudio que não formula uma pergunta nem
+        # expressa intenção administrativa (estoque, normas, PFPB, unidades).
+        eh_pergunta_audio = (
+            "?" in limpa_v
+            or bool(_PERGUNTA_VOZ_RE.match(limpa_v))
+            or bool(extrair_intencoes(limpa_v))
+        )
+        ditado_arbitrado = (
+            confirmado_pelo_usuario and bool(itens_explicitos) and not eh_pergunta_audio
+        )
+        if limpa_v and limpa_v not in partes_pergunta and not ditado_arbitrado:
             partes_pergunta.append(limpa_v)
 
     pergunta_final = " | ".join(partes_pergunta)[:500].strip() if partes_pergunta else None

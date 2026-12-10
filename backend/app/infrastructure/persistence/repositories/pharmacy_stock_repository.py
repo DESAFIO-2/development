@@ -21,7 +21,7 @@ from app.application.pharmacy_stock import (
     SnapshotIndisponivelError,
 )
 from app.core.config import settings
-from app.domain.stock_dates import parse_source_timestamp_utc
+from app.domain.stock_dates import classificar_estado_estoque_owa, parse_source_timestamp_utc
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
 logger = logging.getLogger("app.snapshots")
@@ -252,7 +252,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 campo_lista="items",
                 tipo="estoque CEAF",
                 validador_item=_validar_item_estoque,
-                metadados_texto=("synced_at_utc", "update_schedule"),
+                metadados_texto=("panel_updated_at_utc", "synced_at_utc", "update_schedule"),
             )
         return self._stock_raw
 
@@ -393,6 +393,11 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
         now_utc: datetime | None = None,
     ) -> CeafStockResponseDTO:
         raw = self._load_stock()
+        panel_updated_at_raw = (
+            str(raw["panel_updated_at_utc"])
+            if raw.get("panel_updated_at_utc") is not None
+            else None
+        )
         synced_at_utc = str(raw["synced_at_utc"]) if raw.get("synced_at_utc") is not None else None
         rows: list[dict[str, Any]] = list(raw.get("items", []))
         norm_q = _normalizar_termos_ceaf(q)
@@ -436,6 +441,24 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
         dates = [item.updated_at for item in matched if item.updated_at is not None]
         updated_at = min(dates) if matched and len(dates) == len(matched) else None
         stale = not matched or any(item.stale_warning for item in matched)
+
+        todos_zero = bool(matched) and all(
+            any(
+                marcador in normalizar_texto_pt(item.disp_estoque)
+                for marcador in ("sem estoque", "indisponivel", "zerado")
+            )
+            or normalizar_texto_pt(item.disp_estoque) == "0"
+            for item in matched
+        )
+        # Fase 1 OWA usa estritamente a data global real do painel (nunca synced_at_utc local).
+        owa = classificar_estado_estoque_owa(
+            panel_updated_at=panel_updated_at_raw,
+            item_updated_at=updated_at,
+            positive_only=False,
+            has_record=bool(matched),
+            is_explicit_zero=todos_zero,
+            now_utc=now_utc,
+        )
         return CeafStockResponseDTO(
             query=q,
             unidade=unidade or "Todas",
@@ -444,4 +467,8 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             stale_warning=stale,
             total=len(matched),
             items=matched[:limite],
+            stock_status=owa.stock_status,
+            age_hours=owa.age_hours,
+            panel_updated_at_utc=owa.panel_updated_at_utc,
+            suppressed=owa.suppressed,
         )
