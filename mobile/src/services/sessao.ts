@@ -90,6 +90,11 @@ function resumo(texto: string): string {
 }
 
 /** `espaco` separa cofres do mesmo CPF: "dados" (remédios etc.) e "perfil". */
+/** Nome da pasta de fotos de receita do CPF: resumo, nunca o número (vai parar em caminho de arquivo). */
+export function pastaFotosDoCpf(cpf: string): string {
+  return `fotos-${resumo(`remedia:fotos:${cpf.replace(/\D/g, '')}`)}`;
+}
+
 function chaveDados(cpf: string, espaco: Espaco): string {
   return `remedia.${espaco}.${resumo(`remedia:${cpf.replace(/\D/g, '')}`)}`;
 }

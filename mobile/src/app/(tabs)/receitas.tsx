@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Image } from 'expo-image';
+import { Alert, Modal, Pressable, View } from 'react-native';
 
 import { Screen } from '@/components/layout/screen';
 import { Icon } from '@/components/ui/icon';
@@ -22,7 +23,33 @@ const STATUS = {
 
 type ReceitaComStatus = Receita & { status: StatusReceita; diasRestantes: number; diasTotais: number };
 
-function ReceitaCard({ r, onRenovar, onRemover }: { r: ReceitaComStatus; onRenovar: () => void; onRemover: () => void }) {
+/** Foto da receita em tela cheia, para mostrar no balcão da farmácia. */
+function FotoEmTelaCheia({ uri, onFechar }: { uri: string | null; onFechar: () => void }) {
+  return (
+    <Modal visible={uri !== null} animationType="fade" onRequestClose={onFechar} statusBarTranslucent>
+      <View className="flex-1 bg-black">
+        {uri && (
+          <Image source={{ uri }} contentFit="contain" style={{ flex: 1 }} accessibilityLabel="Foto da receita" />
+        )}
+        <View className="absolute inset-x-0 bottom-0 p-4 pb-10">
+          <Button label="Fechar" icon="close" variant="white" onPress={onFechar} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function ReceitaCard({
+  r,
+  onRenovar,
+  onRemover,
+  onVerFoto,
+}: {
+  r: ReceitaComStatus;
+  onRenovar: () => void;
+  onRemover: () => void;
+  onVerFoto?: () => void;
+}) {
   const st = STATUS[r.status];
   const pct = Math.max(0, Math.min(1, r.diasRestantes / r.diasTotais));
   const vencida = r.status === 'vencida';
@@ -84,6 +111,10 @@ function ReceitaCard({ r, onRenovar, onRemover }: { r: ReceitaComStatus; onRenov
         </View>
       </View>
 
+      {onVerFoto && (
+        <Button label="Ver foto da receita" icon="image" variant="container" onPress={onVerFoto} />
+      )}
+
       <View className="flex-row gap-2">
         {r.status !== 'ativa' && (
           <Button label="Como renovar" icon="sync_saved_loc" className="flex-1" onPress={onRenovar} />
@@ -102,8 +133,9 @@ function ReceitaCard({ r, onRenovar, onRemover }: { r: ReceitaComStatus; onRenov
 }
 
 export default function Receitas() {
-  const { usuario, receitas: cadastradas, carregado, removerReceita, toast } = useApp();
+  const { usuario, receitas: cadastradas, carregado, removerReceita, uriFotoReceita, toast } = useApp();
   const [filtro, setFiltro] = useState<Filtro>('ativas');
+  const [fotoAberta, setFotoAberta] = useState<string | null>(null);
 
   const receitas: ReceitaComStatus[] = cadastradas
     .map((r) => ({ ...r, ...situacaoReceita(r) }))
@@ -194,7 +226,7 @@ export default function Receitas() {
             Adicionar receita
           </Txt>
           <Txt v="body-sm" className="text-on-surface-variant">
-            Copie os dados da receita e avisamos antes de vencer
+            Leia o PDF, tire uma foto ou copie os dados. Avisamos antes de vencer
           </Txt>
         </View>
         <Icon name="add_circle" size={22} />
@@ -220,19 +252,24 @@ export default function Receitas() {
       </View>
 
       <View className="gap-3.5">
-        {lista.map((r) => (
-          <ReceitaCard
-            key={r.id}
-            r={r}
-            onRenovar={() =>
-              toast(
-                `Leve a receita e um documento com foto na ${usuario?.ubs || 'sua UBS'} e peça a renovação.`,
-                'sync_saved_loc',
-              )
-            }
-            onRemover={() => confirmarRemocao(r)}
-          />
-        ))}
+        {lista.map((r) => {
+          // Nulo se a receita não tem foto ou o arquivo não existe mais no aparelho.
+          const uriFoto = r.foto ? uriFotoReceita(r.foto) : null;
+          return (
+            <ReceitaCard
+              key={r.id}
+              r={r}
+              onRenovar={() =>
+                toast(
+                  `Leve a receita e um documento com foto na ${usuario?.ubs || 'sua UBS'} e peça a renovação.`,
+                  'sync_saved_loc',
+                )
+              }
+              onRemover={() => confirmarRemocao(r)}
+              onVerFoto={uriFoto ? () => setFotoAberta(uriFoto) : undefined}
+            />
+          );
+        })}
         {carregado && cadastradas.length === 0 && (
           <Vazio
             icon="prescriptions"
@@ -282,6 +319,7 @@ export default function Receitas() {
         </Txt>
       </View>
 
+      <FotoEmTelaCheia uri={fotoAberta} onFechar={() => setFotoAberta(null)} />
     </Screen>
   );
 }

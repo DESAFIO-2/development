@@ -5,6 +5,7 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 
 import { Icon } from '@/components/ui/icon';
 import { Txt } from '@/components/ui/txt';
+import { apagarFoto, apagarFotosDoUsuario, guardarFoto, uriDaFoto } from '@/services/fotos-receita';
 import { cofre } from '@/services/sessao';
 import { type Resultado, useAutenticacao, type Usuario } from '@/state/auth';
 import {
@@ -58,6 +59,10 @@ type AppState = {
   adicionarRemedio: (r: Omit<Remedio, 'id'>) => void;
   removerRemedio: (id: string) => void;
   adicionarReceita: (r: Omit<Receita, 'id'>) => void;
+  /** Guarda a foto tirada na pasta do usuário logado e devolve o nome para `Receita.foto`. */
+  guardarFotoReceita: (uriTemporaria: string) => Promise<string>;
+  /** Endereço para exibir a foto de uma receita, ou nulo se ela não existe mais. */
+  uriFotoReceita: (nome: string) => string | null;
   removerReceita: (id: string) => void;
   adicionarConsulta: (c: Omit<Consulta, 'id'>) => void;
   removerConsulta: (id: string) => void;
@@ -171,7 +176,24 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         cancelarAdiamentoDose(id).catch(() => undefined);
       },
       adicionarReceita: (r) => alterar((d) => ({ ...d, receitas: [...d.receitas, { ...r, id: novoId('rec') }] })),
-      removerReceita: (id) => alterar((d) => ({ ...d, receitas: d.receitas.filter((x) => x.id !== id) })),
+      guardarFotoReceita: async (uriTemporaria) => {
+        if (!cpf) throw new Error('Sem usuário logado para guardar a foto.');
+        return guardarFoto(cpf, uriTemporaria);
+      },
+      uriFotoReceita: (nome) => (cpf ? uriDaFoto(cpf, nome) : null),
+      removerReceita: (id) => {
+        const foto = dados.receitas.find((x) => x.id === id)?.foto;
+        alterar((d) => ({ ...d, receitas: d.receitas.filter((x) => x.id !== id) }));
+        // Várias receitas lidas da mesma foto apontam para o mesmo arquivo: só apaga
+        // quando nenhuma outra receita usa mais a foto.
+        if (cpf && foto && !dados.receitas.some((x) => x.id !== id && x.foto === foto)) {
+          try {
+            apagarFoto(cpf, foto);
+          } catch (e) {
+            console.warn('[fotos] não foi possível apagar a foto.', e);
+          }
+        }
+      },
       adicionarConsulta: (c) => alterar((d) => ({ ...d, consultas: [...d.consultas, { ...c, id: novoId('con') }] })),
       removerConsulta: (id) => alterar((d) => ({ ...d, consultas: d.consultas.filter((x) => x.id !== id) })),
       registrarDose: (medId, nome) => {
@@ -206,6 +228,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       apagarMeusDados: async () => {
         if (!cpf) return;
         await cofre.apagar(cpf);
+        apagarFotosDoUsuario(cpf);
         await cancelarAlarmesDiarios();
         setEstado({ dono: cpf, dados: dadosVazios() });
         toast('Seus dados foram apagados deste aparelho.', 'delete');

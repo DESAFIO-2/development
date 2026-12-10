@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,15 +9,32 @@ import { useApp } from '@/state/app-state';
 import { avisosDoUsuario } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
 
+const SIMBOLO = require('@/assets/images/marca-simbolo.png');
+const LOGO_COMPLETO = require('@/assets/images/marca-logo.png');
+// Proporção do arquivo marca-logo.png (900 × 295).
+const PROPORCAO_LOGO = 900 / 295;
+
+/** Símbolo da RemedIA (pílulas e cruz) num quadrado branco. */
 export function Logo({ size = 40 }: { size?: number }) {
   return (
     <View
-      className="items-center justify-center rounded-xl bg-primary"
+      className="items-center justify-center rounded-xl bg-surface-container-lowest"
       style={[{ width: size, height: size }, { boxShadow: '0 4px 12px rgba(0, 37, 77, 0.2)' }]}>
-      <Txt v="headline-sm" className="text-primary-fixed" style={{ fontSize: size * 0.55 }}>
-        S
-      </Txt>
+      <Image source={SIMBOLO} contentFit="contain" style={{ width: size * 0.8, height: size * 0.8 }} accessible={false} />
     </View>
+  );
+}
+
+/** Logo completo "RemedIA" (nome com o símbolo no lugar do M). */
+export function LogoCompleto({ height = 48 }: { height?: number }) {
+  return (
+    <Image
+      source={LOGO_COMPLETO}
+      contentFit="contain"
+      style={{ height, width: height * PROPORCAO_LOGO }}
+      accessible
+      accessibilityLabel="RemedIA"
+    />
   );
 }
 
