@@ -73,6 +73,13 @@ Correções feitas na própria branch, mantendo o desenho fail-closed:
 - **Saída OWA:** negações de disponibilidade ("não está disponível no estoque", "não consta no
   estoque", "não tem mais") passam a violar `ESTAGIO4_VIOLACAO_OWA_RUPTURA`.
 
+- **Q-LLM no staging (2026-12-10):** com Groq real, as sínteses eram rejeitadas no Estágio 4 porque
+  a projeção mostrava IDs não citáveis: `source_ids` do catálogo (ex.: `F04`, citado como trecho) e o
+  `canonical_key` dos blocos de normas (só repete os chunk_ids, copiado para `canonical_item`). A
+  projeção para a Q-LLM agora omite esses dois; o validador trata como vazio um `canonical_item` que
+  seja chunk_id do próprio bloco de normas. Item desconhecido segue rejeitado
+  (`test_qllm_ids_citaveis.py`).
+
 Regressões em `backend/tests/integration/test_fase2_revisao_pr81.py`; portão Fase 2A aprovado
 (103/103 adversariais, mutações, `broken_response: 0`).
 

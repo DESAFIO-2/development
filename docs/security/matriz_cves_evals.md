@@ -7,7 +7,17 @@
 
 - `dnspython` atualizado de `2.9.1` para `2.9.2` (`CVE-2026-128089`).
 - A imagem Docker (`backend/Dockerfile`) instala exclusivamente `backend/uv.lock --no-dev` e **não** contém `ragas`, `diskcache`, `langchain`, `langchain-community`, `langchain-openai` nem `langchain-text-splitters`. O runtime contém apenas `langchain-core==1.8.2` (série `1.x`, exigida transitivamente pelo `langgraph`), fora da série vulnerável `0.3.x` isolada em `evals/uv.lock`.
-- O workflow [security.yml](../../.github/workflows/security.yml) audita `backend/uv.lock` sem nenhuma flag `--ignore-vuln`.
+- O workflow [security.yml](../../.github/workflows/security.yml) audita `backend/uv.lock` sem nenhuma flag `--ignore-vuln`, exceto a exceção temporária da § 1.1.
+
+### 1.1 Exceção temporária — `orjson` (2026-12-10)
+
+| Pacote | Versão | IDs | Fix publicado | Por que é exceção |
+| --- | --- | --- | --- | --- |
+| `orjson` (transitivo de `langgraph-sdk` e `langsmith`, via `langgraph`) | `3.13.0` | `PYSEC-2026-4403`, `PYSEC-2026-4404`, `PYSEC-2026-4405`, `PYSEC-2026-4406` | Nenhum (afeta todas as versões desde `2.0.10`; `3.13.0` é a última no PyPI) | Sem versão segura para escolher. O código da API não chama `orjson` diretamente (só é carregado por `langgraph`/`langsmith`); a entrada HTTP é lida por FastAPI/Pydantic. |
+
+- Vale para `backend/uv.lock` e `evals/uv.lock`; nenhum outro ID foi liberado.
+- **Remoção:** assim que o `orjson` publicar a versão corrigida, rodar `uv lock --upgrade-package orjson` em `backend/` e `evals/` e apagar as quatro linhas `--ignore-vuln PYSEC-2026-440x` do `security.yml`.
+- Aprovada pela Tayrine em 2026-12-10; avisar o Samuel (dono da política de segurança).
 
 ## 2. Ambiente Isolado de Avaliação (`evals/uv.lock`)
 
