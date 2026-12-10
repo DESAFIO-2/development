@@ -794,11 +794,25 @@ def validar_sintese_4_estagios(
     # Estágio 3 — Contrato Pydantic independente (`extra="forbid"`, tipos e comprimentos).
     try:
         payload = StructuredSynthesisPayload.model_validate(decodificado)
-    except ValidationError:
+    except ValidationError as exc:
+        # Diagnóstico sem conteúdo: só o caminho do campo e o tipo do erro (nunca o valor,
+        # que pode conter texto gerado). Permite corrigir o contrato a partir dos logs.
+        campos = sorted(
+            {
+                ".".join("*" if isinstance(p, int) else str(p) for p in erro["loc"])
+                + ":"
+                + erro["type"]
+                for erro in exc.errors(include_input=False, include_url=False)
+            }
+        )
+        logger.warning(
+            "estagio3_schema_pydantic",
+            extra={"campos_invalidos": campos[:12], "total_erros": exc.error_count()},
+        )
         return ResultadoValidacao4Estagios(
             aprovada=False,
             estagio_falha=3,
-            motivos=("ESTAGIO3_SCHEMA_PYDANTIC",),
+            motivos=("ESTAGIO3_SCHEMA_PYDANTIC", *campos[:5]),
         )
 
     # Estágio 4 — Pertinência a conjunto, consistência relacional, OWA e guardrails.

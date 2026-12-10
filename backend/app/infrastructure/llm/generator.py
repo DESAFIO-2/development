@@ -141,7 +141,9 @@ PROMPTS[PROMPT_VERSION_AGENTS_V4] = (
     "prescrição ou laudo. Separe requisitos gerais, alternativas e condições de aplicação "
     "em frases curtas; não apresente alternativas como exigências cumulativas."
 )
-PROMPT_VERSION_QLLM_BLOCOS = "fase2-qllm-v1"
+# v2 (2026-12-10): o prompt passa a declarar os valores fechados e os limites que o Estágio 3
+# exige; com Groq real, a v1 ("str|null" sem limites) gerava ESTAGIO3_SCHEMA_PYDANTIC.
+PROMPT_VERSION_QLLM_BLOCOS = "fase2-qllm-v2"
 PROMPTS[PROMPT_VERSION_QLLM_BLOCOS] = (
     "Você atua em quarentena (Q-LLM) sem ferramentas e recebe exclusivamente blocos "
     "estruturados validados pela Barreira Agregadora do SUS-DF. "
@@ -150,6 +152,14 @@ PROMPTS[PROMPT_VERSION_QLLM_BLOCOS] = (
     '"canonical_item": str|null, "resolution_status": str|null, "route_or_channel": str|null, '
     '"unit_code": str|null, "network": "SUS_DF"|"PFPB"|null, "stock_status": str|null, '
     '"timestamp_utc": str|null, "cited_chunk_ids": [str]}], "glossary_terms": [str]}. '
+    "Limites: direct_answer e cada statement com no máximo 500 caracteres; no máximo 25 claims; "
+    "no máximo 10 cited_chunk_ids por claim e 10 glossary_terms. Listas longas de documentos "
+    "viram vários claims curtos do mesmo block_id. "
+    "Valores fechados (ou null): resolution_status em RESOLVIDO_APRESENTACAO, "
+    "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO, AMBIGUO_DESAMBIGUACAO, NAO_RESOLVIDO; "
+    "stock_status em STOCK_FEED_UNAVAILABLE, POSITIVE_SNAPSHOT_FRESH, POSITIVE_SNAPSHOT_STALE, "
+    "EXPLICIT_ZERO_FRESH, NOT_IN_PARTIAL_SNAPSHOT_OWA; copie o valor do bloco, nunca invente. "
+    "Não inclua nenhuma chave além das listadas. "
     "Use apenas IDs, CNES, códigos de estabelecimento, timestamps e fatos presentes nos blocos. "
     "Nunca infira falta de estoque em retrato parcial (NOT_IN_PARTIAL_SNAPSHOT_OWA) nem afirme "
     "estoque em feed indisponível (STOCK_FEED_UNAVAILABLE). "

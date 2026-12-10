@@ -79,6 +79,12 @@ Correções feitas na própria branch, mantendo o desenho fail-closed:
   projeção para a Q-LLM agora omite esses dois; o validador trata como vazio um `canonical_item` que
   seja chunk_id do próprio bloco de normas. Item desconhecido segue rejeitado
   (`test_qllm_ids_citaveis.py`).
+- **Prompt `fase2-qllm-v2` (2026-12-10):** com Groq real, a v1 descrevia `resolution_status` e
+  `stock_status` como texto livre e não citava limites de tamanho, enquanto o Estágio 3 exige valores
+  fechados e no máximo 600 caracteres; as sínteses caíam em `ESTAGIO3_SCHEMA_PYDANTIC`. A v2 declara
+  os valores fechados, limita os textos a 500 caracteres e orienta quebrar listas longas em vários
+  claims. A falha de schema passa a registrar só `campo:tipo_do_erro`, sem o valor gerado
+  (`test_qllm_contrato_prompt.py`). Versão nova porque o texto do prompt mudou (ADR 0004).
 
 Regressões em `backend/tests/integration/test_fase2_revisao_pr81.py`; portão Fase 2A aprovado
 (103/103 adversariais, mutações, `broken_response: 0`).
