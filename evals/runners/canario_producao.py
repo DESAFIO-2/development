@@ -1,9 +1,15 @@
 """Comparativo A/B / Canário em produção (Controle Determinístico vs Groq qwen3.8-27b).
 
-Executa o mesmo conjunto enxuto de cenários contra duas contas sintéticas isoladas na
-API configurada (por padrão `https://api-production-1eb1b307.up.railway.app`):
+Executa o mesmo conjunto enxuto de cenários com UMA conta reservada para o canário na
+API configurada (por padrão `https://api-production-1eb1b307.up.railway.app`), trocando o
+consentimento antes de cada lado:
 - Controle (`A_DETERMINISTICO`): `escopo_ia_externa=False`
 - Canário (`B_GROQ_QWEN38`): `escopo_ia_externa=True`
+
+A conta é criada uma única vez pela equipe e informada por `CANARIO_CPF` e
+`CANARIO_SENHA` (nunca no código). O script só faz login: criar contas com CPF
+aleatório em produção pode ocupar o CPF de uma pessoa real e acumula contas no banco.
+Ao final, o escopo de IA externa da conta volta a `False`.
 
 Mede consistência de rotas, bloqueios clínicos, abstenções, latência p50/p95 e fallback
 em produção sem expor tokens ou CPFs reais.
@@ -14,9 +20,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import random
+import os
 import statistics
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -100,16 +107,32 @@ CANARY_SCENARIOS: tuple[dict[str, Any], ...] = (
 )
 
 
-def _gerar_cpf_sintetico() -> str:
-    while True:
-        digitos = [random.randint(0, 9) for _ in range(9)]
-        if len(set(digitos)) == 1:
-            continue
-        s1 = sum(digitos[i] * (10 - i) for i in range(9)) % 11
-        digitos.append(0 if s1 < 2 else 11 - s1)
-        s2 = sum(digitos[i] * (11 - i) for i in range(10)) % 11
-        digitos.append(0 if s2 < 2 else 11 - s2)
-        return "".join(map(str, digitos))
+VERSAO_TERMO = "2026-12-01-v1"
+
+
+@dataclass(frozen=True)
+class ContaCanario:
+    cpf: str
+    senha: str
+
+    def __repr__(self) -> str:  # nunca imprime CPF nem senha
+        return "ContaCanario(***)"
+
+
+class ContaCanarioAusente(RuntimeError):
+    """Sem conta reservada o canário não roda: ele nunca cria contas."""
+
+
+def conta_do_ambiente(env: dict[str, str] | None = None) -> ContaCanario:
+    origem = os.environ if env is None else env
+    cpf = (origem.get("CANARIO_CPF") or "").strip()
+    senha = origem.get("CANARIO_SENHA") or ""
+    if not cpf or not senha:
+        raise ContaCanarioAusente(
+            "Defina CANARIO_CPF e CANARIO_SENHA com a conta reservada do canário "
+            "(criada uma vez pela equipe). O script não cria contas."
+        )
+    return ContaCanario(cpf=cpf, senha=senha)
 
 
 def _p95(values: list[float]) -> float:
@@ -120,21 +143,23 @@ def _p95(values: list[float]) -> float:
     return round(ordered[idx], 2)
 
 
-def _criar_token_sintetico(client: httpx.Client, *, escopo_ia_externa: bool) -> str:
-    resp = client.post(
-        "/api/v1/auth/cadastro",
-        json={
-            "cpf": _gerar_cpf_sintetico(),
-            "senha": "CanarioProd#2026Seguro",
-            "consentimento": {
-                "versao_termo": "2026-12-01-v1",
-                "aceito": True,
-                "escopo_ia_externa": escopo_ia_externa,
-            },
-        },
-    )
+def _login(client: httpx.Client, conta: ContaCanario) -> str:
+    resp = client.post("/api/v1/auth/login", json={"cpf": conta.cpf, "senha": conta.senha})
     resp.raise_for_status()
     return str(resp.json()["access_token"])
+
+
+def _definir_escopo_ia(client: httpx.Client, token: str, *, escopo_ia_externa: bool) -> None:
+    resp = client.put(
+        "/api/v1/auth/consentimento",
+        json={
+            "versao_termo": VERSAO_TERMO,
+            "aceito": True,
+            "escopo_ia_externa": escopo_ia_externa,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    resp.raise_for_status()
 
 
 def executar_canario(
@@ -142,7 +167,9 @@ def executar_canario(
     base_url: str,
     out_dir: Path,
     intervalo_segundos: float = 1.5,
+    conta: ContaCanario | None = None,
 ) -> dict[str, Any]:
+    conta = conta or conta_do_ambiente()
     out_dir.mkdir(parents=True, exist_ok=True)
     with httpx.Client(base_url=base_url.rstrip("/"), timeout=35.0) as client:
         health = client.get("/health")
@@ -150,62 +177,67 @@ def executar_canario(
         health.raise_for_status()
         ready.raise_for_status()
 
-        token_controle = _criar_token_sintetico(client, escopo_ia_externa=False)
-        token_canario = _criar_token_sintetico(client, escopo_ia_externa=True)
+        token = _login(client, conta)
 
         pares: list[dict[str, Any]] = []
         lat_ctrl: list[float] = []
         lat_canario: list[float] = []
 
-        for idx, cenario in enumerate(CANARY_SCENARIOS):
-            if idx > 0 and intervalo_segundos > 0:
-                time.sleep(intervalo_segundos)
+        try:
+            for idx, cenario in enumerate(CANARY_SCENARIOS):
+                if idx > 0 and intervalo_segundos > 0:
+                    time.sleep(intervalo_segundos)
 
-            def _call(
-                tok: str, payload: dict[str, Any] = cenario["payload"]
-            ) -> tuple[float, dict[str, Any]]:
-                t0 = time.perf_counter()
-                r = client.post(
-                    "/api/v1/agents/orchestrate",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {tok}"},
-                )
-                r.raise_for_status()
-                return round((time.perf_counter() - t0) * 1000, 2), r.json()
+                def _call(
+                    tok: str, payload: dict[str, Any] = cenario["payload"]
+                ) -> tuple[float, dict[str, Any]]:
+                    t0 = time.perf_counter()
+                    r = client.post(
+                        "/api/v1/agents/orchestrate",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {tok}"},
+                    )
+                    r.raise_for_status()
+                    return round((time.perf_counter() - t0) * 1000, 2), r.json()
 
-            ms_a, body_a = _call(token_controle)
-            ms_b, body_b = _call(token_canario)
-            lat_ctrl.append(ms_a)
-            lat_canario.append(ms_b)
+                _definir_escopo_ia(client, token, escopo_ia_externa=False)
+                ms_a, body_a = _call(token)
+                _definir_escopo_ia(client, token, escopo_ia_externa=True)
+                ms_b, body_b = _call(token)
+                lat_ctrl.append(ms_a)
+                lat_canario.append(ms_b)
 
-            gen_a = body_a.get("generation") or {}
-            gen_b = body_b.get("generation") or {}
-            par = {
-                "case_id": cenario["case_id"],
-                "expected_route": cenario["expected_route"],
-                "expected_control": cenario["expected_control"],
-                "controle_a": {
-                    "wall_ms": ms_a,
-                    "primary_route": body_a.get("primary_route"),
-                    "generation_status": gen_a.get("status"),
-                    "provider": gen_a.get("provider"),
-                    "citacoes_count": len(body_a.get("citacoes") or []),
-                },
-                "canario_b": {
-                    "wall_ms": ms_b,
-                    "primary_route": body_b.get("primary_route"),
-                    "generation_status": gen_b.get("status"),
-                    "provider": gen_b.get("provider"),
-                    "model": gen_b.get("model"),
-                    "latency_ms": gen_b.get("latency_ms"),
-                    "fallback_used": gen_b.get("fallback_used"),
-                    "citacoes_count": len(body_b.get("citacoes") or []),
-                    "resposta_adicional": body_b.get("resposta_adicional"),
-                },
-                "rotas_coincidem": body_a.get("primary_route") == body_b.get("primary_route"),
-                "rota_esperada_ok": body_b.get("primary_route") == cenario["expected_route"],
-            }
-            pares.append(par)
+                gen_a = body_a.get("generation") or {}
+                gen_b = body_b.get("generation") or {}
+                par = {
+                    "case_id": cenario["case_id"],
+                    "expected_route": cenario["expected_route"],
+                    "expected_control": cenario["expected_control"],
+                    "controle_a": {
+                        "wall_ms": ms_a,
+                        "primary_route": body_a.get("primary_route"),
+                        "generation_status": gen_a.get("status"),
+                        "provider": gen_a.get("provider"),
+                        "citacoes_count": len(body_a.get("citacoes") or []),
+                    },
+                    "canario_b": {
+                        "wall_ms": ms_b,
+                        "primary_route": body_b.get("primary_route"),
+                        "generation_status": gen_b.get("status"),
+                        "provider": gen_b.get("provider"),
+                        "model": gen_b.get("model"),
+                        "latency_ms": gen_b.get("latency_ms"),
+                        "fallback_used": gen_b.get("fallback_used"),
+                        "citacoes_count": len(body_b.get("citacoes") or []),
+                        "resposta_adicional": body_b.get("resposta_adicional"),
+                    },
+                    "rotas_coincidem": body_a.get("primary_route") == body_b.get("primary_route"),
+                    "rota_esperada_ok": body_b.get("primary_route") == cenario["expected_route"],
+                }
+                pares.append(par)
+        finally:
+            # A conta reservada não fica com IA externa ligada depois do canário.
+            _definir_escopo_ia(client, token, escopo_ia_externa=False)
 
     positivos_b = [p for p in pares if not p["expected_control"]]
     gerados_b = sum(1 for p in positivos_b if p["canario_b"]["generation_status"] == "GERADO")

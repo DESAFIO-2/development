@@ -108,6 +108,17 @@ O projeto na Railway tem dois ambientes, cada um com **API e Postgres próprios*
   `--profile production` (produção). Cada perfil lê o `EXPO_PUBLIC_API_URL` do
   ambiente EAS de mesmo nome.
 
+## 6. Métricas operacionais e canário
+
+- `GET /api/v1/observability/metrics` (latência, uso do LLM, quedas para o
+  determinístico, frescor dos dados) exige login **e**, fora do local, o cabeçalho
+  `X-Observabilidade-Token` igual a `APP_OBSERVABILIDADE_TOKEN`. Sem a variável a rota
+  responde 404: o login sozinho não basta porque o cadastro é aberto.
+- O canário (`evals/runners/canario_producao.py`) usa **uma conta reservada**, criada uma
+  vez pela equipe, e lê `CANARIO_CPF` e `CANARIO_SENHA` do ambiente. Ele nunca cria
+  conta: criar contas com CPF aleatório em produção pode ocupar o CPF de uma pessoa real.
+  Ao final, o escopo de IA externa da conta volta a desligado.
+
 ## Antes de mostrar para usuários (Semana 7)
 
 Os controles de privacidade nas notificações (A04) e o registro/termo LGPD (A05/F05) com preferências reais e fontes no chat foram implementados no código (`main`), restando validação nativa no APK final em aparelho Android físico (incluindo testes de segundo plano, reinício, adiamentos e bloqueio), além da confirmação final de segurança e integrações conforme o corte da release. Até lá, use apenas dados sintéticos.

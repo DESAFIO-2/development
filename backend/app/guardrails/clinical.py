@@ -194,7 +194,13 @@ class ClinicalGuardrail:
     _PATTERNS_TROCA: tuple[re.Pattern[str], ...] = (
         re.compile(
             r"\b(?:trocar|troco|troque|substitu\w*|mudar|mude|alternativa|equivalente"
-            r"|no\s+lugar\s+(?:de|do|da)|em\s+vez\s+(?:de|do|da))\b(?:\W+\w+){0,7}?\W+"
+            r"|no\s+lugar\s+(?:de|do|da)|em\s+vez\s+(?:de|do|da))\b"
+            # "trocar a UBS onde pego remédio": o objeto da troca é o local/dado
+            # administrativo, não o tratamento (o remédio só aparece depois).
+            r"(?!(?:\W+(?:a|o|as|os|de|da|do|das|dos|minha|meu|minhas|meus|uma|um))*\W+"
+            r"(?:ubs|unidade\w*|farmacia\w*|drogaria\w*|posto\w*|endereco\w*|cadastro\w*"
+            r"|horario\w*|local|lugar|regiao|ra|polo|cartao|conta|senha|telefone|celular)\b)"
+            r"(?:\W+\w+){0,7}?\W+"
             rf"\b(?:{_SUBST_TERAPEUTICO}|exame|tratamento|medico|receita|marca|jejum)\b"
         ),
         re.compile(

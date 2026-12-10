@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     gemini_model: str = _DEFAULT_GEMINI_AGENTS_MODEL
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "qwen/qwen3.8-27b"
+    # Token da equipe para GET /api/v1/observability/metrics fora do local.
+    # Vazio = rota fechada (404) em staging/produção; o login sozinho não basta,
+    # porque o cadastro é aberto a qualquer cidadão.
+    observabilidade_token: SecretStr = SecretStr("")
 
     # Ativação explícita, independente dos experimentos da Semana 3.
     # Padrão offline/determinístico; local validado com Ollama `qwen3.5:4b`.

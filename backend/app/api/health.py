@@ -1,6 +1,8 @@
+import hmac
 import threading
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from psycopg import InterfaceError, OperationalError
 from psycopg_pool import PoolClosed, PoolTimeout, TooManyRequests
 from pydantic import BaseModel
@@ -106,8 +108,20 @@ def ready() -> ReadinessResponse:
     responses=ROTA_PROTEGIDA,
     dependencies=ROTA_COM_LOGIN,
 )
-def observability_metrics() -> RuntimeMetricsResponse:
-    """Métricas agregadas de latência, fallback, drift de estoque e alertas (zero PII)."""
+def observability_metrics(
+    x_observabilidade_token: Annotated[str | None, Header()] = None,
+) -> RuntimeMetricsResponse:
+    """Métricas agregadas de latência, fallback, drift de estoque e alertas (zero PII).
+
+    Fora do local exige, além do login, o cabeçalho `X-Observabilidade-Token` igual a
+    `APP_OBSERVABILIDADE_TOKEN`. Sem o token configurado a rota fica fechada. Responde
+    404 (e não 403) para não anunciar a rota a quem não é da equipe.
+    """
+    if not settings.ambiente_local:
+        esperado = settings.observabilidade_token.get_secret_value()
+        recebido = x_observabilidade_token or ""
+        if not esperado or not hmac.compare_digest(recebido.encode(), esperado.encode()):
+            raise HTTPException(status_code=404, detail="Not Found")
     ceaf_stale: bool | None = None
     ubs_stale: bool | None = None
     try:
