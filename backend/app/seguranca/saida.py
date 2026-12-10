@@ -180,6 +180,11 @@ _OWA_DISPONIVEL_AGORA_RE = re.compile(
     r"|(?:ha|tem|com)\s+saldo\b|estoque\s+(?:positivo\s+)?na\s+(?:ubs|unidade|farmacia)"
     r"|estoque\s+em\s+tempo\s+real|disponibilidade\s+garantida|estoque\s+garantido)\b"
 )
+_CODIGO_INTERNO_TEXTO_RE = re.compile(
+    r"\b(?:RESOLVIDO_[A-Z_]+|AMBIGUO_DESAMBIGUACAO|NAO_RESOLVIDO|STOCK_FEED_UNAVAILABLE"
+    r"|POSITIVE_SNAPSHOT_[A-Z]+|EXPLICIT_ZERO_FRESH|NOT_IN_PARTIAL_SNAPSHOT_OWA"
+    r"|SUSPENSO_POR_CONFLITO|AGUARDANDO_CONFIRMACAO|BLK-[0-9A-Z-]+)\b"
+)
 _CNES_TEXTO_RE = re.compile(r"\bcnes\s*[:#-]?\s*(\d{7})\b", re.IGNORECASE)
 _PFPB_ID_TEXTO_RE = re.compile(r"\b(pfpb-[a-z0-9-]+)\b", re.IGNORECASE)
 _UBS_NUM_TEXTO_RE = re.compile(r"\bubs\s+\d+\b", re.IGNORECASE)
@@ -468,6 +473,10 @@ def _validar_estagio_4_relacional(
 
     blocos_cobertos_por_claims: set[str] = set()
     for claim in payload.claims:
+        # Código interno no texto ao cidadão ("RESOLVIDO_PRINCIPIO_ATIVO...", "BLK-2-NORMAS")
+        # é defeito de linguagem: rejeita e cai no texto determinístico.
+        if _CODIGO_INTERNO_TEXTO_RE.search(claim.statement):
+            motivos.append("ESTAGIO4_CODIGO_INTERNO_NO_TEXTO")
         bloco_alvo = blocos_por_id.get(claim.block_id)
         if bloco_alvo is None:
             motivos.append(f"ESTAGIO4_BLOCK_ID_INVALIDO:{claim.block_id}")
@@ -523,10 +532,18 @@ def _validar_estagio_4_relacional(
         cov_item: CoberturaItemDTO | None = None
         # Em bloco de normas, um chunk_id DO PRÓPRIO BLOCO no campo de item não afirma nada
         # sobre um medicamento: trata como item vazio em vez de derrubar a síntese inteira.
-        item_e_chunk_do_bloco = (
-            claim.canonical_item is not None
-            and isinstance(bloco_alvo.payload, NormasDocumentacaoPayload)
-            and claim.canonical_item in bloco_alvo.payload.chunk_ids
+        item_e_chunk_do_bloco = claim.canonical_item is not None and (
+            (
+                isinstance(bloco_alvo.payload, NormasDocumentacaoPayload)
+                and claim.canonical_item in bloco_alvo.payload.chunk_ids
+            )
+            # Em territoriais/PFPB a chave do bloco é a RA, não um remédio.
+            or (
+                isinstance(
+                    bloco_alvo.payload, (UnidadesTerritoriaisPayload, RedeCredenciadaPfpbPayload)
+                )
+                and _norm_chave(claim.canonical_item) == _norm_chave(bloco_alvo.canonical_key or "")
+            )
         )
         if claim.canonical_item is not None and not item_e_chunk_do_bloco:
             chave_item = _norm_chave(claim.canonical_item)

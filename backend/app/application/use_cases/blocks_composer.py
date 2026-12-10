@@ -1047,6 +1047,9 @@ def _sanitizar_valor_qllm(valor: Any, *, textos_catalogo: Sequence[str] = ()) ->
     return _limpar(valor)
 
 
+_BLOCOS_COM_ITEM = frozenset({"COBERTURA_NORMATIVA", "ESTOQUE_TEMPORAL"})
+
+
 def _sem_ids_de_fonte(valor: Any) -> Any:
     if isinstance(valor, dict):
         return {k: _sem_ids_de_fonte(v) for k, v in valor.items() if k != "source_ids"}
@@ -1060,12 +1063,15 @@ def _projetar_bloco_para_qllm(bloco: GuidanceBlockDTO) -> dict[str, Any]:
 
     - `source_ids` (código interno da fonte do catálogo, ex.: "F04") não é trecho citável;
       exposto, o modelo o punha em `cited_chunk_ids` e o Estágio 4 rejeitava a resposta.
-    - Em NORMAS_E_DOCUMENTACAO o `canonical_key` só repete os chunk_ids do bloco; exposto,
+    - Fora de cobertura/estoque o `canonical_key` não é remédio (chunk_ids ou RA); exposto,
       o modelo o copiava para `canonical_item` (ITEM_FORA_DO_CONJUNTO).
     Os blocos completos seguem intactos para o validador e o compositor.
     """
     projecao: dict[str, Any] = _sem_ids_de_fonte(bloco.model_dump(mode="json"))
-    if bloco.block_type == "NORMAS_E_DOCUMENTACAO":
+    # canonical_key só identifica remédio em cobertura e estoque. Nos demais blocos ele guarda
+    # chunk_ids (normas) ou o nome da RA (territoriais/PFPB) e o modelo o copiava para
+    # canonical_item (ex.: "Gama"), derrubando a síntese no Estágio 4.
+    if bloco.block_type not in _BLOCOS_COM_ITEM:
         projecao["canonical_key"] = None
     return projecao
 
