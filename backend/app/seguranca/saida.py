@@ -521,7 +521,14 @@ def _validar_estagio_4_relacional(
 
         # 2. Consistência relacional de cobertura: (canonical_item, resolution_status, route)
         cov_item: CoberturaItemDTO | None = None
-        if claim.canonical_item is not None:
+        # Em bloco de normas, um chunk_id DO PRÓPRIO BLOCO no campo de item não afirma nada
+        # sobre um medicamento: trata como item vazio em vez de derrubar a síntese inteira.
+        item_e_chunk_do_bloco = (
+            claim.canonical_item is not None
+            and isinstance(bloco_alvo.payload, NormasDocumentacaoPayload)
+            and claim.canonical_item in bloco_alvo.payload.chunk_ids
+        )
+        if claim.canonical_item is not None and not item_e_chunk_do_bloco:
             chave_item = _norm_chave(claim.canonical_item)
             cov_item = _resolver_cov_item(chave_item)
             em_estoque = chave_item in estoque_por_chave

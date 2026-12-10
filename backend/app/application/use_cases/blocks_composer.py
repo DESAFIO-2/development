@@ -1047,6 +1047,29 @@ def _sanitizar_valor_qllm(valor: Any, *, textos_catalogo: Sequence[str] = ()) ->
     return _limpar(valor)
 
 
+def _sem_ids_de_fonte(valor: Any) -> Any:
+    if isinstance(valor, dict):
+        return {k: _sem_ids_de_fonte(v) for k, v in valor.items() if k != "source_ids"}
+    if isinstance(valor, list):
+        return [_sem_ids_de_fonte(v) for v in valor]
+    return valor
+
+
+def _projetar_bloco_para_qllm(bloco: GuidanceBlockDTO) -> dict[str, Any]:
+    """O que a Q-LLM vê de um bloco: só o que ela pode citar ou afirmar.
+
+    - `source_ids` (código interno da fonte do catálogo, ex.: "F04") não é trecho citável;
+      exposto, o modelo o punha em `cited_chunk_ids` e o Estágio 4 rejeitava a resposta.
+    - Em NORMAS_E_DOCUMENTACAO o `canonical_key` só repete os chunk_ids do bloco; exposto,
+      o modelo o copiava para `canonical_item` (ITEM_FORA_DO_CONJUNTO).
+    Os blocos completos seguem intactos para o validador e o compositor.
+    """
+    projecao: dict[str, Any] = _sem_ids_de_fonte(bloco.model_dump(mode="json"))
+    if bloco.block_type == "NORMAS_E_DOCUMENTACAO":
+        projecao["canonical_key"] = None
+    return projecao
+
+
 def serializar_blocos_para_qllm(
     *,
     blocos: Sequence[GuidanceBlockDTO],
@@ -1059,7 +1082,7 @@ def serializar_blocos_para_qllm(
         {
             "input_conflict": input_conflict,
             "resolved_ra": resolved_ra,
-            "blocos": [b.model_dump(mode="json") for b in blocos],
+            "blocos": [_projetar_bloco_para_qllm(b) for b in blocos],
         },
         textos_catalogo=textos_catalogo,
     )
