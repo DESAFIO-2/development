@@ -11,6 +11,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from app.core.config import settings
 from app.core.logs import request_id_var
+from app.core.runtime_metrics import record_http_request
 
 logger = logging.getLogger("app.http")
 
@@ -120,6 +121,7 @@ async def registrar_requisicao(
                 "duracao_ms": round((time.perf_counter() - inicio) * 1000, 2),
             },
         )
+        record_http_request(response.status_code)
         return response
     finally:
         request_id_var.reset(token)

@@ -24,6 +24,7 @@ from app.api.schemas.erro import (
 from app.api.schemas.prescription_request import DataISO, MedicationItemDTO
 from app.application.multimodal import MultimodalRequest, MultimodalResponse
 from app.container import get_services
+from app.core.runtime_metrics import record_multimodal_metrics, record_orchestrate_metrics
 from app.domain.prescription import MedicationItemInput
 from app.seguranca.arquivos import MAX_BYTES_AUDIO, MAX_BYTES_PDF
 
@@ -280,11 +281,31 @@ async def orchestrate_multimodal(
             ) from exc
 
         services = get_services()
-        return await run_in_threadpool(
+        resposta = await run_in_threadpool(
             services.multimodal_use_case.executar,
             req,
             autorizar_ia_externa=autorizado,
         )
+        stt_ms = next(
+            (
+                rep.latencia_ms
+                for rep in resposta.relatorios_entrada
+                if rep.canal == "voz" and rep.aceito and rep.latencia_ms > 0
+            ),
+            None,
+        )
+        record_multimodal_metrics(stt_latency_ms=stt_ms)
+        if resposta.resultado_agentes is not None:
+            gen = resposta.resultado_agentes.generation
+            record_orchestrate_metrics(
+                status=gen.status if gen else None,
+                fallback_used=bool(gen and gen.fallback_used),
+                latency_ms=gen.latency_ms if gen else None,
+                uses_external_attempt=bool(
+                    gen and gen.status in {"GERADO", "FALHA_PROVEDOR", "SAIDA_REJEITADA"}
+                ),
+            )
+        return resposta
     finally:
         pdf_bytes = None
         audio_bytes = None

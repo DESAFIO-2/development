@@ -18,6 +18,7 @@ from app.api.schemas.prescription_request import (
 )
 from app.application.agents import AgentRequest, AgentResponse
 from app.container import get_services
+from app.core.runtime_metrics import record_orchestrate_metrics
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
 
@@ -60,7 +61,17 @@ def orchestrate(
     usuario_id: Annotated[UUID | None, Depends(exigir_usuario)],
 ) -> AgentResponse:
     autorizado = consentimento_ia_externa_ativo(usuario_id)
-    return get_services().agents.executar(
+    resposta = get_services().agents.executar(
         AgentRequest.model_validate(payload.model_dump()),
         autorizar_ia_externa=autorizado,
     )
+    gen = resposta.generation
+    record_orchestrate_metrics(
+        status=gen.status if gen else None,
+        fallback_used=bool(gen and gen.fallback_used),
+        latency_ms=gen.latency_ms if gen else None,
+        uses_external_attempt=bool(
+            gen and gen.status in {"GERADO", "FALHA_PROVEDOR", "SAIDA_REJEITADA"}
+        ),
+    )
+    return resposta
