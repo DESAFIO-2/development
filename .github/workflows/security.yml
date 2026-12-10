@@ -38,7 +38,8 @@ jobs:
             # No PR, só os commits novos: não culpa o PR por algo antigo.
             ./gitleaks git . --redact --log-opts="${BASE}..${HEAD}"
           else
-            ./gitleaks git . --redact
+            # No push/schedule na main, varre só o histórico alcançável por HEAD (não branches abertas de outros PRs).
+            ./gitleaks git . --redact --log-opts="HEAD"
           fi
 
   dependencias:
