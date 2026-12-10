@@ -50,8 +50,17 @@ jobs:
       - name: Exportar dependências travadas do backend (runtime)
         working-directory: backend
         run: uv export --frozen --no-hashes --no-emit-project -o /tmp/requirements-backend.txt
-      - name: Auditar CVEs conhecidas no backend (zero exceções)
-        run: uvx pip-audit -r /tmp/requirements-backend.txt --progress-spinner off
+      - name: Auditar CVEs conhecidas no backend (exceção temporária orjson)
+        # Exceção temporária e única: orjson (transitivo de langgraph/langsmith) tem 4 alertas
+        # publicados em 2026-12-10 que afetam todas as versões, sem correção. Remover estas
+        # linhas assim que sair a versão corrigida (docs/security/matriz_cves_evals.md, § 1.1).
+        # Qualquer outra CVE no backend continua reprovando.
+        run: |
+          uvx pip-audit -r /tmp/requirements-backend.txt --progress-spinner off \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
       - name: Exportar dependências travadas de evals (offline, isolado)
         working-directory: evals
         run: uv export --frozen --no-hashes --no-emit-project -o /tmp/requirements-evals.txt
@@ -68,7 +77,11 @@ jobs:
             --ignore-vuln PYSEC-2026-2562 \
             --ignore-vuln PYSEC-2026-77 \
             --ignore-vuln PYSEC-2026-76 \
-            --ignore-vuln PYSEC-2026-3046
+            --ignore-vuln PYSEC-2026-3046 \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
 
   dependencias-mobile:
     runs-on: ubuntu-latest
