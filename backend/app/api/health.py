@@ -5,11 +5,12 @@ from psycopg import InterfaceError, OperationalError
 from psycopg_pool import PoolClosed, PoolTimeout, TooManyRequests
 from pydantic import BaseModel
 
-from app.api.autenticacao import obter_servico
-from app.api.schemas.erro import SERVICO_INDISPONIVEL
+from app.api.autenticacao import ROTA_COM_LOGIN, obter_servico
+from app.api.schemas.erro import ROTA_PROTEGIDA, SERVICO_INDISPONIVEL
 from app.application.autenticacao import RepositorioIndisponivel
 from app.container import get_services
 from app.core.config import settings
+from app.core.runtime_metrics import RuntimeMetricsResponse, get_runtime_metrics_snapshot
 
 router = APIRouter(tags=["health"])
 
@@ -96,4 +97,31 @@ def ready() -> ReadinessResponse:
         version=settings.version,
         environment=settings.environment,
         checks={"corpus": "ok", "autenticacao": "ok"},
+    )
+
+
+@router.get(
+    "/api/v1/observability/metrics",
+    response_model=RuntimeMetricsResponse,
+    responses=ROTA_PROTEGIDA,
+    dependencies=ROTA_COM_LOGIN,
+)
+def observability_metrics() -> RuntimeMetricsResponse:
+    """Métricas agregadas de latência, fallback, drift de estoque e alertas (zero PII)."""
+    ceaf_stale: bool | None = None
+    ubs_stale: bool | None = None
+    try:
+        services = get_services()
+        if services.pharmacy_stock_repo is not None:
+            ceaf_stale = services.pharmacy_stock_repo.query_ceaf_stock(q="", limite=1).stale_warning
+        if services.ubs_stock_repo is not None:
+            ubs_stale = services.ubs_stock_repo.query(
+                q="", codigo_produto="", cnes="", limite=1
+            ).stale_warning
+    except Exception:
+        ceaf_stale = None
+        ubs_stale = None
+    return get_runtime_metrics_snapshot(
+        ceaf_stale_warning=ceaf_stale,
+        ubs_stale_warning=ubs_stale,
     )
