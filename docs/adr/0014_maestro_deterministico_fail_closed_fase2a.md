@@ -85,6 +85,12 @@ Correções feitas na própria branch, mantendo o desenho fail-closed:
   os valores fechados, limita os textos a 500 caracteres e orienta quebrar listas longas em vários
   claims. A falha de schema passa a registrar só `campo:tipo_do_erro`, sem o valor gerado
   (`test_qllm_contrato_prompt.py`). Versão nova porque o texto do prompt mudou (ADR 0004).
+- **Prompt `fase2-qllm-v3` (2026-12-10):** no staging, a v2 gerou a primeira síntese aprovada, mas
+  outras foram truncadas (até 25 claims em 1.024 tokens), uma copiou a RA ("Gama") do `canonical_key`
+  territorial para `canonical_item`, e o texto aprovado expôs `RESOLVIDO_PRINCIPIO_ATIVO_...` ao
+  cidadão. A v3 limita a 8 claims de até 300 caracteres (saída de até 1.536 tokens) e proíbe códigos
+  internos no texto; a projeção só mostra `canonical_key` em cobertura e estoque; o validador tolera
+  a RA do próprio bloco territorial/PFPB e rejeita `ESTAGIO4_CODIGO_INTERNO_NO_TEXTO`.
 
 Regressões em `backend/tests/integration/test_fase2_revisao_pr81.py`; portão Fase 2A aprovado
 (103/103 adversariais, mutações, `broken_response: 0`).

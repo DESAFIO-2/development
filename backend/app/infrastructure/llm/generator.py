@@ -143,7 +143,9 @@ PROMPTS[PROMPT_VERSION_AGENTS_V4] = (
 )
 # v2 (2026-12-10): o prompt passa a declarar os valores fechados e os limites que o Estágio 3
 # exige; com Groq real, a v1 ("str|null" sem limites) gerava ESTAGIO3_SCHEMA_PYDANTIC.
-PROMPT_VERSION_QLLM_BLOCOS = "fase2-qllm-v2"
+# v3 (2026-12-10): com a v2 o modelo listava até 25 claims (resposta truncada) e escrevia
+# códigos internos no texto; a v3 limita a 8 claims curtos e proíbe códigos no texto.
+PROMPT_VERSION_QLLM_BLOCOS = "fase2-qllm-v3"
 PROMPTS[PROMPT_VERSION_QLLM_BLOCOS] = (
     "Você atua em quarentena (Q-LLM) sem ferramentas e recebe exclusivamente blocos "
     "estruturados validados pela Barreira Agregadora do SUS-DF. "
@@ -152,9 +154,12 @@ PROMPTS[PROMPT_VERSION_QLLM_BLOCOS] = (
     '"canonical_item": str|null, "resolution_status": str|null, "route_or_channel": str|null, '
     '"unit_code": str|null, "network": "SUS_DF"|"PFPB"|null, "stock_status": str|null, '
     '"timestamp_utc": str|null, "cited_chunk_ids": [str]}], "glossary_terms": [str]}. '
-    "Limites: direct_answer e cada statement com no máximo 500 caracteres; no máximo 25 claims; "
-    "no máximo 10 cited_chunk_ids por claim e 10 glossary_terms. Listas longas de documentos "
-    "viram vários claims curtos do mesmo block_id. "
+    "Limites: no máximo 8 claims; direct_answer e cada statement com no máximo 300 caracteres; "
+    "no máximo 5 cited_chunk_ids por claim e 5 glossary_terms. Agrupe documentos parecidos "
+    "num mesmo claim em vez de um claim por documento. "
+    "Em direct_answer e statement escreva em português simples para o cidadão: nunca escreva "
+    "códigos internos (RESOLVIDO_..., POSITIVE_SNAPSHOT_..., NOT_IN_PARTIAL_SNAPSHOT_OWA, "
+    "BLK-...); esses códigos só vão nos campos próprios. "
     "Valores fechados (ou null): resolution_status em RESOLVIDO_APRESENTACAO, "
     "RESOLVIDO_PRINCIPIO_ATIVO_SEM_APRESENTACAO, AMBIGUO_DESAMBIGUACAO, NAO_RESOLVIDO; "
     "stock_status em STOCK_FEED_UNAVAILABLE, POSITIVE_SNAPSHOT_FRESH, POSITIVE_SNAPSHOT_STALE, "
@@ -359,7 +364,7 @@ class GeminiRESTGeneratorAdapter(RESTGenerator):
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{urllib.parse.quote(self.model_name, safe='')}:generateContent"
         )
-        max_out = 1024 if self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS else 450
+        max_out = 1536 if self.prompt_version == PROMPT_VERSION_QLLM_BLOCOS else 450
         payload = {
             "system_instruction": {"parts": [{"text": self.system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],

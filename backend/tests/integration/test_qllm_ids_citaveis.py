@@ -16,6 +16,8 @@ from app.infrastructure.llm.generator import PROMPT_VERSION_QLLM_BLOCOS
 PERGUNTAS = (
     "Precisa de receita para pegar fralda geriátrica com procuração?",
     "Menor de 16 anos pode retirar absorvente pelo Dignidade Menstrual?",
+    # Bloco territorial: a chave era a RA ("Gama"), copiada para canonical_item.
+    "Onde fica a farmácia de alto custo do Gama?",
 )
 
 
