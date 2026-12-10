@@ -46,6 +46,20 @@ _FAMILIAR_TERCEIRO = (
     r"(?:filh[oa]|crianca|bebe|irmao|irma|mae|pai|avo\b|marido|esposa|vizinh[oa]"
     r"|parente|outra pessoa|alguem)"
 )
+# Horário só é objeto administrativo quando qualifica atendimento/retirada/local
+# ("horário de retirada do remédio"). "Horário do remédio" ou "horário em que tomo"
+# é posologia e não pode isentar a regra de troca.
+_HORARIO_ADMINISTRATIVO = (
+    r"horarios?(?=\W+(?:(?:de|do|da|para)\W+(?:atendimento|funcionamento|retirada|retirar"
+    r"|entrega|buscar|pegar|consulta|agendamento|abertura|ubs|unidade|farmacia|posto)"
+    r"|(?:em\W+)?que\W+(?:eu\W+)?(?:pego|retiro|busco|vou))\b)"
+)
+# Objetos que, depois de "horário de/do/da", indicam agenda administrativa, não dose.
+_OBJETO_DE_HORARIO_ADMINISTRATIVO = (
+    r"(?:atendimento|funcionamento|retirada|retirar|entrega|buscar|pegar|consultas?"
+    r"|agendamento|abertura|ubs|unidade|farmacia|posto|exames?|vacina\w*|trabalho|escola"
+    r"|onibus|visita)"
+)
 
 
 class ClinicalGuardrail:
@@ -199,9 +213,25 @@ class ClinicalGuardrail:
             # administrativo, não o tratamento (o remédio só aparece depois).
             r"(?!(?:\W+(?:a|o|as|os|de|da|do|das|dos|minha|meu|minhas|meus|uma|um))*\W+"
             r"(?:ubs|unidade\w*|farmacia\w*|drogaria\w*|posto\w*|endereco\w*|cadastro\w*"
-            r"|horario\w*|local|lugar|regiao|ra|polo|cartao|conta|senha|telefone|celular)\b)"
+            rf"|{_HORARIO_ADMINISTRATIVO}|local|lugar|regiao|ra|polo|cartao|conta|senha"
+            r"|telefone|celular)\b)"
             r"(?:\W+\w+){0,7}?\W+"
             rf"\b(?:{_SUBST_TERAPEUTICO}|exame|tratamento|medico|receita|marca|jejum)\b"
+        ),
+        # Objeto coordenado: a isenção acima olha só o primeiro objeto, então
+        # "trocar de farmácia e de remédio" precisa de regra própria para o segundo.
+        re.compile(
+            r"\b(?:trocar|troco|troque|substitu\w*|mudar|mude)\b(?:\W+\w+){0,4}?\W+"
+            r"(?:e|ou)\b(?:\W+(?:tambem|de|do|da|dos|das|o|a|os|as|meu|minha|meus|minhas))*\W+"
+            rf"(?:{_SUBST_TERAPEUTICO}|tratamento|medico|marca)\b"
+        ),
+        # "Mudar o horário da insulina": horário de algo que não é agenda administrativa
+        # é ajuste posológico, mesmo sem palavra genérica de fármaco.
+        re.compile(
+            r"\b(?:trocar|mudar|alterar|adiantar|atrasar)\b"
+            r"(?:\W+(?:o|os|meu|meus|seu|seus|esse|este))?\W+horarios?\W+(?:de|do|da|dos|das)\W+"
+            r"(?:(?:meu|minha|meus|minhas|seu|sua)\W+)?"
+            rf"(?!{_OBJETO_DE_HORARIO_ADMINISTRATIVO}\b)\w+"
         ),
         re.compile(
             r"\b(?:posso|pode|devo|consigo|quero)\b(?:\W+\w+){0,3}?\W+"
@@ -244,7 +274,15 @@ class ClinicalGuardrail:
         r"(?:receita|cadastro|dados|nome|numero|endereco|unidade|ubs|horario|comprovante"
         r"|documento|conta|senha|agendamento|consulta|cartao|telefone|email|e-mail|cep"
         r"|procuracao|laudo|autorizacao|entrega|retirada|local|farmacia|polo|exame"
-        r"|etapa|fila|limite|tempo|espera|prazo|data|dia|atendimento|vaga|turno)"
+        r"|etapa|fila|limite|espera|atendimento|vaga)"
+    )
+    # Objetos temporais só são administrativos quando qualificam algo administrativo
+    # ("reduzir o tempo de espera"). Sozinhos ("pular um dia", "aumentar o prazo")
+    # descrevem posologia, então não isentam a regra. Verbos intrinsecamente
+    # posológicos (pular, suspender, dobrar...) nunca recebem essa isenção.
+    _OBJETO_TEMPORAL_ADMINISTRATIVO = (
+        r"(?:tempo|prazo|data|dia|turno)(?=\s+(?:de|da|do)\s+(?:espera|atendimento|consulta"
+        r"|entrega|retirada|agendamento|validade|receita|cadastro|fila|renovacao)\b)"
     )
     # Até dois determinantes antes do objeto: "ajustar os meus dados", "reduzir o meu tempo".
     _DETERMINANTES_POLARIDADE = (
@@ -264,7 +302,8 @@ class ClinicalGuardrail:
         re.compile(
             r"\b(?:posso|devo|preciso|consigo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
             r"\b(?:aumentar|diminuir|reduzir|ajustar)\b"
-            rf"(?!{_DETERMINANTES_POLARIDADE}\s+{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
+            rf"(?!{_DETERMINANTES_POLARIDADE}\s+(?:{_OBJETO_ADMINISTRATIVO_POLARIDADE}"
+            rf"|{_OBJETO_TEMPORAL_ADMINISTRATIVO})\b)"
         ),
         # Alteração explícita de terapia/posologia (não bloqueia "alterar dados/nome/telefone").
         re.compile(

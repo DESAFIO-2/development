@@ -212,6 +212,8 @@ def test_farmacia_popular_sem_ra_pede_a_regiao(orchestrator: LangGraphOrchestrat
         "A losartana não está disponível no estoque da UBS 5.",
         "Não consta no estoque da unidade.",
         "Não tem mais na UBS.",
+        "Não temos mais o remédio.",
+        "Não tem mais losartana na farmácia.",
     ],
 )
 def test_negacao_de_disponibilidade_viola_owa(texto: str) -> None:
@@ -219,6 +221,15 @@ def test_negacao_de_disponibilidade_viola_owa(texto: str) -> None:
     assert "ESTAGIO4_VIOLACAO_OWA_RUPTURA" in motivos
 
 
-def test_aviso_legitimo_nao_viola_owa() -> None:
-    texto = "O estoque não é em tempo real; confirme na unidade."
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "O estoque não é em tempo real; confirme na unidade.",
+        # "Não há/tem mais" sem local nem item de estoque não afirma ruptura.
+        "Não há mais informações sobre esse medicamento no registro consultado.",
+        "Se não tem mais receita, procure a UBS.",
+        "Não há mais informações.",
+    ],
+)
+def test_aviso_legitimo_nao_viola_owa(texto: str) -> None:
     assert detectar_violacao_owa_texto(texto, {"NOT_IN_PARTIAL_SNAPSHOT_OWA"}) == []

@@ -164,7 +164,12 @@ _OWA_RUPTURA_RE = re.compile(
     r"|nao\s+(?:esta|estao)\s+(?:mais\s+)?disponive(?:l|is)\s+(?:no|em)\s+estoque"
     r"|nao\s+(?:esta|estao)\s+(?:mais\s+)?disponive(?:l|is)\s+na\s+(?:ubs|unidade|farmacia)"
     r"|nao\s+consta(?:m)?\s+(?:mais\s+)?(?:no|em)\s+estoque"
-    r"|nao\s+(?:ha|tem|temos)\s+mais)\b"
+    # "Não tem mais" só afirma ruptura com local ou item de estoque; sem isso
+    # ("não há mais informações", "não tem mais receita") é frase comum de orientação.
+    r"|nao\s+(?:ha|tem|temos)\s+mais(?:\s+\w+){0,3}?\s+(?:na|no|nesta|nessa|neste|nesse|em)"
+    r"\s+(?:ubs|unidade|farmacia|estoque|polo|posto)"
+    r"|nao\s+(?:ha|tem|temos)\s+mais\s+(?:(?:o|a|os|as|esse|essa|este|esta)\s+)?"
+    r"(?:remedio|medicamento|estoque|saldo|unidades|caixas))\b"
 )
 _OWA_DISPONIVEL_AGORA_RE = re.compile(
     r"\b(?:(?:ha|tem)\s+(?:em\s+)?estoque(?:\s+disponivel)?(?:\s+(?:agora|hoje|na\s+ubs|na\s+unidade))?"
