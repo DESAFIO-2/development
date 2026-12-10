@@ -73,14 +73,22 @@ def _consultar_autenticacao() -> bool:
 # chamadas simultâneas reaproveitam o último resultado em vez de abrir conexões,
 # então uma enxurrada de GET /ready não tira login/refresh do ar. Chamadas em
 # sequência continuam verificando o banco de verdade.
+# Antes da primeira verificação terminar não há resultado para reaproveitar: quem chega
+# nessa hora espera a verificação em curso (limitada ao timeout do banco + folga) em vez
+# de responder 503 com o serviço saudável.
 _verificacao_em_curso = threading.Lock()
-_ultimo_resultado = False
+_ultimo_resultado: bool | None = None
+_ESPERA_PRIMEIRA_VERIFICACAO_S = 2.0
 
 
 def _autenticacao_pronta() -> bool:
     global _ultimo_resultado
     if not _verificacao_em_curso.acquire(blocking=False):
-        return _ultimo_resultado
+        if _ultimo_resultado is None and _verificacao_em_curso.acquire(
+            timeout=_ESPERA_PRIMEIRA_VERIFICACAO_S
+        ):
+            _verificacao_em_curso.release()
+        return bool(_ultimo_resultado)
     try:
         _ultimo_resultado = _consultar_autenticacao()
         return _ultimo_resultado

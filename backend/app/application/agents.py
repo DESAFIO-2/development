@@ -245,6 +245,20 @@ class AgentTrace(BaseModel):
     status: str = "CONCLUIDO"
 
 
+# Status que só existem depois de o gerador ser chamado. `SAIDA_REJEITADA` também é
+# usado quando o texto determinístico falha na validação final; nesse caso o
+# error_code é ERRO_VALIDACAO_RESPOSTA_DETERMINISTICA e não houve chamada ao LLM.
+STATUS_COM_CHAMADA_LLM = frozenset({"GERADO", "FALHA_PROVEDOR", "SAIDA_REJEITADA"})
+ERRO_VALIDACAO_RESPOSTA_DETERMINISTICA = "VALIDACAO_RESPOSTA_DETERMINISTICA"
+
+
+def houve_chamada_llm(generation: GenerationMetadata | None) -> bool:
+    """Indica se a resposta envolveu chamada ao gerador externo (para métricas)."""
+    if generation is None or generation.status not in STATUS_COM_CHAMADA_LLM:
+        return False
+    return generation.error_code != ERRO_VALIDACAO_RESPOSTA_DETERMINISTICA
+
+
 class GenerationMetadata(BaseModel):
     status: Literal[
         "DETERMINISTICO",

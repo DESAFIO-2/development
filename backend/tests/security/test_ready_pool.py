@@ -51,6 +51,30 @@ def test_enxurrada_de_ready_usa_no_maximo_uma_conexao(monkeypatch: pytest.Monkey
     assert set(status) == {200}
 
 
+def test_sondas_simultaneas_antes_da_primeira_verificacao_nao_dao_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Início do processo: ainda não há resultado. A sonda que chega durante a primeira
+    # verificação espera por ela em vez de responder 503 com o banco saudável.
+    banco = _BancoLento()
+    monkeypatch.setattr(health, "obter_servico", lambda: banco)
+    monkeypatch.setattr(health, "_verificar_corpus", lambda: None)
+    monkeypatch.setattr(health, "_ultimo_resultado", None)
+
+    def chamar() -> int:
+        try:
+            health.ready()
+        except HTTPException as exc:
+            return exc.status_code
+        return 200
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        status = list(pool.map(lambda _: chamar(), range(5)))
+
+    assert set(status) == {200}
+    assert banco.pico == 1
+
+
 def test_chamadas_em_sequencia_verificam_o_banco_de_novo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

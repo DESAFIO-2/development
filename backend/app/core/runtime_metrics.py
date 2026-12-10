@@ -83,6 +83,9 @@ class _RuntimeMetricsStore:
             self.orchestrate_total = 0
             self.generation_by_status: dict[str, int] = {}
             self.fallback_used_total = 0
+            # Tentativas reais de LLM: vêm do sinal da rota, não do status, porque
+            # SAIDA_REJEITADA também cobre o texto determinístico rejeitado.
+            self.llm_attempts_total = 0
             self.llm_latencies: deque[float] = deque(maxlen=256)
             self.multimodal_total = 0
             self.stt_latencies: deque[float] = deque(maxlen=256)
@@ -109,10 +112,13 @@ class _RuntimeMetricsStore:
             self.orchestrate_total += 1
             if status:
                 self.generation_by_status[status] = self.generation_by_status.get(status, 0) + 1
-            if fallback_used:
-                self.fallback_used_total += 1
-            if uses_external_attempt and latency_ms is not None and latency_ms > 0:
-                self.llm_latencies.append(float(latency_ms))
+            if uses_external_attempt:
+                self.llm_attempts_total += 1
+                # Fallback do LLM só existe quando o LLM foi chamado.
+                if fallback_used:
+                    self.fallback_used_total += 1
+                if latency_ms is not None and latency_ms > 0:
+                    self.llm_latencies.append(float(latency_ms))
 
     def record_multimodal(self, *, stt_latency_ms: float | None) -> None:
         with self._lock:
@@ -134,15 +140,11 @@ class _RuntimeMetricsStore:
             orch_total = self.orchestrate_total
             by_status = dict(self.generation_by_status)
             fallback_total = self.fallback_used_total
+            llm_attempts = self.llm_attempts_total
             llm_summary = _summarize_latencies(self.llm_latencies)
             mm_total = self.multimodal_total
             stt_summary = _summarize_latencies(self.stt_latencies)
 
-        llm_attempts = (
-            by_status.get("GERADO", 0)
-            + by_status.get("FALHA_PROVEDOR", 0)
-            + by_status.get("SAIDA_REJEITADA", 0)
-        )
         fallback_rate = round(fallback_total / llm_attempts, 4) if llm_attempts > 0 else 0.0
         error_5xx_rate = round(http_5xx / http_total, 4) if http_total > 0 else 0.0
 

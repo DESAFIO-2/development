@@ -22,6 +22,8 @@ def test_benchmark_v2_mede_a_latencia_dos_positivos() -> None:
     # (ADR 0014): ele sai do roteamento e passa a exigir o bloqueio.
     assert metricas.n_positivos == 17
     assert metricas.expansoes_emergencia_spec17 == ["GOLD-004"]
+    # O recuperador não passa pelo guardrail: o GOLD-004 segue no ranking (ADR 0004).
+    assert metricas.n_ranking == 18
     assert metricas.latencia_mediana_ms_api is not None
     assert metricas.latencia_p95_ms_api is not None
     assert 0 < metricas.latencia_mediana_ms_api <= metricas.latencia_p95_ms_api

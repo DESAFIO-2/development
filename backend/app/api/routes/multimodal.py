@@ -22,6 +22,7 @@ from app.api.schemas.erro import (
     erros_validacao_seguros,
 )
 from app.api.schemas.prescription_request import DataISO, MedicationItemDTO
+from app.application.agents import houve_chamada_llm
 from app.application.multimodal import MultimodalRequest, MultimodalResponse
 from app.container import get_services
 from app.core.runtime_metrics import record_multimodal_metrics, record_orchestrate_metrics
@@ -301,9 +302,7 @@ async def orchestrate_multimodal(
                 status=gen.status if gen else None,
                 fallback_used=bool(gen and gen.fallback_used),
                 latency_ms=gen.latency_ms if gen else None,
-                uses_external_attempt=bool(
-                    gen and gen.status in {"GERADO", "FALHA_PROVEDOR", "SAIDA_REJEITADA"}
-                ),
+                uses_external_attempt=houve_chamada_llm(gen),
             )
         return resposta
     finally:
