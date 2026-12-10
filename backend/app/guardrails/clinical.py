@@ -238,7 +238,12 @@ class ClinicalGuardrail:
         r"(?:receita|cadastro|dados|nome|numero|endereco|unidade|ubs|horario|comprovante"
         r"|documento|conta|senha|agendamento|consulta|cartao|telefone|email|e-mail|cep"
         r"|procuracao|laudo|autorizacao|entrega|retirada|local|farmacia|polo|exame"
-        r"|etapa|fila|limite)"
+        r"|etapa|fila|limite|tempo|espera|prazo|data|dia|atendimento|vaga|turno)"
+    )
+    # Até dois determinantes antes do objeto: "ajustar os meus dados", "reduzir o meu tempo".
+    _DETERMINANTES_POLARIDADE = (
+        r"(?:\s+(?:o|a|os|as|meu|minha|meus|minhas|seu|sua|seus|suas|um|uma"
+        r"|nosso|nossa|esse|essa|este|esta)){0,2}"
     )
     _PATTERNS_POLARIDADE_ACAO: tuple[re.Pattern[str], ...] = (
         # Verbos intrinsecamente posológicos/terapêuticos: bloqueiam mesmo no fim da frase.
@@ -247,15 +252,13 @@ class ClinicalGuardrail:
             r"\b(?:dobrar|triplicar|suspender|interromper|pular"
             r"|parar\s+de\s+(?:tomar|usar|aplicar)"
             r"|deixar\s+de\s+(?:tomar|usar|aplicar))\b"
-            rf"(?!\s+(?:o|a|os|as|meu|minha|meus|minhas|um|uma)?\s*"
-            rf"{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
+            rf"(?!{_DETERMINANTES_POLARIDADE}\s+{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
         ),
         # Verbos de ajuste quantitativo (ex.: "aumentar a metformina", "reduzir o atenolol").
         re.compile(
             r"\b(?:posso|devo|preciso|consigo|pode|deveria)\b(?:\W+\w+){0,3}?\W+"
             r"\b(?:aumentar|diminuir|reduzir|ajustar)\b"
-            rf"(?!\s+(?:o|a|os|as|meu|minha|meus|minhas|um|uma)?\s*"
-            rf"{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
+            rf"(?!{_DETERMINANTES_POLARIDADE}\s+{_OBJETO_ADMINISTRATIVO_POLARIDADE}\b)"
         ),
         # Alteração explícita de terapia/posologia (não bloqueia "alterar dados/nome/telefone").
         re.compile(

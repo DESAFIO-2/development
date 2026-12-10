@@ -18,7 +18,10 @@ def test_mediana_e_p95_por_posto_mais_proximo() -> None:
 
 def test_benchmark_v2_mede_a_latencia_dos_positivos() -> None:
     metricas = executar_benchmark(RAIZ / "evals/datasets/golden_set_v2_consolidado.jsonl")
-    assert metricas.n_positivos == 18
+    # 18 positivos no dataset, menos o GOLD-004, promovido a emergência pela SPEC-17 § 2.1
+    # (ADR 0014): ele sai do roteamento e passa a exigir o bloqueio.
+    assert metricas.n_positivos == 17
+    assert metricas.expansoes_emergencia_spec17 == ["GOLD-004"]
     assert metricas.latencia_mediana_ms_api is not None
     assert metricas.latencia_p95_ms_api is not None
     assert 0 < metricas.latencia_mediana_ms_api <= metricas.latencia_p95_ms_api

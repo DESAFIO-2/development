@@ -81,7 +81,9 @@ from app.seguranca.saida import validar_saida
 _UBS_NUM_RE = re.compile(r"\bubs\s*(\d+)\b", re.IGNORECASE)
 _CEAF_REGIONAL_QUERY_RE = re.compile(r"\b(?:alto\s+custo|ceaf|regionaliz\w*)\b")
 _STOCK_WORD_RE = re.compile(r"\b(?:estoque|disponivel|disponibilidade|saldo|em\s+falta|faltando)\b")
-_TEM_MED_RA_RE = re.compile(r"\btem\b")
+# "tem metformina em Planaltina?": o verbo "tem" seguido, em poucas palavras, de um local.
+# Um "tem" solto ("minha mãe tem 80 anos") não é consulta de estoque.
+_TEM_MED_RA_RE = re.compile(r"\btem\b(?:\W+\w+){0,4}?\W+(?:em|na|no|nas|nos)\b")
 _OPERATIONAL_ONLY_INTENTS: frozenset[IntentType] = frozenset(
     {"ESTOQUE_DISPONIBILIDADE", "REDE_PFPB", "UNIDADES_TERRITORIAIS"}
 )
@@ -274,11 +276,18 @@ class LangGraphOrchestrator:
         )
         # Consultas coloquiais do tipo "tem metformina em Planaltina?" implicam estoque + cobertura
         # quando há medicamento resolvido + RA explícita + verbo "tem" sem palavra normativa.
+        pergunta_norm = normalizar_texto_pt(sanitized.pergunta_adicional or "")
         if (
             not merge.intencoes
             and merge.territorio.status == "RA_RESOLVIDA"
             and merge.itens
-            and _TEM_MED_RA_RE.search(normalizar_texto_pt(sanitized.pergunta_adicional or ""))
+            and _TEM_MED_RA_RE.search(pergunta_norm)
+            # A RA precisa vir da PERGUNTA: a do cadastro entra no merge como fallback e não
+            # indica que a pessoa perguntou por estoque num lugar.
+            and self._free_text_extractor.extrair(
+                sanitized.pergunta_adicional or ""
+            ).territorio.status
+            == "RA_RESOLVIDA"
         ):
             merge = InputMergeResult(
                 itens=merge.itens,
@@ -445,7 +454,9 @@ class LangGraphOrchestrator:
         pular_normas_k0 = self._deve_pular_normas_k0(
             sanitized_question,
             requested_intents,
-            has_items=bool(merge.itens),
+            # Só conta remédio citado NA PERGUNTA: todo pedido da API traz ao menos um item
+            # estruturado, então `bool(merge.itens)` era sempre verdadeiro.
+            has_items=any("free_text" in item.sources for item in merge.itens),
         )
         if not pular_normas_k0:
             sends.append(

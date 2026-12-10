@@ -158,7 +158,13 @@ _OWA_RUPTURA_RE = re.compile(
     r"|estoque\s+zerado|saldo\s+zerado|esta\s+zerad[oa]|zerad[oa]|zerou"
     r"|esgotad[oa]|nao\s+(?:ha|tem|possui)\s+(?:no\s+)?estoque"
     r"|indisponivel\s+(?:no\s+estoque|na\s+(?:ubs|unidade|farmacia))"
-    r"|esta\s+indisponivel|acabou\s+o\s+estoque|esta\s+faltando|faltando\s+na\s+unidade)\b"
+    r"|esta\s+indisponivel|acabou\s+o\s+estoque|esta\s+faltando|faltando\s+na\s+unidade"
+    # Formas negadas de disponibilidade também afirmam ruptura ("não está disponível no
+    # estoque"); antes o match de disponibilidade era descartado pela negação e nada disparava.
+    r"|nao\s+(?:esta|estao)\s+(?:mais\s+)?disponive(?:l|is)\s+(?:no|em)\s+estoque"
+    r"|nao\s+(?:esta|estao)\s+(?:mais\s+)?disponive(?:l|is)\s+na\s+(?:ubs|unidade|farmacia)"
+    r"|nao\s+consta(?:m)?\s+(?:mais\s+)?(?:no|em)\s+estoque"
+    r"|nao\s+(?:ha|tem|temos)\s+mais)\b"
 )
 _OWA_DISPONIVEL_AGORA_RE = re.compile(
     r"\b(?:(?:ha|tem)\s+(?:em\s+)?estoque(?:\s+disponivel)?(?:\s+(?:agora|hoje|na\s+ubs|na\s+unidade))?"

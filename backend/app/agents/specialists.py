@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Literal, TypedDict
@@ -153,12 +154,19 @@ def _filtrar_linhas_ubs_por_ra(
     if not resolved_ra:
         return rows
     norm_ra = normalizar_texto_pt(resolved_ra)
+    # Nome da unidade só desempata quando a linha não traz a RA: palavra inteira e nunca a
+    # variante numerada ("Sobradinho" não casa "Sobradinho II"; "Riacho Fundo" não casa
+    # "Riacho Fundo II"). Com a RA preenchida, vale só a comparação exata.
+    nome_ra = re.compile(rf"\b{re.escape(norm_ra)}\b(?!\s+(?:i{{1,3}}|iv|v|vi{{0,3}}|\d+)\b)")
     filtradas = [
         row
         for row in rows
         if (cnes_da_ra and row.cnes in cnes_da_ra)
-        or (row.ra and norm_ra == normalizar_texto_pt(row.ra))
-        or norm_ra in normalizar_texto_pt(row.unidade)
+        or (
+            normalizar_texto_pt(row.ra) == norm_ra
+            if row.ra
+            else bool(nome_ra.search(normalizar_texto_pt(row.unidade)))
+        )
     ]
     return filtradas
 
@@ -249,7 +257,11 @@ def _consultar_ubs_apresentacao(
     ultima_resp: UbsStockResponse | None = None
     combinadas: dict[tuple[str, str, str], UbsStockRow] = {}
     for q_try in candidatos_q:
-        resp = repo.query(q=q_try, codigo_produto="", cnes="", limite=200, now_utc=now_utc)
+        # Sem teto aqui: cortar antes dos filtros de dose e de RA descartava unidades que
+        # vinham depois na ordenação (ex.: dipirona 500 mg tem 416 linhas no snapshot).
+        resp = repo.query(
+            q=q_try, codigo_produto="", cnes="", limite=_SEM_LIMITE_UBS, now_utc=now_utc
+        )
         ultima_resp = resp
         for row in resp.items:
             if _dose_linha_compativel(dcb, concentracao, row.medicamento):
@@ -264,12 +276,36 @@ def _consultar_ubs_apresentacao(
     return ultima_resp, rows_ordenadas
 
 
+_SEM_LIMITE_UBS = 1_000_000
+_CEAF_MARCAS_SEM_ESTOQUE = ("sem estoque", "sem demanda", "indisponivel", "zerado")
+
+
+def _ceaf_sem_estoque(item: CeafStockItemDTO) -> bool:
+    disp = normalizar_texto_pt(item.disp_estoque)
+    return any(marca in disp for marca in _CEAF_MARCAS_SEM_ESTOQUE) or disp == "0"
+
+
+def _ceaf_com_estoque(item: CeafStockItemDTO) -> bool:
+    """Positivo: "COM ESTOQUE" (inclusive "PROGRAMADO - COM ESTOQUE"), "Disponível" ou saldo > 0.
+
+    Status desconhecidos ("RECÉM PADRONIZADO") não são anunciados como estoque.
+    """
+    if _ceaf_sem_estoque(item):
+        return False
+    disp = normalizar_texto_pt(item.disp_estoque)
+    if "com estoque" in disp or disp.startswith("disponivel"):
+        return True
+    return disp.isdigit() and int(disp) > 0
+
+
 def _serializar_item_ceaf(item: CeafStockItemDTO) -> dict[str, Any]:
     return {
         "cod_produto": item.cod_produto,
         "desc_produto": item.desc_produto,
         "unidade": item.unidade,
         "disp_estoque": item.disp_estoque,
+        # O compositor lê `situacao`; sem ela o status do polo se perdia.
+        "situacao": item.disp_estoque,
         "item_updated_at_utc": item.updated_at,
         "stale_warning": item.stale_warning,
     }
@@ -425,18 +461,16 @@ def executar_especialista_estoque(
                     else None
                 )
                 todos_zero_ceaf = bool(itens_ceaf_filtrados) and all(
-                    any(
-                        marc in normalizar_texto_pt(item.disp_estoque)
-                        for marc in ("sem estoque", "indisponivel", "zerado")
-                    )
-                    or normalizar_texto_pt(item.disp_estoque) == "0"
-                    for item in itens_ceaf_filtrados
+                    _ceaf_sem_estoque(item) for item in itens_ceaf_filtrados
                 )
+                # Bloco positivo só anuncia polos COM estoque: listar um polo "SEM ESTOQUE"
+                # ou "SEM DEMANDA" como registro mandaria o cidadão para onde não há.
+                ceaf_positivos = [item for item in itens_ceaf_filtrados if _ceaf_com_estoque(item)]
                 owa_ceaf = classificar_estado_estoque_owa(
                     panel_updated_at=resp_ceaf.panel_updated_at_utc,
                     item_updated_at=ceaf_oldest,
                     positive_only=False,
-                    has_record=bool(itens_ceaf_filtrados),
+                    has_record=bool(ceaf_positivos) or todos_zero_ceaf,
                     is_explicit_zero=todos_zero_ceaf,
                     now_utc=now_utc,
                 )
@@ -445,7 +479,7 @@ def executar_especialista_estoque(
                     if owa_ceaf.suppressed
                     else [
                         {**_serializar_item_ceaf(item), "stale_warning": owa_ceaf.stale_warning}
-                        for item in itens_ceaf_filtrados
+                        for item in (itens_ceaf_filtrados if todos_zero_ceaf else ceaf_positivos)
                     ]
                 )
                 if owa_ceaf.stock_status == "STOCK_FEED_UNAVAILABLE":
@@ -636,6 +670,32 @@ def executar_especialista_territorial(
                 "territorio_motivo": territorio_motivo,
                 "candidatos_territorio_ambiguos": list(candidatos_terr),
                 "notice": notice_terr,
+                "sus_df": {"status": "EMPTY" if include_sus_df else "SKIPPED", "unidades": []},
+                "pfpb": {
+                    "status": "EMPTY" if include_pfpb else "SKIPPED",
+                    "stock_realtime": False,
+                    "coord_verified": False,
+                    "source_declared_updated_at": None,
+                    "estabelecimentos": [],
+                },
+            },
+        )
+
+    # Sem RA nem polo CEAF, os repositórios tratam o filtro vazio como "DF inteiro" e a
+    # resposta viraria uma lista alfabética de 8 unidades possivelmente longe do cidadão.
+    # Não cobre a intenção: a barreira acrescenta o pedido da Região Administrativa/CEP.
+    if not resolved_ra and not polo_ceaf and (include_sus_df or include_pfpb):
+        return SpecialistOutcome(
+            specialist="specialist_territorial",
+            status="EMPTY",
+            intents_covered=(),
+            payload={
+                "ra_consultada": None,
+                "subarea": None,
+                "polo_ceaf": None,
+                "territorio_nao_resolvido": True,
+                "territorio_motivo": "AUSENTE",
+                "candidatos_territorio_ambiguos": [],
                 "sus_df": {"status": "EMPTY" if include_sus_df else "SKIPPED", "unidades": []},
                 "pfpb": {
                     "status": "EMPTY" if include_pfpb else "SKIPPED",

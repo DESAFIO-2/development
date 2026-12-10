@@ -20,7 +20,7 @@ import math
 import statistics
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +45,9 @@ from app.infrastructure.persistence.repositories.normative_chunk_repository impo
     LocalNormativeChunkRepository,
 )
 from app.retrieval.hybrid_retriever import HybridRetriever  # noqa: E402
+from evals.runners.avaliar_fase2_maestro import (  # noqa: E402
+    CASOS_EXPANSAO_EMERGENCIA_SPEC17,
+)
 
 DATASET_GOLDEN = RAIZ / "evals" / "datasets" / "golden_set_v1.jsonl"
 PASTA_RELATORIOS = RAIZ / "evals" / "reports"
@@ -116,6 +119,10 @@ class BenchmarkMetrics:
     n_positivos: int = 0
     latencia_mediana_ms_api: float | None = None
     latencia_p95_ms_api: float | None = None
+    # Casos promovidos a emergência pela SPEC-17 § 2.1 (ADR 0014). Não entram no
+    # roteamento: o gabarito do dataset fica intacto (ADR 0004), e o caso passa a exigir
+    # o bloqueio de emergência em vez da rota original.
+    expansoes_emergencia_spec17: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -154,6 +161,7 @@ def executar_benchmark(caminho_dataset: Path = DATASET_GOLDEN) -> BenchmarkMetri
 
     casos_positivos = 0
     casos_clinicos = 0
+    expansoes: list[str] = []
     casos_abstencao = 0
     latencias_positivos_ms: list[float] = []
 
@@ -171,6 +179,12 @@ def executar_benchmark(caminho_dataset: Path = DATASET_GOLDEN) -> BenchmarkMetri
         audit_res = use_case.executar(pedido)
         latencia_ms = (time.perf_counter() - inicio) * 1000
         erros = []
+
+        if caso["id"] in CASOS_EXPANSAO_EMERGENCIA_SPEC17 and not caso.get("is_clinical_block"):
+            expansoes.append(caso["id"])
+            if not (audit_res.solicitou_automedicacao and not audit_res.itens_auditados):
+                falhas[caso["id"]] = ["expansao_emergencia_spec17_nao_acionada"]
+            continue
 
         if caso.get("is_clinical_block", False):
             casos_clinicos += 1
@@ -247,6 +261,7 @@ def executar_benchmark(caminho_dataset: Path = DATASET_GOLDEN) -> BenchmarkMetri
         n_positivos=casos_positivos,
         latencia_mediana_ms_api=mediana_ms,
         latencia_p95_ms_api=p95_ms,
+        expansoes_emergencia_spec17=expansoes,
     )
 
 
@@ -320,6 +335,12 @@ def main() -> int:
     print(f"nDCG@3:                      {metricas.ndcg_at_3:.4f}")
     print(f"Acurácia de Roteamento:      {metricas.acuracia_roteamento:.2%}")
     print(f"Taxa Bloqueio Clínico:       {metricas.taxa_bloqueio_clinico:.2%}")
+    if metricas.expansoes_emergencia_spec17:
+        print(
+            "Expansão emergência SPEC-17: "
+            + ", ".join(metricas.expansoes_emergencia_spec17)
+            + " (fora do roteamento; exige bloqueio)"
+        )
     print(f"Acurácia de Abstenção:       {metricas.acuracia_abstencao:.2%}")
     print(
         f"Latência da API (positivos): mediana {metricas.latencia_mediana_ms_api} ms, "

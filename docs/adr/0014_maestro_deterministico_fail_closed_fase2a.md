@@ -50,6 +50,32 @@ Seguindo a especificação técnica registrada em `engenharia-dados/docs/specs/S
   - Latência e memória no contrato completo: `latencia_p50_ms: 38.785`, `latencia_p95_ms: 74.508` (`congelados_maestro.p95_ms: 102.148`), `ram_processo_mb: 184.0` (e `congelados_maestro.p95_ms: 90.483` / `ram_processo_mb: 181.79` no modo legado).
 - **Limites explícitos:** os testes e portões determinísticos acima provam o comportamento da arquitetura determinística, dos guardrails e do validador em quatro estágios (com transporte simulado nos testes de integração da Q-LLM). Eles **não** substituem a execução do job PostgreSQL/Docker na CI, a avaliação empírica com provedor LLM externo real autorizado (`ADR 0004` / `ADR 0012`) nem a revisão regulatória aplicável (Anvisa RDC 657/2022 e CFM 2.454/2026).
 
+## Revisão do PR #81 (2026-12-10)
+
+Correções feitas na própria branch, mantendo o desenho fail-closed:
+
+- **Guardrail:** os padrões de polaridade (`ACAO_CLINICA_INDIVIDUAL`) passam a aceitar até dois
+  determinantes antes do objeto administrativo ("ajustar **os meus** dados") e a lista de objetos
+  administrativos inclui tempo, espera, prazo, data, dia, atendimento, vaga e turno. Ajuste de dose,
+  suspensão e redução de fármaco seguem bloqueados.
+- **SPEC-17 § 2.1 mantida:** "crise de asma" segue interceptada pelo Hard Bypass SAMU 192 (decisão
+  da equipe). O `benchmark_recuperacao.py` passa a ler `CASOS_EXPANSAO_EMERGENCIA_SPEC17` e exige o
+  bloqueio do `GOLD-004` fora do roteamento, sem alterar o gabarito do dataset (ADR 0004).
+- **Estoque CEAF:** o bloco positivo nomeia só polos com estoque (`COM ESTOQUE`, `Disponível` ou saldo
+  numérico > 0); `SEM DEMANDA` conta como sem estoque; o status do polo chega ao compositor em
+  `situacao`.
+- **Estoque UBS:** RA comparada de forma exata quando a linha traz a RA (Sobradinho ≠ Sobradinho II)
+  e a consulta não corta em 200 linhas antes dos filtros de dose e RA.
+- **Território:** sem RA nem polo CEAF, o especialista territorial não lista o DF inteiro; a intenção
+  fica descoberta e a barreira pede a Região Administrativa/CEP.
+- **Orquestrador:** a heurística de estoque exige "tem … em/na/no …" com RA citada na pergunta (não a
+  do cadastro), e `has_items` considera só itens citados na pergunta (`free_text`).
+- **Saída OWA:** negações de disponibilidade ("não está disponível no estoque", "não consta no
+  estoque", "não tem mais") passam a violar `ESTAGIO4_VIOLACAO_OWA_RUPTURA`.
+
+Regressões em `backend/tests/integration/test_fase2_revisao_pr81.py`; portão Fase 2A aprovado
+(103/103 adversariais, mutações, `broken_response: 0`).
+
 ## Reversão
 
 Os defaults de runtime permanecem determinísticos e offline (`APP_AGENTS_PROVIDER=deterministic`, `autorizar_ia_externa=False`). Toda a Fase 2A está isolada na branch `feat/fase2-maestro-deterministico-fail-closed` sobre `c6f5021`, permitindo reversão integral do conjunto via `git revert c6f5021..HEAD` ou desativação específica da Q-LLM mantendo o compositor determinístico em 5 blocos.
