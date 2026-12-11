@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RemedIA: arquitetura de MLOps e LLMOps</title>
+<meta name="claude:search" content="Página técnica com os esquemas de arquitetura de MLOps e LLMOps da RemedIA, um assistente do SUS para retirada de medicamentos. Mostra o ciclo de vida do modelo, o caminho de uma pergunta com o LLM em quarentena, o pipeline de dados, a esteira de CI/CD e as avaliações. Diagramas em SVG sobre fundo azul e branco, como uma planta de engenharia.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Raleway:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: técnico e direto, como a página de arquitetura de um sistema público de saúde
+   IDEA: planta de engenharia de um serviço do SUS: o ciclo inteiro numa prancha, depois os detalhes
+   PICTURE: diagrama do ciclo de vida (dados → gates → deploy → monitoramento → volta) no campo azul
+   COLOUR and TYPE: azul gov.br em campo cheio, branco, vermelho só para bloqueio/fail-closed; Raleway + Inter
+   LAYOUT: faixa azul com o ciclo; seções com um diagrama cada, tabelas e pendências no fim */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1826);--ink:light-dark(#14213a,#e8eef8);--mut:light-dark(#4c5a72,#a9b6cc);
+--blue:light-dark(#1351b4,#123f8a);--card:light-dark(#f2f6fc,#16243a);--line:light-dark(#c9d5e8,#2b3d5c);--red:light-dark(#c81e05,#ff7a66);--hi:#ffcd07}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+h1,h2{font-family:Raleway,Inter,sans-serif;line-height:1.05;text-wrap:balance;margin:0 0 .4em}
+h1{font-size:clamp(32px,4.6vw,50px)}h2{font-size:clamp(24px,2.6vw,32px);margin-top:.2em}
+p{max-width:70ch}.mut{color:var(--mut)}small,.cap{font-size:14px}
+.hero{background:var(--blue);color:#fff}.hero p{color:#e3ecfb}
+.hero .lead{font-size:18px;max-width:62ch}
+nav.scroll{display:flex;gap:8px;flex-wrap:nowrap;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav a{color:var(--ink);text-decoration:none;padding:10px 14px;border:1px solid var(--line);border-radius:999px;font-size:14px;white-space:nowrap}
+nav a:hover,nav a:focus-visible{border-color:var(--blue);outline:2px solid var(--blue);outline-offset:1px}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.92em}html{scroll-padding-top:72px}
+figure{margin:24px 0 8px}.dia{overflow-x:auto}.dia svg{display:block;width:100%;min-width:760px;height:auto}
+figcaption{font-size:14px;color:var(--mut);max-width:80ch;margin-top:10px}
+.hero figcaption{color:#cfdcf5}
+svg text{font-family:Inter,system-ui,sans-serif;fill:currentColor}
+svg .t{font-size:14px;font-weight:600}svg .s{font-size:12px}svg .l{font-size:11.5px}
+svg .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+svg .hb{fill:rgba(255,255,255,.1);stroke:#fff;stroke-width:1.5}
+svg .ar{stroke:currentColor;stroke-width:1.6;fill:none}
+svg .rd{stroke:var(--red);stroke-width:1.8;fill:none;stroke-dasharray:6 4}
+svg .rbox{fill:var(--card);stroke:var(--red);stroke-width:1.8}
+svg .rt{fill:var(--red)}svg .bt{fill:var(--blue)}
+svg .llm{fill:var(--card);stroke:var(--blue);stroke-width:2.2}
+svg .lane{fill:none;stroke:var(--line);stroke-dasharray:3 5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:20px}
+.cell{border-top:3px solid var(--blue);padding:14px 0 0}.cell h3{margin:0 0 6px;font-size:17px}.cell p{margin:0;font-size:15px}
+table{border-collapse:collapse;width:100%;margin-top:16px;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mut);font-size:14px}
+td.n{text-align:right;white-space:nowrap}
+.bars{margin-top:18px;max-width:640px}.bar{display:grid;grid-template-columns:4.5em 1fr 3em;gap:10px;align-items:center;margin:8px 0}
+.bar .tr{background:var(--card);border:1px solid var(--line);height:26px;border-radius:4px;overflow:hidden}
+.bar .fl{height:100%;background:var(--blue)}.bar b{font-weight:600}.bar span{text-align:right;white-space:nowrap}
+.todo li{margin:8px 0}.todo b{color:var(--red)}
+.alt{background:var(--card)}
+footer{font-size:14px;color:var(--mut)}
+@media(prefers-reduced-motion:no-preference){.flow{stroke-dasharray:6 6;animation:f 1.4s linear infinite}@keyframes f{to{stroke-dashoffset:-12}}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+
+<header class="band hero"><div class="in">
+<h1>RemedIA: o LLM fica em quarentena, o núcleo é determinístico</h1>
+<p class="lead">A RemedIA orienta onde e como retirar remédio pelo SUS no DF. A resposta base sai de regras e dados oficiais. O LLM (Groq) só reescreve essa resposta quando a pessoa autoriza, e o texto dele passa por quatro validações antes de chegar ao app. O ciclo abaixo mostra como dados, avaliações, deploy e monitoramento se ligam.</p>
+<figure>
+<div class="dia"><svg viewBox="0 0 1040 300" role="img" aria-label="Ciclo de vida: fontes oficiais, dados versionados, gates de avaliação, deploy e monitoramento; o que falha no monitoramento volta como caso de teste e nova versão de prompt">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker>
+<marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ffcd07"/></marker></defs>
+<g color="#fff">
+<g id="hbx">
+<rect class="hb" x="20" y="70" width="150" height="110" rx="10"/><text class="t" x="95" y="104" text-anchor="middle">Fontes oficiais</text><text class="s" x="95" y="128" text-anchor="middle">InfoSaúde-DF,</text><text class="s" x="95" y="146" text-anchor="middle">RENAME, PFPB,</text><text class="s" x="95" y="164" text-anchor="middle">REME-DF, CEAF</text>
+<rect class="hb" x="232" y="70" width="150" height="110" rx="10"/><text class="t" x="307" y="104" text-anchor="middle">Dados versionados</text><text class="s" x="307" y="128" text-anchor="middle">snapshots e</text><text class="s" x="307" y="146" text-anchor="middle">manifests no git,</text><text class="s" x="307" y="164" text-anchor="middle">sempre via PR</text>
+<rect class="hb" x="444" y="70" width="150" height="110" rx="10"/><text class="t" x="519" y="104" text-anchor="middle">Gates de avaliação</text><text class="s" x="519" y="128" text-anchor="middle">guardrail, RAG,</text><text class="s" x="519" y="146" text-anchor="middle">segurança e</text><text class="s" x="519" y="164" text-anchor="middle">Fase 2A no CI</text>
+<rect class="hb" x="656" y="70" width="150" height="110" rx="10"/><text class="t" x="731" y="104" text-anchor="middle">Deploy</text><text class="s" x="731" y="128" text-anchor="middle">Railway: staging,</text><text class="s" x="731" y="146" text-anchor="middle">depois produção</text><text class="s" x="731" y="164" text-anchor="middle">(com aprovação)</text>
+<rect class="hb" x="868" y="70" width="150" height="110" rx="10"/><text class="t" x="943" y="104" text-anchor="middle">Monitoramento</text><text class="s" x="943" y="128" text-anchor="middle">logs sem conteúdo,</text><text class="s" x="943" y="146" text-anchor="middle">métricas com token,</text><text class="s" x="943" y="164" text-anchor="middle">canário A/B</text>
+</g>
+<path class="ar" d="M172 125H230" marker-end="url(#ah)"/><text class="l" x="201" y="114" text-anchor="middle">2x/dia</text>
+<path class="ar" d="M384 125H442" marker-end="url(#ah)"/><text class="l" x="413" y="114" text-anchor="middle">PR + CI</text>
+<path class="ar" d="M596 125H654" marker-end="url(#ah)"/><text class="l" x="625" y="114" text-anchor="middle">merge</text>
+<path class="ar" d="M808 125H866" marker-end="url(#ah)"/><text class="l" x="837" y="114" text-anchor="middle">uso real</text>
+<path class="flow" d="M943 182V240H519V184" stroke="#ffcd07" stroke-width="2" fill="none" marker-end="url(#ay)"/>
+<text class="s" x="731" y="266" text-anchor="middle" style="fill:#ffcd07;font-weight:600">falha vista no staging vira caso de teste e nova versão de prompt</text>
+<text class="l" x="20" y="40">offline / batch</text><text class="l" x="1018" y="40" text-anchor="end">online</text>
+<path d="M20 50H1018" stroke="#fff" stroke-opacity=".35" stroke-dasharray="2 6"/>
+</g></svg></div>
+<figcaption>Exemplo real do ciclo amarelo: em 10/12 o staging recusou textos do LLM (schema inválido, código interno no texto, resposta cortada). Cada recusa virou teste e uma nova versão de prompt (v1 → v2 → v3), sem mexer no gabarito dos datasets.</figcaption>
+</figure>
+</div></header>
+
+<nav class="scroll" aria-label="Seções"><a href="#pergunta">Caminho de uma pergunta</a><a href="#dados">Dados</a><a href="#cicd">CI/CD e ambientes</a><a href="#aval">Avaliação</a><a href="#obs">Observabilidade</a><a href="#pend">Pendências</a></nav>
+
+<section class="band" id="pergunta"><div class="in">
+<h2>Caminho de uma pergunta: o LLM é uma camada opcional</h2>
+<p>A faixa de cima sempre roda e já devolve uma resposta completa (o card determinístico). A faixa de baixo só roda com o consentimento "Autorizar IA externa". Se o texto do LLM não passa no validador, ou se o Groq não responde, o app recebe o card sozinho: o sistema falha fechado.</p>
+<figure>
+<div class="dia"><svg viewBox="0 0 1080 400" role="img" aria-label="Pergunta passa por API, guardrails e especialistas determinísticos; com consentimento, os blocos vão projetados para o Groq e o texto só chega ao app se passar no validador de quatro estágios">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="rt"/></marker></defs>
+<text class="l mut" x="20" y="34" style="fill:var(--mut)">sempre roda (determinístico)</text>
+<text class="l" x="20" y="226" style="fill:var(--mut)">só com consentimento (LLM em quarentena)</text>
+<path class="lane" d="M20 210H1060"/>
+<rect class="box" x="20" y="60" width="120" height="84" rx="8"/><text class="t" x="80" y="94" text-anchor="middle">App (Expo)</text><text class="s" x="80" y="116" text-anchor="middle">texto e PDF</text>
+<rect class="box" x="170" y="60" width="140" height="84" rx="8"/><text class="t" x="240" y="94" text-anchor="middle">API FastAPI</text><text class="s" x="240" y="116" text-anchor="middle">JWT, limites HTTP</text>
+<rect class="box" x="340" y="60" width="150" height="84" rx="8"/><text class="t" x="415" y="94" text-anchor="middle">Guardrails</text><text class="s" x="415" y="116" text-anchor="middle">PII, clínico, injeção</text>
+<rect class="box" x="520" y="60" width="160" height="84" rx="8"/><text class="t" x="600" y="88" text-anchor="middle">Especialistas</text><text class="s" x="600" y="108" text-anchor="middle">tabela DCB, estoque,</text><text class="s" x="600" y="125" text-anchor="middle">RAG BM25+TF-IDF+RRF</text>
+<rect class="box" x="880" y="60" width="180" height="84" rx="8"/><text class="t" x="970" y="94" text-anchor="middle">Resposta no app</text><text class="s" x="970" y="116" text-anchor="middle">card + texto opcional</text>
+<path class="ar" d="M142 102H168" marker-end="url(#a)"/><path class="ar" d="M312 102H338" marker-end="url(#a)"/><path class="ar" d="M492 102H518" marker-end="url(#a)"/>
+<path class="ar" d="M682 102H878" marker-end="url(#a)"/><text class="l" x="780" y="92" text-anchor="middle">card determinístico</text>
+<rect class="rbox" x="340" y="270" width="150" height="84" rx="8"/><text class="t rt" x="415" y="304" text-anchor="middle">Recusa segura</text><text class="s" x="415" y="326" text-anchor="middle">emergência → 192</text>
+<path class="rd" d="M415 146V268" marker-end="url(#ar)"/><text class="l rt" x="425" y="180">bloqueado</text>
+<rect class="llm" x="520" y="270" width="160" height="84" rx="8"/><text class="t" x="600" y="298" text-anchor="middle">Projeção Q-LLM</text><text class="s" x="600" y="318" text-anchor="middle">blocos sem IDs</text><text class="s" x="600" y="335" text-anchor="middle">internos (prompt v3)</text>
+<rect class="llm" x="720" y="270" width="130" height="84" rx="8"/><text class="t" x="785" y="304" text-anchor="middle">Groq</text><text class="s" x="785" y="326" text-anchor="middle">qwen3.8-27b</text>
+<rect class="llm" x="880" y="270" width="180" height="84" rx="8"/><text class="t" x="970" y="298" text-anchor="middle">Validador</text><text class="s" x="970" y="318" text-anchor="middle">término, JSON, schema</text><text class="s" x="970" y="335" text-anchor="middle">e pertinência</text>
+<path class="ar" d="M600 146V268" marker-end="url(#a)"/><text class="l" x="610" y="180">consentiu</text>
+<path class="ar" d="M682 312H718" marker-end="url(#a)"/><path class="ar" d="M852 312H878" marker-end="url(#a)"/>
+<path class="ar" d="M1010 268V146" marker-end="url(#a)"/><text class="l" x="1018" y="190">aprovado</text>
+<path class="rd" d="M930 268V170H860V106" marker-end="url(#ar)"/><text class="l rt" x="852" y="192" text-anchor="end">reprovado ou 429:</text><text class="l rt" x="852" y="207" text-anchor="end">só o card</text>
+</svg></div>
+<figcaption>A foto da receita fica só no aparelho (sem OCR, ADR 0002); só PDF digital vai para a API, que mascara os dados pessoais antes de ler. O LLM nunca escolhe a farmácia, o remédio nem a regra: ele recebe blocos já decididos pelas regras e só redige. Os IDs internos saem do texto antes do envio, e o validador exige que o modelo termine sozinho, JSON estrito, schema sem campos extras e que toda unidade, citação e bloco pertençam ao que as regras entregaram; código interno no texto também reprova (ADR 0014, SPEC-17).</figcaption>
+</figure>
+<div class="grid">
+<div class="cell"><h3>Guardrails de entrada</h3><p>Mascaramento de PII (CPF, CNS, RG, telefone, endereço, CID-10 e outros), regra clínica (emergência, ato médico) e detecção de injeção de prompt. Uma pergunta bloqueada não chega aos especialistas nem ao LLM.</p></div>
+<div class="cell"><h3>Recuperação</h3><p>Casamento exato na tabela canônica DCB e busca lexical híbrida (BM25 + TF-IDF fundidos por RRF) nos trechos normativos. Os trechos têm fonte e página, para citação.</p></div>
+<div class="cell"><h3>Consentimento por usuário</h3><p>"Autorizar IA externa" fica salvo no cadastro (Postgres no Railway, CPF guardado só como HMAC). Sem consentimento, nada da pergunta sai para o Groq.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" id="dados"><div class="in">
+<h2>Dados: só entram no sistema por PR</h2>
+<p>O estoque e as unidades do InfoSaúde-DF mudam todo dia. Um job agendado consulta a fonte pública e só abre PR quando os snapshots mudam de verdade. Uma DAG do Airflow roda toda semana as checagens de contrato e as avaliações determinísticas.</p>
+<figure>
+<div class="dia"><svg viewBox="0 0 1080 330" role="img" aria-label="Pipeline de dados: GitHub Actions sincroniza InfoSaúde e abre PR; DAG semanal do Airflow valida fonte e datasets, roda guardrail, benchmark e smoke de segurança e registra no MLflow">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="l" x="20" y="26" style="fill:var(--mut)">GitHub Actions, dias úteis 9h e 18h UTC</text>
+<rect class="box" x="20" y="40" width="170" height="70" rx="8"/><text class="t" x="105" y="70" text-anchor="middle">InfoSaúde-DF</text><text class="s" x="105" y="90" text-anchor="middle">fonte pública</text>
+<rect class="box" x="250" y="40" width="190" height="70" rx="8"/><text class="t" x="345" y="70" text-anchor="middle">infosaude_sync</text><text class="s" x="345" y="90" text-anchor="middle">CEAF + estabelecimentos</text>
+<rect class="box" x="500" y="40" width="190" height="70" rx="8"/><text class="t" x="595" y="70" text-anchor="middle">PR automático</text><text class="s" x="595" y="90" text-anchor="middle">só se o snapshot mudou</text>
+<rect class="box" x="750" y="40" width="310" height="70" rx="8"/><text class="t" x="905" y="70" text-anchor="middle">data/processed + manifests</text><text class="s" x="905" y="90" text-anchor="middle">a API carrega no boot</text>
+<path class="ar" d="M192 75H248" marker-end="url(#b)"/><path class="ar" d="M442 75H498" marker-end="url(#b)"/><path class="ar" d="M692 75H748" marker-end="url(#b)"/><text class="l" x="720" y="64" text-anchor="middle">merge</text>
+<text class="l" x="20" y="160" style="fill:var(--mut)">Airflow, DAG remedia_dados_avaliacao, segundas 10h UTC</text>
+<rect class="box" x="20" y="176" width="170" height="56" rx="8"/><text class="s" x="105" y="209" text-anchor="middle">consultar_infosaude</text>
+<rect class="box" x="250" y="176" width="190" height="56" rx="8"/><text class="s" x="345" y="209" text-anchor="middle">validar_infosaude</text>
+<rect class="box" x="20" y="256" width="170" height="56" rx="8"/><text class="s" x="105" y="289" text-anchor="middle">validar_datasets</text>
+<rect class="box" x="250" y="256" width="190" height="56" rx="8"/><text class="s" x="345" y="281" text-anchor="middle">avaliar_guardrail</text><text class="s" x="345" y="298" text-anchor="middle">benchmark_golden_v2</text>
+<rect class="box" x="500" y="256" width="190" height="56" rx="8"/><text class="s" x="595" y="289" text-anchor="middle">smoke_seguranca</text>
+<rect class="llm" x="750" y="256" width="310" height="56" rx="8"/><text class="t" x="905" y="281" text-anchor="middle">registrar_mlflow</text><text class="s" x="905" y="298" text-anchor="middle">evals/reports/mlflow.db</text>
+<path class="ar" d="M192 204H248" marker-end="url(#b)"/><text class="l" x="220" y="194" text-anchor="middle">contrato</text>
+<path class="ar" d="M192 284H248" marker-end="url(#b)"/>
+<path class="ar" d="M190 300C330 330 470 320 500 300" marker-end="url(#b)"/>
+<path class="ar" d="M442 270H470V240H720V270H748" marker-end="url(#b)"/><text class="l" x="595" y="232" text-anchor="middle">métricas do guardrail</text>
+</svg></div>
+<figcaption>As fontes oficiais estáticas (RENAME 2024, Farmácia Popular, REME-DF, manuais do CEAF) também ficam versionadas em <code>data/manifests</code>, com origem e hash. Nada é editado à mão em produção.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" id="cicd"><div class="in">
+<h2>CI/CD e ambientes: staging antes de produção</h2>
+<p>Todo código entra por PR revisado. O deploy no Railway é manual (CLI): primeiro staging, com teste real do LLM, e só depois produção, com aprovação do time. O APK de teste (EAS, perfil <code>preview</code>) aponta para o staging. O APK de produção fica para a entrega.</p>
+<table class="stack"><thead><tr><th>Workflow</th><th>Quando roda</th><th>O que barra</th></tr></thead><tbody>
+<tr><td><code>backend-ci</code></td><td>todo PR e push na main</td><td>ruff, formatação, mypy, cerca de 1.200 testes do pytest, validação de dados e datasets, gate Fase 2A e build Docker</td></tr>
+<tr><td><code>mobile-ci</code></td><td>todo PR e push na main</td><td>tipos (tsc), eslint e testes de segurança do app (Node 22)</td></tr>
+<tr><td><code>guardrail-eval</code></td><td>PR que mexe em guardrail</td><td>regressão na regra clínica (dataset de guardrail)</td></tr>
+<tr><td><code>rag-evaluation</code></td><td>PR que mexe em recuperação</td><td>contrato RAGAS e benchmark determinístico de recuperação</td></tr>
+<tr><td><code>security</code></td><td>todo PR, main e segundas</td><td>segredos (gitleaks) e CVEs (pip-audit) no backend e nos evals</td></tr>
+<tr><td><code>orquestracao</code></td><td>PR, main e manual</td><td>testes da DAG do Airflow</td></tr>
+<tr><td><code>infosaude-stock-sync</code></td><td>dias úteis 9h e 18h UTC</td><td>abre PR de snapshot; no PR valida o contrato da fonte</td></tr>
+<tr><td><code>pentest-strix</code></td><td>só manual</td><td>pentest com agente num alvo efêmero, com teto de gasto</td></tr>
+</tbody></table>
+<div class="grid">
+<div class="cell"><h3>Local</h3><p>Banco em memória, LLM desligado por padrão. Scans pesados e rodadas com LLM vão para a máquina da Eldorado.</p></div>
+<div class="cell"><h3>Staging (Railway)</h3><p>Postgres próprio, contas de teste, Groq ligado. Roda a main atual (Maestro com prompt v3).</p></div>
+<div class="cell"><h3>Produção (Railway)</h3><p>Groq ligado desde 08/12, ainda com o código de 08/12. A main só sobe depois que o time aprovar o staging.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" id="aval"><div class="in">
+<h2>Avaliação: gates fixos, gabarito intocável</h2>
+<p>As regras de integridade (ADR 0004) valem para todo o time: mudar o texto do prompt exige versão nova, e o gabarito dos datasets nunca é editado para um teste passar.</p>
+<table class="stack"><thead><tr><th>Avaliação</th><th>Dataset</th><th>Onde roda</th></tr></thead><tbody>
+<tr><td>Gate Fase 2A (Maestro)</td><td><code>fase2_adversarial_v1</code>, 103 casos</td><td><code>backend-ci</code> em todo PR</td></tr>
+<tr><td>Recuperação</td><td><code>golden_set_v2_consolidado</code></td><td>CI e Airflow</td></tr>
+<tr><td>Guardrail clínico</td><td><code>guardrail_clinico_v1</code></td><td>CI e Airflow → MLflow</td></tr>
+<tr><td>PII e injeção</td><td><code>pii_v1</code>, <code>injecao_v1</code>, variantes v1/v2</td><td>suíte de segurança</td></tr>
+<tr><td>Multimodal</td><td>sintético v1 e generalização v1</td><td>manual</td></tr>
+<tr><td>RAGAS e comparativo de braços</td><td>golden set, semana 3 e 4</td><td>máquina da Eldorado (com LLM)</td></tr>
+</tbody></table>
+<h3 style="margin-top:32px">Versões do prompt do Q-LLM no staging</h3>
+<p class="cap mut">Respostas do LLM aprovadas pelo validador em 5 perguntas reais (Groq, 40 s entre perguntas), 10/12/2026. A amostra é pequena: serve para pegar regressão, não para medir qualidade.</p>
+<div class="bars">
+<div class="bar"><b>v1</b><div class="tr"><div class="fl" style="width:0%"></div></div><span>0 de 5</span></div>
+<div class="bar"><b>v2</b><div class="tr"><div class="fl" style="width:20%"></div></div><span>1 de 5</span></div>
+<div class="bar"><b>v3</b><div class="tr"><div class="fl" style="width:100%"></div></div><span>5 de 5</span></div>
+</div>
+<p class="cap mut">v2 levou o contrato do validador (enums e limites) para o prompt. v3 limitou a 8 afirmações curtas, proibiu código interno no texto e subiu o teto de saída para 1.536 tokens.</p>
+</div></section>
+
+<section class="band" id="obs"><div class="in">
+<h2>Observabilidade: diagnosticar sem ler a pergunta do cidadão</h2>
+<div class="grid">
+<div class="cell"><h3>Logs estruturados</h3><p>Status da síntese, versão do prompt, latência do LLM e motivo da recusa. O erro de schema aparece só como <code>campo:tipo</code>, nunca com o conteúdo.</p></div>
+<div class="cell"><h3>Métricas</h3><p>O endpoint de métricas só responde fora do local com o cabeçalho <code>X-Observabilidade-Token</code>. Sem o token, devolve 404.</p></div>
+<div class="cell"><h3>Canário A/B</h3><p>Uma conta reservada faz as mesmas perguntas com e sem consentimento e sempre desliga o consentimento no fim. Compara o LLM com o determinístico em produção.</p></div>
+<div class="cell"><h3>Traces e experimentos</h3><p>Spans do OpenTelemetry sem a entrada bruta. As avaliações ficam registradas no MLflow, com parâmetros e métricas por execução.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" id="pend"><div class="in">
+<h2>Pendências de MLOps (10/12/2026)</h2>
+<ul class="todo">
+<li><b>Limite do Groq:</b> o plano gratuito aguenta cerca de 2 perguntas por minuto com o Maestro. Com vários usuários ao mesmo tempo volta o 429 (o app cai para o card, mas perde o texto). O time ainda precisa decidir se paga o plano.</li>
+<li><b>Produção:</b> promover a main (Maestro v3) só depois de aprovar o staging.</li>
+<li><b>Observabilidade:</b> configurar <code>APP_OBSERVABILIDADE_TOKEN</code> no Railway e criar a conta reservada do canário.</li>
+<li><b>Qualidade do texto:</b> a resposta da losartana sugere que não existe farmácia no DF (na verdade faltou informar a região), e a do representante não cita a declaração autorizadora.</li>
+<li><b>Segurança:</b> exceção temporária de CVEs do <code>orjson</code> no pip-audit, para tirar quando sair a correção; scans ZAP, Schemathesis e Strix na máquina da Eldorado.</li>
+</ul>
+<footer><p>Fontes: <code>.github/workflows</code>, <code>orquestracao/dags/remedia_dados_avaliacao.py</code>, <code>backend/app</code>, ADRs 0004, 0012 e 0014, e os testes no staging de 10/12/2026.</p></footer>
+</div></section>
+
+</body>
+</html>
