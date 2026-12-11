@@ -13,6 +13,10 @@ O **SUS Cidadão** é uma solução de Inteligência Artificial desenhada para e
 ---
 ## Arquitetura Técnica & Roadmap (7 Semanas)
 
+> **Esquema de MLOps e LLMOps:** [abrir a página com os diagramas](https://htmlpreview.github.io/?https://github.com/DESAFIO-2/development/blob/main/docs/architecture/arquitetura_mlops_llmops.html)
+> (ciclo de vida, caminho de uma pergunta, dados, CI/CD, avaliação e observabilidade).
+> Versão em texto: [fluxo de dados e arquitetura](docs/architecture/fluxo_de_dados_arquitetura.md).
+
 ```text
 [ Usuário ] ──> Receita estruturada (autocomplete DCB) + dúvida administrativa (RA / Região DF)
     │
