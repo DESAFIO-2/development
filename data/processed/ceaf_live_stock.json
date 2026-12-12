@@ -2,40 +2,41 @@
   "source_url": "https://info.saude.df.gov.br/saude-do-cidadao/painel-infosaude-farmacias-de-alto-custo/estoque-de-medicamentos/",
   "powerbi_api_endpoint": "https://wabi-brazil-south-api.analysis.windows.net/public/reports/querydata?synchronous=true",
   "resource_key": "a665320c-1f2b-43cd-8380-6d39f535daf9",
-  "panel_updated_at_utc": "2026-12-04T09:01:40+00:00",
-  "synced_at_utc": "2026-12-04T09:35:04.281858+00:00",
+  "panel_updated_at_utc": "2026-12-11T23:01:39+00:00",
+  "synced_at_utc": "2026-12-12T02:20:54.957950+00:00",
   "update_schedule": "Diária (00:00 BRT e atualização intradiária ~13:45-14:37 BRT)",
   "total_records": 857,
   "distinct_medications": 294,
   "stock_by_status": {
-    "COM ESTOQUE": 593,
-    "SEM DEMANDA": 96,
-    "SEM ESTOQUE": 72,
-    "PROGRAMADO - SEM ESTOQUE": 4,
-    "PROGRAMADO - COM ESTOQUE": 84,
-    "RECÉM PADRONIZADO": 7,
-    "INDISPONÍVEL": 1
+    "COM ESTOQUE": 588,
+    "SEM DEMANDA": 94,
+    "SEM ESTOQUE": 78,
+    "RECÉM PADRONIZADO": 8,
+    "PROGRAMADO - COM ESTOQUE": 86,
+    "INDISPONÍVEL": 1,
+    "PROGRAMADO - SEM ESTOQUE": 2
   },
   "stock_by_unit": {
     "Asa Sul": {
       "COM ESTOQUE": 200,
-      "SEM ESTOQUE": 30,
-      "SEM DEMANDA": 27,
-      "PROGRAMADO - SEM ESTOQUE": 4,
-      "PROGRAMADO - COM ESTOQUE": 28,
-      "RECÉM PADRONIZADO": 2
+      "SEM ESTOQUE": 31,
+      "SEM DEMANDA": 26,
+      "PROGRAMADO - COM ESTOQUE": 31,
+      "RECÉM PADRONIZADO": 2,
+      "PROGRAMADO - SEM ESTOQUE": 1
     },
     "Ceilândia": {
-      "COM ESTOQUE": 197,
-      "SEM ESTOQUE": 23,
+      "COM ESTOQUE": 194,
+      "SEM ESTOQUE": 25,
       "SEM DEMANDA": 32,
-      "PROGRAMADO - COM ESTOQUE": 30,
-      "RECÉM PADRONIZADO": 2
+      "RECÉM PADRONIZADO": 3,
+      "PROGRAMADO - COM ESTOQUE": 29,
+      "PROGRAMADO - SEM ESTOQUE": 1
     },
     "Gama": {
-      "COM ESTOQUE": 196,
-      "SEM DEMANDA": 37,
-      "SEM ESTOQUE": 19,
+      "COM ESTOQUE": 194,
+      "SEM DEMANDA": 36,
+      "SEM ESTOQUE": 22,
       "PROGRAMADO - COM ESTOQUE": 26,
       "RECÉM PADRONIZADO": 3,
       "INDISPONÍVEL": 1
@@ -325,7 +326,7 @@
       "cod_produto": "13803",
       "desc_produto": "AMANTADINA 100 MG COMP GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -334,7 +335,7 @@
       "cod_produto": "13803",
       "desc_produto": "AMANTADINA 100 MG COMP GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1135,7 +1136,7 @@
       "cod_produto": "23607",
       "desc_produto": "SALMETEROL, XINAFOATO + FLUTICASONA 50 + 500 MCG/DOSE AEROSSOL ORAL 60 DOSES ELENCO ESTADUAL",
       "unidade": "Ceilândia",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "RECÉM PADRONIZADO",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1387,7 +1388,7 @@
       "cod_produto": "30990",
       "desc_produto": "DEFERIPRONA 500 MG COMP GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1450,7 +1451,7 @@
       "cod_produto": "32161",
       "desc_produto": "AMBRISENTANA 10 MG COMP REV GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1567,7 +1568,7 @@
       "cod_produto": "35337",
       "desc_produto": "DICLORIDRATO DE SAPROPTERINA 100 MG COMP GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1846,7 +1847,7 @@
       "cod_produto": "37995",
       "desc_produto": "DUPILUMABE 200 MG SOLUÇÃO INJETÁVEL (POR SERINGA PREENCHIDA) 1,14 ML ELENCO ESTADUAL",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1963,7 +1964,7 @@
       "cod_produto": "38399",
       "desc_produto": "SELEXIPAGUE 200 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1981,7 +1982,7 @@
       "cod_produto": "38401",
       "desc_produto": "SELEXIPAGUE 800 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2053,7 +2054,7 @@
       "cod_produto": "38598",
       "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2071,7 +2072,7 @@
       "cod_produto": "38598",
       "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
       "unidade": "Gama",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2143,7 +2144,7 @@
       "cod_produto": "38856",
       "desc_produto": "NINTEDANIBE (ESILATO) CÁPSULA MOLE 150 MG",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2152,7 +2153,7 @@
       "cod_produto": "38856",
       "desc_produto": "NINTEDANIBE (ESILATO) CÁPSULA MOLE 150 MG",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2260,7 +2261,7 @@
       "cod_produto": "39004",
       "desc_produto": "SELEXIPAGUE 1400 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2287,7 +2288,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2296,7 +2297,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2305,7 +2306,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2665,15 +2666,6 @@
       "cod_produto": "5292",
       "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5292",
-      "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
-      "unidade": "Ceilândia",
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
@@ -2682,6 +2674,15 @@
     {
       "cod_produto": "5292",
       "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5292",
+      "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
       "unidade": "Gama",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
@@ -2746,7 +2747,7 @@
       "cod_produto": "5561",
       "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2764,7 +2765,7 @@
       "cod_produto": "5561",
       "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
       "unidade": "Gama",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -4582,15 +4583,6 @@
       "cod_produto": "MS20187",
       "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
-      "origem_abastecimento": "Ministério da Saúde",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "MS20187",
-      "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
-      "unidade": "Ceilândia",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
@@ -4599,6 +4591,15 @@
     {
       "cod_produto": "MS20187",
       "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "Ministério da Saúde",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "MS20187",
+      "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
       "unidade": "Gama",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
@@ -6043,7 +6044,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "2026-12-04 00:00:00-03"
+      "ultima_atualizacao": "2026-12-11 00:00:00-03"
     },
     {
       "cod_produto": "MS35706",
@@ -6052,7 +6053,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "2026-12-04 00:00:00-03"
+      "ultima_atualizacao": "2026-12-11 00:00:00-03"
     },
     {
       "cod_produto": "MS35706",
@@ -6061,7 +6062,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "04/12/2026 06:01:40"
+      "ultima_atualizacao": "11/12/2026 20:01:39"
     },
     {
       "cod_produto": "MS36095",
@@ -6391,7 +6392,7 @@
       "cod_produto": "MS38249",
       "desc_produto": "RISANQUIZUMABE 150 MG/ML SOLUÇÂO INJETÁVEL (CANETA APLICADORA) 1 ML GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6400,7 +6401,7 @@
       "cod_produto": "MS38249",
       "desc_produto": "RISANQUIZUMABE 150 MG/ML SOLUÇÃO INJETÁVEL C/ SISTEMA DE APLICA GRUPO 1.A",
       "unidade": "Ceilândia",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6409,7 +6410,7 @@
       "cod_produto": "MS38250",
       "desc_produto": "UPADACITINIBE 15 MG COMPRIMIDO DE LIBERAÇÃO PROLONGADA GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6895,7 +6896,7 @@
       "cod_produto": "MS5276",
       "desc_produto": "RIVASTIGMINA 1,5 MG CAP GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
