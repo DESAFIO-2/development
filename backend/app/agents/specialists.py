@@ -335,6 +335,8 @@ def _serializar_unidade(loc: PharmacyLocationDTO) -> dict[str, Any]:
         "subarea": loc.subarea,
         "phone": loc.phone,
         "cep": loc.cep,
+        "latitude": loc.latitude,
+        "longitude": loc.longitude,
         "coord_verified": loc.coord_verified,
         "stock_realtime": loc.stock_realtime,
         "google_maps_url": loc.google_maps_url,
@@ -790,7 +792,8 @@ def executar_especialista_territorial(
             "pfpb": {
                 "status": pfpb_status,
                 "stock_realtime": False,
-                "coord_verified": False,
+                "coord_verified": bool(pfpb_estabelecimentos)
+                and all(bool(e.get("coord_verified")) for e in pfpb_estabelecimentos),
                 "source_declared_updated_at": pfpb_updated_at,
                 "estabelecimentos": pfpb_estabelecimentos,
             },

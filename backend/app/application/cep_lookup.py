@@ -13,7 +13,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-from app.domain.cep_ubs import PublicUnitsCatalog, Territorio, Unidade, normalizar_cep
+from app.domain.cep_ubs import PublicUnitsCatalog, Territorio, Unidade, normalizar_cep, ponto_valido
 
 
 @dataclass(frozen=True)
@@ -63,9 +63,17 @@ class ResolveCepToUbsUseCase:
         self.ttl = ttl
         self.max_cache = max_cache
         self._chave = secrets.token_bytes(32)
-        self._cache: OrderedDict[bytes, tuple[float, CepLookupResponse]] = OrderedDict()
+        self._cache: OrderedDict[
+            bytes, tuple[float, CepLookupResponse, tuple[float, float] | None]
+        ] = OrderedDict()
 
     async def resolver(self, cep: str) -> CepLookupResponse | None:
+        resolved = await self.resolver_com_coordenadas(cep)
+        return resolved[0] if resolved is not None else None
+
+    async def resolver_com_coordenadas(
+        self, cep: str
+    ) -> tuple[CepLookupResponse, tuple[float, float] | None] | None:
         cep = normalizar_cep(cep)
         if not 700 <= int(cep[:3]) <= 736:
             return None
@@ -73,20 +81,28 @@ class ResolveCepToUbsUseCase:
         cached = self._cache.pop(chave, None)
         if cached and self.relogio() < cached[0]:
             self._cache[chave] = cached
-            return cached[1].model_copy(deep=True)
+            return cached[1].model_copy(deep=True), cached[2]
 
         local = await self.provider.consultar(cep)
         resultado = self._sugerir(cep, local)
         if resultado is None:
             return None
+        coords = (
+            (local.latitude, local.longitude)
+            if local
+            and local.latitude is not None
+            and local.longitude is not None
+            and ponto_valido(local.latitude, local.longitude)
+            else None
+        )
         # Sem resposta dos provedores (timeout/erro), a faixa de CEP é um paliativo:
         # não fica 24 h no cache, senão a sugestão grossa vence a referência
         # territorial mesmo depois que os serviços voltam.
         if not (local is None and resultado.fonte == "faixa_cep"):
-            self._cache[chave] = (self.relogio() + self.ttl, resultado)
+            self._cache[chave] = (self.relogio() + self.ttl, resultado, coords)
             while len(self._cache) > self.max_cache:
                 self._cache.popitem(last=False)
-        return resultado.model_copy(deep=True)
+        return resultado.model_copy(deep=True), coords
 
     def _sugerir(self, cep: str, local: LocalizacaoCep | None) -> CepLookupResponse | None:
         if local and local.cnes_referencia:

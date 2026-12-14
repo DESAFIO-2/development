@@ -132,6 +132,11 @@ class EstabelecimentoPfpbDTO(BaseModel):
     address: str
     ra_canonica: str | None = None
     phone: str | None = None
+    cep: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    coord_verified: bool = False
+    google_maps_url: str | None = None
 
 
 class RedeCredenciadaPfpbPayload(BaseModel):
@@ -141,7 +146,7 @@ class RedeCredenciadaPfpbPayload(BaseModel):
 
     ra_consultada: str | None = None
     stock_realtime: Literal[False] = False
-    coord_verified: Literal[False] = False
+    coord_verified: bool = False
     source_declared_updated_at: str | None = None
     notice: str | None = None
     estabelecimentos: tuple[EstabelecimentoPfpbDTO, ...] = ()

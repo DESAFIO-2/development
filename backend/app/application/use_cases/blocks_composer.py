@@ -522,6 +522,23 @@ def _montar_blocos_operacionais(
                         address=str(u.get("address") or ""),
                         ra_canonica=str(u["ra_canonica"]) if u.get("ra_canonica") else None,
                         phone=str(u["phone"]) if u.get("phone") else None,
+                        cep=str(u["cep"]) if u.get("cep") else None,
+                        latitude=(
+                            float(u["latitude"])
+                            if u.get("latitude") is not None
+                            and not isinstance(u.get("latitude"), bool)
+                            else None
+                        ),
+                        longitude=(
+                            float(u["longitude"])
+                            if u.get("longitude") is not None
+                            and not isinstance(u.get("longitude"), bool)
+                            else None
+                        ),
+                        coord_verified=bool(u.get("coord_verified", False)),
+                        google_maps_url=(
+                            str(u["google_maps_url"]) if u.get("google_maps_url") else None
+                        ),
                     )
                     for u in pfpb_data.get("estabelecimentos", [])
                 )
@@ -560,6 +577,7 @@ def _montar_blocos_operacionais(
                         summary=resumo_pfpb,
                         payload=RedeCredenciadaPfpbPayload(
                             ra_consultada=str(ra_label) if ra_label else None,
+                            coord_verified=bool(estabs) and all(e.coord_verified for e in estabs),
                             source_declared_updated_at=(
                                 str(pfpb_data["source_declared_updated_at"])
                                 if pfpb_data.get("source_declared_updated_at")

@@ -9,10 +9,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.application.cep_lookup import LocalizacaoCep, ResolveCepToUbsUseCase
 from app.application.pharmacy_stock import SnapshotIndisponivelError
+from app.core.telemetry import REDIGIDO, redigir_query
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
     LocalPharmacyStockRepository,
 )
+from app.infrastructure.persistence.repositories.public_units_catalog import carregar_catalogo_ubs
 from app.main import app
 
 
@@ -593,3 +596,83 @@ def test_find_nearby_usa_ra_canonica_e_ceaf_expande_abreviacoes_sem_confundir_vi
     assert real.total == 228
     braz = LocalPharmacyStockRepository().find_nearby(ra="Brazlândia", limite=25)
     assert any(it.cnes == "0010545" for it in braz.items)
+
+
+def test_nearby_pfpb_distancia_cep_e_raio_sem_inventar_coordenadas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalogo = carregar_catalogo_ubs()
+
+    class _ProvedorCepFake:
+        def __init__(self, local: LocalizacaoCep | None) -> None:
+            self.local = local
+
+        async def consultar(self, cep: str) -> LocalizacaoCep | None:
+            return self.local
+
+    # Ponto verificado em Ceilândia QNM 12 (-15.8136693, -48.1065005).
+    with TestClient(app) as client:
+        resp_gps = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "pfpb", "lat": -15.8136693, "lng": -48.1065005, "raio_km": 1.0},
+        )
+        assert resp_gps.status_code == 200
+        dados_gps = resp_gps.json()
+        assert dados_gps["total"] >= 1
+        assert all(
+            item["coord_verified"] is True
+            and item["stock_realtime"] is False
+            and item["distance_km"] is not None
+            and item["distance_km"] <= 1.0
+            for item in dados_gps["items"]
+        )
+
+        # CEP com coordenada verificada -> calcula distância e aplica raio_km.
+        resolver_coords = ResolveCepToUbsUseCase(
+            catalogo,
+            _ProvedorCepFake(
+                LocalizacaoCep(
+                    fonte="ses_df",
+                    ra="Ceilândia",
+                    latitude=-15.8136693,
+                    longitude=-48.1065005,
+                )
+            ),
+        )
+        monkeypatch.setattr("app.api.routes.pharmacies.get_cep_lookup", lambda: resolver_coords)
+        resp_cep_coords = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "cep": "72210-120", "raio_km": 2.0, "limite": 20},
+        )
+        assert resp_cep_coords.status_code == 200
+        dados_cep = resp_cep_coords.json()
+        assert dados_cep["total"] >= 1
+        assert "72210" not in dados_cep["ra"]
+        assert all(
+            item["coord_verified"] is True
+            and item["distance_km"] is not None
+            and item["distance_km"] <= 2.0
+            for item in dados_cep["items"]
+        )
+        distancias = [item["distance_km"] for item in dados_cep["items"]]
+        assert distancias == sorted(distancias)
+
+        # CEP sem coordenadas -> fallback por ra_canonica sem inventar distance_km.
+        resolver_sem_coords = ResolveCepToUbsUseCase(
+            catalogo,
+            _ProvedorCepFake(LocalizacaoCep(fonte="viacep", ra="Planaltina", bairro="Planaltina")),
+        )
+        monkeypatch.setattr("app.api.routes.pharmacies.get_cep_lookup", lambda: resolver_sem_coords)
+        resp_fallback = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "pfpb", "cep": "73330-002", "raio_km": 3.0, "limite": 50},
+        )
+        assert resp_fallback.status_code == 200
+        dados_fb = resp_fallback.json()
+        assert dados_fb["ra"] == "Planaltina"
+        assert dados_fb["total"] >= 1
+        assert all(item["ra_canonica"] == "Planaltina" for item in dados_fb["items"])
+        assert all(item["distance_km"] is None for item in dados_fb["items"])
+        assert any(item["coord_verified"] is False for item in dados_fb["items"])
+
+        assert redigir_query("cep=72210-120&raio_km=2.0") == f"cep={REDIGIDO}&raio_km={REDIGIDO}"

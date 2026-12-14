@@ -564,7 +564,10 @@ def _validar_contrato_blocos(
                 motivos.append("BLOCO_ESTOQUE_SUPRIMIDO_COM_UNIDADES")
         elif isinstance(pl, RedeCredenciadaPfpbPayload):
             tem_pfpb = True
-            if pl.stock_realtime or pl.coord_verified:
+            esperado_coord_bloco = bool(pl.estabelecimentos) and all(
+                e.coord_verified for e in pl.estabelecimentos
+            )
+            if pl.stock_realtime or pl.coord_verified != esperado_coord_bloco:
                 motivos.append("BLOCO_PFPB_FLAGS_INVALIDAS")
 
     if stock_statuses or tem_pfpb:

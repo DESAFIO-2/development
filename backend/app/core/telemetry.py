@@ -36,6 +36,7 @@ PARAMETROS_QUERY_PERMITIDOS = frozenset(
         "codigo_produto",
         "cnes",
         "cep",
+        "raio_km",
     }
 )
 

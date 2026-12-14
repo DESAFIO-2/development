@@ -10,6 +10,10 @@ from typing import Any
 
 from app.application.pharmacy_stock import PharmacyLocationDTO, SnapshotIndisponivelError
 from app.core.config import settings
+from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
+    _optional_float,
+    haversine_km,
+)
 from app.retrieval.lexical_retrievers import BM25Retriever
 from app.retrieval.schemas import NormativeChunkDTO
 from app.retrieval.text_normalizer import normalizar_texto_pt
@@ -120,7 +124,16 @@ class LocalPfpbRepository:
             raise ValueError("Catálogo PFPB divergente")
         return rows, BM25Retriever(documents), release["source"]["source_declared_updated_at"]
 
-    def search(self, *, ra: str, q: str, cnpj: str = "") -> list[PharmacyLocationDTO]:
+    def search(
+        self,
+        *,
+        ra: str,
+        q: str,
+        cnpj: str = "",
+        lat: float | None = None,
+        lng: float | None = None,
+        raio_km: float | None = None,
+    ) -> list[PharmacyLocationDTO]:
         rows, index, updated_at = self._load()
         ids = (
             [hit.chunk_id for hit in index.search(q, top_k=len(rows), min_score=0.01)]
@@ -128,27 +141,66 @@ class LocalPfpbRepository:
             else sorted(rows, key=lambda key: (normalizar_texto_pt(rows[key]["name"]), key))
         )
         ra_normalizada = normalizar_texto_pt(ra.removesuffix(" - DF"))
-        return [
-            PharmacyLocationDTO(
-                cnes="",
-                establishment_id=key,
-                rede="pfpb",
-                name=row["name"],
-                address=row["address"],
-                neighborhood_or_ra=row["bairro_original"] or row["ra_canonica"] or "",
-                pharmacy_type="Farmácia Popular",
-                ra_canonica=row["ra_canonica"],
-                subarea=row["subarea"],
-                coord_verified=False,
-                coordinates_verified=False,
-                stock_realtime=False,
-                source_declared_updated_at=updated_at,
+        has_gps = lat is not None and lng is not None
+        resultados: list[PharmacyLocationDTO] = []
+        for key in ids:
+            row = rows[key]
+            if cnpj and row["cnpj_digits"] != cnpj:
+                continue
+            if ra_normalizada and normalizar_texto_pt(row["ra_canonica"] or "") != ra_normalizada:
+                continue
+            row_lat = _optional_float(row.get("latitude"))
+            row_lng = _optional_float(row.get("longitude"))
+            verified = (
+                bool(row.get("coord_verified")) and row_lat is not None and row_lng is not None
             )
-            for key in ids
-            if (row := rows[key])
-            and (not cnpj or row["cnpj_digits"] == cnpj)
-            and (
-                not ra_normalizada
-                or normalizar_texto_pt(row["ra_canonica"] or "") == ra_normalizada
+            if not verified:
+                row_lat = None
+                row_lng = None
+            dist_km: float | None = None
+            if (
+                lat is not None
+                and lng is not None
+                and verified
+                and row_lat is not None
+                and row_lng is not None
+            ):
+                dist_km = round(haversine_km(lat, lng, row_lat, row_lng), 2)
+            if has_gps and raio_km is not None and (dist_km is None or dist_km > raio_km):
+                continue
+            cep_val = row.get("cep")
+            phone_val = row.get("phone")
+            maps_val = row.get("google_maps_url")
+            resultados.append(
+                PharmacyLocationDTO(
+                    cnes="",
+                    establishment_id=key,
+                    rede="pfpb",
+                    name=row["name"],
+                    address=row["address"],
+                    neighborhood_or_ra=row["bairro_original"] or row["ra_canonica"] or "",
+                    pharmacy_type="Farmácia Popular",
+                    latitude=row_lat,
+                    longitude=row_lng,
+                    google_maps_url=maps_val if isinstance(maps_val, str) else "",
+                    distance_km=dist_km,
+                    ra_canonica=row["ra_canonica"],
+                    subarea=row["subarea"],
+                    cep=cep_val if isinstance(cep_val, str) and cep_val else None,
+                    phone=phone_val if isinstance(phone_val, str) and phone_val else None,
+                    coord_verified=verified,
+                    coordinates_verified=verified,
+                    stock_realtime=False,
+                    source_declared_updated_at=updated_at,
+                )
             )
-        ]
+        if has_gps:
+            resultados.sort(
+                key=lambda item: (
+                    item.distance_km is None,
+                    item.distance_km if item.distance_km is not None else float("inf"),
+                    normalizar_texto_pt(item.name),
+                    item.establishment_id or "",
+                )
+            )
+        return resultados
