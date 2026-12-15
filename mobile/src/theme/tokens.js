@@ -82,4 +82,12 @@ const fontFamily = {
   'serif-semibold': ['Newsreader_600SemiBold'],
 };
 
-module.exports = { colors, fontSize, fontFamily };
+const borderRadius = {
+  DEFAULT: '4px',
+  lg: '8px',
+  xl: '12px',
+  '2xl': '16px',
+  full: '9999px',
+};
+
+module.exports = { colors, fontSize, fontFamily, borderRadius };

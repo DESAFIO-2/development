@@ -11,7 +11,7 @@ import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
 import { type Receita, situacaoReceita, type StatusReceita } from '@/state/dados';
 import { accentBorder, shadow } from '@/theme/shadows';
-import { colors } from '@/theme/tokens';
+import { gradients } from '@/theme/gradients';
 
 type Filtro = 'ativas' | 'vencendo' | 'historico';
 
@@ -60,7 +60,7 @@ function ReceitaCard({
       style={[r.status === 'vencendo' ? shadow.lg : shadow.sm, accentBorder(r.status === 'vencendo' ? 0.3 : 0.2)]}>
       {r.status === 'vencendo' && (
         <LinearGradient
-          colors={[colors.tertiary, colors['tertiary-fixed-dim'], colors.tertiary]}
+          colors={gradients.warmHero}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
           className="absolute inset-x-0 top-0 h-1"

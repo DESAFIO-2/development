@@ -1,4 +1,4 @@
-const { colors, fontSize, fontFamily } = require('./src/theme/tokens');
+const { colors, fontSize, fontFamily, borderRadius } = require('./src/theme/tokens');
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -9,13 +9,7 @@ module.exports = {
       colors,
       fontSize,
       fontFamily,
-      borderRadius: {
-        DEFAULT: '4px',
-        lg: '8px',
-        xl: '12px',
-        '2xl': '16px',
-        full: '9999px',
-      },
+      borderRadius,
     },
   },
   plugins: [],

@@ -10,7 +10,7 @@ import { maskCpf, TextField } from '@/components/ui/text-field';
 import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
 import { shadow } from '@/theme/shadows';
-import { colors } from '@/theme/tokens';
+import { gradients } from '@/theme/gradients';
 
 export default function Login() {
   const insets = useSafeAreaInsets();
@@ -65,7 +65,7 @@ export default function Login() {
 
         {/* Cartão de boas-vindas */}
         <LinearGradient
-          colors={[colors.primary, colors['primary-container'], colors.primary]}
+          colors={gradients.brandHero}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           className="overflow-hidden rounded-2xl p-5"
