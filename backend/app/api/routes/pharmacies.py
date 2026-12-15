@@ -16,9 +16,11 @@ from app.api.schemas.erro import (
 from app.application.pharmacy_stock import (
     CeafStockResponseDTO,
     NearbyPharmaciesResponseDTO,
+    NearbyScopeApplied,
     PharmacyLocationDTO,
     PharmacyNetwork,
     PharmacyStockRepositoryPort,
+    SusPharmacyCategory,
     UbsStockResponse,
 )
 from app.container import get_cep_lookup, get_services
@@ -30,6 +32,26 @@ from app.infrastructure.persistence.repositories.ubs_stock_repository import Loc
 from app.retrieval.text_normalizer import normalizar_texto_pt
 
 router = APIRouter(prefix="/api/v1", tags=["pharmacies"])
+
+
+def _corresponde_tipo_sus(item: PharmacyLocationDTO, tipo_sus: SusPharmacyCategory) -> bool:
+    if tipo_sus == "todos":
+        return True
+    categoria = normalizar_texto_pt(item.unit_category or "")
+    tipo_norm = normalizar_texto_pt(item.pharmacy_type or "")
+    if tipo_sus == "ubs":
+        if categoria:
+            return categoria == "ubs"
+        return (
+            "alto custo" not in tipo_norm
+            and "ceaf" not in tipo_norm
+            and ("ubs" in tipo_norm or "basica" in tipo_norm)
+        )
+    if tipo_sus == "alto_custo":
+        if categoria:
+            return categoria == "ceaf"
+        return "alto custo" in tipo_norm or "especializado" in tipo_norm or "ceaf" in tipo_norm
+    return True
 
 
 def _stock_repo() -> PharmacyStockRepositoryPort:
@@ -62,6 +84,7 @@ async def nearby_pharmacies(
     ),
     limite: int = Query(default=8, ge=1, le=50),
     rede: PharmacyNetwork = "sus_df",
+    tipo_sus: SusPharmacyCategory = "todos",
     offset: int = Query(default=0, ge=0),
 ) -> NearbyPharmaciesResponseDTO:
     """Lista unidades públicas e farmácias do DF próximas ou associadas à RA."""
@@ -95,7 +118,17 @@ async def nearby_pharmacies(
             ) from None
         if cep_resolvido is None:
             if not ra_segura:
-                return _paginar([], "Fora do Distrito Federal", rede, offset, limite, total=0)
+                return _paginar(
+                    [],
+                    "Fora do Distrito Federal",
+                    rede,
+                    offset,
+                    limite,
+                    total=0,
+                    tipo_sus=tipo_sus,
+                    escopo_aplicado="df",
+                    raio_km_aplicado=None,
+                )
         else:
             cep_resp, coords = cep_resolvido
             if not ra_rotulo:
@@ -105,6 +138,13 @@ async def nearby_pharmacies(
             elif not ra_segura:
                 ra_segura = cep_resp.ra_canonica
 
+    has_gps = lat is not None and lng is not None
+    perimetro_ativo = has_gps and raio_km is not None
+    escopo_aplicado: NearbyScopeApplied = (
+        "perimetro" if perimetro_ativo else ("ra" if ra_segura else "df")
+    )
+    raio_km_aplicado = raio_km if perimetro_ativo else None
+
     if rede == "pfpb":
         pfpb_items = _pfpb_repo().search(
             ra=ra_segura,
@@ -113,11 +153,23 @@ async def nearby_pharmacies(
             lng=lng,
             raio_km=raio_km,
         )
-        return _paginar(pfpb_items, ra_rotulo or ra_segura, rede, offset, limite)
+        return _paginar(
+            pfpb_items,
+            ra_rotulo or ra_segura,
+            rede,
+            offset,
+            limite,
+            tipo_sus=tipo_sus,
+            escopo_aplicado=escopo_aplicado,
+            raio_km_aplicado=raio_km_aplicado,
+        )
 
     repo = _stock_repo()
-    has_gps = lat is not None and lng is not None
-    janela = max(offset + limite, 500) if has_gps and raio_km is not None else offset + limite
+    janela = (
+        max(offset + limite, 500)
+        if (perimetro_ativo or rede == "todas" or tipo_sus != "todos")
+        else offset + limite
+    )
     sus = repo.find_nearby(ra=ra_segura, q=q_seguro, lat=lat, lng=lng, limite=janela)
     sus_items = (
         [
@@ -127,9 +179,11 @@ async def nearby_pharmacies(
             and it.distance_km is not None
             and it.distance_km <= raio_km
         ]
-        if has_gps and raio_km is not None
+        if perimetro_ativo and raio_km is not None
         else sus.items
     )
+    if tipo_sus != "todos":
+        sus_items = [it for it in sus_items if _corresponde_tipo_sus(it, tipo_sus)]
     pfpb = (
         _pfpb_repo().search(
             ra=ra_segura,
@@ -141,20 +195,35 @@ async def nearby_pharmacies(
         if rede == "todas"
         else []
     )
-    if rede == "todas" and has_gps:
-        combinados = sorted(
-            sus_items + pfpb,
-            key=lambda it: (
-                it.distance_km is None,
-                it.distance_km if it.distance_km is not None else float("inf"),
-                normalizar_texto_pt(it.name),
-            ),
-        )
+    if rede == "todas":
+        if has_gps:
+            combinados = sorted(
+                sus_items + pfpb,
+                key=lambda it: (
+                    it.distance_km is None,
+                    it.distance_km if it.distance_km is not None else float("inf"),
+                    not bool(it.coord_verified),
+                    0 if it.rede == "sus_df" else 1,
+                    normalizar_texto_pt(it.name),
+                    it.cnes or it.establishment_id or "",
+                ),
+            )
+        else:
+            combinados = sorted(
+                sus_items + pfpb,
+                key=lambda it: (
+                    not bool(it.coord_verified),
+                    0 if it.rede == "sus_df" else 1,
+                    normalizar_texto_pt(it.name),
+                    it.cnes or it.establishment_id or "",
+                ),
+            )
+        total_combinado = (
+            len(sus_items) if (perimetro_ativo or tipo_sus != "todos") else sus.total
+        ) + len(pfpb)
     else:
-        combinados = sus_items + pfpb
-    # Sem raio, `sus.items` vem cortado na janela da página: o total da rede SUS é `sus.total`,
-    # senão o total mudaria a cada página. Com raio, a janela já cobre todas as unidades.
-    total_combinado = (len(sus_items) if has_gps and raio_km is not None else sus.total) + len(pfpb)
+        combinados = sus_items
+        total_combinado = len(sus_items) if (perimetro_ativo or tipo_sus != "todos") else sus.total
 
     return _paginar(
         combinados,
@@ -164,6 +233,9 @@ async def nearby_pharmacies(
         limite,
         total=total_combinado,
         schedule=sus.update_schedule,
+        tipo_sus=tipo_sus,
+        escopo_aplicado=escopo_aplicado,
+        raio_km_aplicado=raio_km_aplicado,
     )
 
 
@@ -180,12 +252,18 @@ def _paginar(
     *,
     total: int | None = None,
     schedule: str | None = None,
+    tipo_sus: SusPharmacyCategory = "todos",
+    escopo_aplicado: NearbyScopeApplied = "df",
+    raio_km_aplicado: float | None = None,
 ) -> NearbyPharmaciesResponseDTO:
     total = len(items) if total is None else total
     fim = offset + limite
     return NearbyPharmaciesResponseDTO(
         ra=ra or "Distrito Federal",
         rede=rede,
+        tipo_sus=tipo_sus,
+        escopo_aplicado=escopo_aplicado,
+        raio_km_aplicado=raio_km_aplicado,
         offset=offset,
         limite=limite,
         total=total,
@@ -213,7 +291,14 @@ def pfpb_pharmacies(
     ra_segura = guardrail.desidentificar_dados_pessoais(ra).texto_sanitizado if ra else ""
     q_seguro = guardrail.desidentificar_dados_pessoais(q).texto_sanitizado if q else ""
     items = _pfpb_repo().search(ra=ra_segura, q=q_seguro, cnpj=cnpj)
-    return _paginar(items, ra_segura, "pfpb", offset, limite)
+    return _paginar(
+        items,
+        ra_segura,
+        "pfpb",
+        offset,
+        limite,
+        escopo_aplicado="ra" if ra_segura else "df",
+    )
 
 
 @router.get(

@@ -89,6 +89,7 @@ _CEAF_ABREVIACOES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bliof\b"), "liofilizado"),
 )
 _DOSE_UNIDADE_RE = re.compile(r"(\d)(mcg|mg|ui|ml|g)\b")
+_UBS_NUM_RE = re.compile(r"\bubs\s+0+(\d+)\b")
 
 
 def _normalizar_termos_ceaf(texto: str) -> str:
@@ -277,7 +278,7 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
             )
 
         clean_ra = normalizar_texto_pt(ra.replace(" - DF", ""))
-        clean_q = normalizar_texto_pt(q)
+        clean_q = _UBS_NUM_RE.sub(r"ubs \1", normalizar_texto_pt(q))
         scored: list[tuple[float, PharmacyLocationDTO]] = []
 
         for row in rows:
@@ -299,23 +300,31 @@ class LocalPharmacyStockRepository(PharmacyStockRepositoryPort):
                 if isinstance(covered_raw, list)
                 else None
             )
-            hay = normalizar_texto_pt(
-                " ".join(
-                    [
-                        cnes,
-                        name,
-                        address,
-                        neighborhood,
-                        ra_canonica or "",
-                        subarea or "",
-                        pharmacy_type,
-                        " ".join(covered or []),
-                    ]
-                )
+            hay = _UBS_NUM_RE.sub(
+                r"ubs \1",
+                normalizar_texto_pt(
+                    " ".join(
+                        [
+                            cnes,
+                            name,
+                            address,
+                            neighborhood,
+                            ra_canonica or "",
+                            subarea or "",
+                            pharmacy_type,
+                            " ".join(covered or []),
+                        ]
+                    )
+                ),
             )
             score = 0.0
             if clean_ra:
-                if clean_ra not in hay:
+                ra_norm = normalizar_texto_pt(ra_canonica or "")
+                covered_norm = [normalizar_texto_pt(c) for c in (covered or [])]
+                if ra_norm:
+                    if clean_ra != ra_norm and clean_ra not in covered_norm:
+                        continue
+                elif clean_ra not in hay:
                     continue
                 score += 5.0
             if clean_q:

@@ -646,6 +646,8 @@ def test_nearby_pfpb_distancia_cep_e_raio_sem_inventar_coordenadas(
         )
         assert resp_cep_coords.status_code == 200
         dados_cep = resp_cep_coords.json()
+        assert dados_cep["escopo_aplicado"] == "perimetro"
+        assert dados_cep["raio_km_aplicado"] == 2.0
         assert dados_cep["total"] >= 1
         assert "72210" not in dados_cep["ra"]
         assert all(
@@ -657,7 +659,92 @@ def test_nearby_pfpb_distancia_cep_e_raio_sem_inventar_coordenadas(
         distancias = [item["distance_km"] for item in dados_cep["items"]]
         assert distancias == sorted(distancias)
 
-        # CEP sem coordenadas -> fallback por ra_canonica sem inventar distance_km.
+        # Duas primeiras páginas em rede=todas devem corresponder exatamente à ordem global.
+        p1 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "cep": "72210-120", "raio_km": 5.0, "offset": 0, "limite": 4},
+        ).json()
+        p2 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "todas",
+                "cep": "72210-120",
+                "raio_km": 5.0,
+                "offset": p1["next_offset"],
+                "limite": 4,
+            },
+        ).json()
+        global_top8 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "cep": "72210-120", "raio_km": 5.0, "offset": 0, "limite": 8},
+        ).json()
+        assert p1["next_offset"] == 4 and p1["has_more"] is True
+        ids_p1_p2 = [it.get("establishment_id") or it["cnes"] for it in (p1["items"] + p2["items"])]
+        ids_global = [it.get("establishment_id") or it["cnes"] for it in global_top8["items"]]
+        assert ids_p1_p2 == ids_global
+        assert len(ids_p1_p2) == len(set(ids_p1_p2))
+
+        # "Toda a RA" com CEP sem raio_km: filtra pela RA, mantém verificadas
+        # primeiro e pagina sem saltos.
+        ra_p1 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "todas",
+                "ra": "Ceilândia",
+                "cep": "72210-120",
+                "offset": 0,
+                "limite": 5,
+            },
+        ).json()
+        ra_p2 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "todas",
+                "ra": "Ceilândia",
+                "cep": "72210-120",
+                "offset": ra_p1["next_offset"],
+                "limite": 5,
+            },
+        ).json()
+        ra_global = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "todas",
+                "ra": "Ceilândia",
+                "cep": "72210-120",
+                "offset": 0,
+                "limite": 10,
+            },
+        ).json()
+        assert ra_p1["escopo_aplicado"] == "ra"
+        assert ra_p1["raio_km_aplicado"] is None
+        assert [
+            it.get("establishment_id") or it["cnes"] for it in (ra_p1["items"] + ra_p2["items"])
+        ] == [it.get("establishment_id") or it["cnes"] for it in ra_global["items"]]
+
+        # "Todo o DF" sem cep, ra e raio_km também ordena globalmente antes de paginar.
+        df_p1 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "offset": 0, "limite": 6},
+        ).json()
+        df_p2 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "offset": df_p1["next_offset"], "limite": 6},
+        ).json()
+        df_global = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "offset": 0, "limite": 12},
+        ).json()
+        assert df_p1["escopo_aplicado"] == "df"
+        assert df_p1["raio_km_aplicado"] is None
+        ids_df = [
+            it.get("establishment_id") or it["cnes"] for it in (df_p1["items"] + df_p2["items"])
+        ]
+        assert ids_df == [it.get("establishment_id") or it["cnes"] for it in df_global["items"]]
+        assert len(ids_df) == len(set(ids_df))
+
+        # CEP sem coordenadas -> fallback por ra_canonica sem inventar distance_km
+        # nem escopo de perímetro.
         resolver_sem_coords = ResolveCepToUbsUseCase(
             catalogo,
             _ProvedorCepFake(LocalizacaoCep(fonte="viacep", ra="Planaltina", bairro="Planaltina")),
@@ -670,9 +757,132 @@ def test_nearby_pfpb_distancia_cep_e_raio_sem_inventar_coordenadas(
         assert resp_fallback.status_code == 200
         dados_fb = resp_fallback.json()
         assert dados_fb["ra"] == "Planaltina"
+        assert dados_fb["escopo_aplicado"] == "ra"
+        assert dados_fb["raio_km_aplicado"] is None
         assert dados_fb["total"] >= 1
         assert all(item["ra_canonica"] == "Planaltina" for item in dados_fb["items"])
         assert all(item["distance_km"] is None for item in dados_fb["items"])
         assert any(item["coord_verified"] is False for item in dados_fb["items"])
+        verif_flags = [bool(item["coord_verified"]) for item in dados_fb["items"]]
+        assert verif_flags == sorted(verif_flags, reverse=True)
+
+        # CEP sem coordenadas em rede=todas também sinaliza escopo "ra" e mantém páginas alinhadas.
+        fb_todas_p1 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "cep": "73330-002", "raio_km": 3.0, "offset": 0, "limite": 4},
+        ).json()
+        fb_todas_p2 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "todas",
+                "cep": "73330-002",
+                "raio_km": 3.0,
+                "offset": fb_todas_p1["next_offset"],
+                "limite": 4,
+            },
+        ).json()
+        fb_todas_global = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "todas", "cep": "73330-002", "raio_km": 3.0, "offset": 0, "limite": 8},
+        ).json()
+        assert fb_todas_p1["escopo_aplicado"] == "ra"
+        assert fb_todas_p1["raio_km_aplicado"] is None
+        assert all(it["distance_km"] is None for it in fb_todas_p1["items"] + fb_todas_p2["items"])
+        assert [
+            it.get("establishment_id") or it["cnes"]
+            for it in (fb_todas_p1["items"] + fb_todas_p2["items"])
+        ] == [it.get("establishment_id") or it["cnes"] for it in fb_todas_global["items"]]
+        flags_global = [bool(it["coord_verified"]) for it in fb_todas_global["items"]]
+        assert flags_global == sorted(flags_global, reverse=True)
+
+        # Filtro explícito de UBS vs. Alto Custo (CEAF) sem quebrar paginação nem total.
+        ubs_p1 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "sus_df", "tipo_sus": "ubs", "offset": 0, "limite": 5},
+        ).json()
+        ubs_p2 = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "sus_df",
+                "tipo_sus": "ubs",
+                "offset": ubs_p1["next_offset"],
+                "limite": 5,
+            },
+        ).json()
+        assert ubs_p1["tipo_sus"] == "ubs"
+        assert ubs_p1["total"] > 0
+        ubs_combinados = ubs_p1["items"] + ubs_p2["items"]
+        assert len(ubs_combinados) == 10
+        assert all((it.get("unit_category") or "").upper() == "UBS" for it in ubs_combinados)
+
+        ceaf_resp = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={"rede": "sus_df", "tipo_sus": "alto_custo", "limite": 20},
+        ).json()
+        assert ceaf_resp["tipo_sus"] == "alto_custo"
+        assert ceaf_resp["total"] >= 1
+        assert all(
+            (it.get("unit_category") or "").upper() == "CEAF"
+            or "alto custo" in it["pharmacy_type"].lower()
+            for it in ceaf_resp["items"]
+        )
+
+        # Match exato de `ra_canonica` evita vazamento por substring no endereço.
+        monkeypatch.setattr("app.api.routes.pharmacies.get_cep_lookup", lambda: resolver_coords)
+        ubs_raio = client.get(
+            "/api/v1/pharmacies/nearby",
+            params={
+                "rede": "sus_df",
+                "tipo_sus": "ubs",
+                "cep": "72210-120",
+                "raio_km": 5.0,
+                "limite": 20,
+            },
+        ).json()
+        assert ubs_raio["escopo_aplicado"] == "perimetro"
+        assert ubs_raio["total"] >= 1
+        assert all(
+            it["coord_verified"] is True and (it.get("unit_category") or "").upper() == "UBS"
+            for it in ubs_raio["items"]
+        )
 
         assert redigir_query("cep=72210-120&raio_km=2.0") == f"cep={REDIGIDO}&raio_km={REDIGIDO}"
+
+
+def test_find_nearby_exige_match_exato_quando_ra_canonica_esta_presente(tmp_path: Path) -> None:
+    (tmp_path / "df_pharmacies_geolocated.json").write_text(
+        json.dumps(
+            {
+                "pharmacies": [
+                    {
+                        "cnes": "1000001",
+                        "name": "UBS 1 Taguatinga",
+                        "address": "QNA 10",
+                        "neighborhood_or_ra": "Taguatinga",
+                        "ra_canonica": "Taguatinga",
+                        "pharmacy_type": "Farmácias das Unidades Básicas de Saúde (UBS)",
+                        "unit_category": "UBS",
+                        "coord_verified": True,
+                        "latitude": -15.83,
+                        "longitude": -48.05,
+                    },
+                    {
+                        "cnes": "1000002",
+                        "name": "UBS 1 Samambaia",
+                        "address": "QS 402 perto de Taguatinga",
+                        "neighborhood_or_ra": "Samambaia",
+                        "ra_canonica": "Samambaia",
+                        "pharmacy_type": "Farmácias das Unidades Básicas de Saúde (UBS)",
+                        "unit_category": "UBS",
+                        "coord_verified": True,
+                        "latitude": -15.87,
+                        "longitude": -48.09,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "ceaf_live_stock.json").write_text(json.dumps({"items": []}), encoding="utf-8")
+    res = LocalPharmacyStockRepository(data_dir=tmp_path).find_nearby(ra="Taguatinga", limite=10)
+    assert [it.cnes for it in res.items] == ["1000001"]

@@ -6,7 +6,9 @@ import { Icon } from '@/components/ui/icon';
 import { Button } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
 import { ErroApi, orchestrateMultimodal, type MultimodalFormInput } from '@/services/api';
+import { useApp } from '@/state/app-state';
 import { colors } from '@/theme/tokens';
+import { extrairContextoTerritorial } from '@/utils/territorio';
 import {
   interpretarLeitura,
   LIMITE_PDF_BYTES,
@@ -25,6 +27,8 @@ function arquivoParaEnvio(asset: DocumentPicker.DocumentPickerAsset): Multimodal
  * Não preenche nada sozinho: quem decide o que guardar é a pessoa.
  */
 export function LeitorReceitaPdf({ onLeitura }: { onLeitura: (opcoes: OpcaoRemedio[]) => void }) {
+  const { usuario } = useApp();
+  const territorio = extrairContextoTerritorial(usuario);
   const [lendo, setLendo] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const [arquivo, setArquivo] = useState<string | null>(null);
@@ -48,7 +52,12 @@ export function LeitorReceitaPdf({ onLeitura }: { onLeitura: (opcoes: OpcaoRemed
     setLendo(true);
     setAviso(null);
     try {
-      const resposta = await orchestrateMultimodal(arquivoParaEnvio(asset));
+      const resposta = await orchestrateMultimodal({
+        ...arquivoParaEnvio(asset),
+        ...(territorio.regiao_administrativa
+          ? { regiao_administrativa: territorio.regiao_administrativa }
+          : {}),
+      });
       const leitura = interpretarLeitura(resposta);
       setAviso(leitura.aviso);
       onLeitura(leitura.opcoes);

@@ -8,6 +8,7 @@ import { Txt } from '@/components/ui/txt';
 import { apagarFoto, apagarFotosDoUsuario, guardarFoto, uriDaFoto } from '@/services/fotos-receita';
 import { cofre } from '@/services/sessao';
 import { type Resultado, useAutenticacao, type Usuario } from '@/state/auth';
+import type { CriterioTerritorial } from '@/utils/territorio';
 import {
   type Consulta,
   dadosVazios,
@@ -45,6 +46,15 @@ type AppState = {
   ) => Promise<Resultado>;
   desbloquearComBiometria: () => Promise<Resultado>;
   atualizarConsentimentoConta: (opcoes: { aceito: boolean; escopoIaExterna: boolean }) => Promise<Resultado>;
+  atualizarTerritorio: (dados: {
+    cep: string;
+    regiaoAdministrativa: string;
+    ubsReferencia: string;
+    ubsCnes?: string;
+    ubsEndereco?: string;
+    subarea?: string;
+    criterioTerritorial?: CriterioTerritorial;
+  }) => Promise<Resultado>;
   sair: () => Promise<void>;
 
   /** Dados do usuário já carregados do cofre (antes disso as telas mostram "carregando"). */

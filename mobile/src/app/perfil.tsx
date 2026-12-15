@@ -4,13 +4,23 @@ import { Alert, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackHeader } from '@/components/layout/app-header';
+import { CepUbsPicker } from '@/components/territorio/cep-ubs-selector';
 import { Icon } from '@/components/ui/icon';
 import { Button, Card, LinearGradient } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
 import { RESUMO_PRIVACIDADE_PERFIL, VERSAO_TERMO_LGPD } from '@/legal/termoLgpd';
 import { useApp } from '@/state/app-state';
 import { shadow } from '@/theme/shadows';
+import { gradients } from '@/theme/gradients';
 import { colors } from '@/theme/tokens';
+import {
+  cepPertenceAoDf,
+  cepValido,
+  type CriterioTerritorial,
+  descreverCriterioTerritorial,
+  extrairContextoTerritorial,
+  limparCep,
+} from '@/utils/territorio';
 
 function Linha({ icon, label, valor }: { icon: string; label: string; valor?: string }) {
   return (
@@ -62,9 +72,31 @@ function Preferencia({
 
 export default function Perfil() {
   const insets = useSafeAreaInsets();
-  const { usuario, lembretesAtivos, definirLembretesAtivos, sair, apagarMeusDados, atualizarConsentimentoConta, toast } =
-    useApp();
+  const {
+    usuario,
+    lembretesAtivos,
+    definirLembretesAtivos,
+    sair,
+    apagarMeusDados,
+    atualizarConsentimentoConta,
+    atualizarTerritorio,
+    toast,
+  } = useApp();
   const [salvandoConsent, setSalvandoConsent] = useState(false);
+  const territorio = extrairContextoTerritorial(usuario);
+  const infoCriterio = territorio.criterio_territorial
+    ? descreverCriterioTerritorial(territorio.criterio_territorial)
+    : null;
+  const [editandoTerritorio, setEditandoTerritorio] = useState(false);
+  const [salvandoTerritorio, setSalvandoTerritorio] = useState(false);
+  const [erroTerritorio, setErroTerritorio] = useState('');
+  const [cepDraft, setCepDraft] = useState(territorio.cep);
+  const [raDraft, setRaDraft] = useState(territorio.regiao_administrativa);
+  const [ubsDraft, setUbsDraft] = useState(territorio.ubs_referencia || usuario?.ubs || '');
+  const [cnesDraft, setCnesDraft] = useState(territorio.ubs_cnes);
+  const [endDraft, setEndDraft] = useState(usuario?.ubsEndereco ?? '');
+  const [subareaDraft, setSubareaDraft] = useState(usuario?.subarea ?? '');
+  const [criterioDraft, setCriterioDraft] = useState<CriterioTerritorial>(territorio.criterio_territorial);
 
   const consent = usuario?.consentimento;
   const consentVigente = Boolean(consent && !consent.revogadoEmUtc && consent.aceitoEmUtc);
@@ -119,6 +151,48 @@ export default function Perfil() {
     );
   }
 
+  function abrirEditorTerritorio() {
+    setCepDraft(territorio.cep);
+    setRaDraft(territorio.regiao_administrativa);
+    setUbsDraft(territorio.ubs_referencia || usuario?.ubs || '');
+    setCnesDraft(territorio.ubs_cnes);
+    setEndDraft(usuario?.ubsEndereco ?? '');
+    setSubareaDraft(usuario?.subarea ?? '');
+    setCriterioDraft(territorio.criterio_territorial);
+    setErroTerritorio('');
+    setEditandoTerritorio(true);
+  }
+
+  async function salvarTerritorio() {
+    const digitos = limparCep(cepDraft);
+    if (!cepValido(digitos) || !cepPertenceAoDf(digitos)) {
+      setErroTerritorio('Informe um CEP válido do Distrito Federal.');
+      return;
+    }
+    if (!ubsDraft.trim()) {
+      setErroTerritorio('Selecione ou informe sua UBS de referência.');
+      return;
+    }
+    setSalvandoTerritorio(true);
+    setErroTerritorio('');
+    const r = await atualizarTerritorio({
+      cep: cepDraft,
+      regiaoAdministrativa: raDraft,
+      ubsReferencia: ubsDraft,
+      ubsCnes: cnesDraft,
+      ubsEndereco: endDraft,
+      subarea: subareaDraft,
+      criterioTerritorial: criterioDraft,
+    });
+    setSalvandoTerritorio(false);
+    if (!r.ok) {
+      setErroTerritorio(r.erro || 'Não foi possível atualizar seu CEP e UBS.');
+      return;
+    }
+    setEditandoTerritorio(false);
+    toast('CEP e UBS atualizados.');
+  }
+
   function confirmarApagar() {
     Alert.alert(
       'Apagar seus dados deste aparelho?',
@@ -134,7 +208,7 @@ export default function Perfil() {
       <BackHeader title="Meu Perfil" />
       <ScrollView contentContainerClassName="gap-4 px-4 pt-4" contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         <LinearGradient
-          colors={[colors.primary, colors['primary-container'], colors.primary]}
+          colors={gradients.brandHero}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           className="flex-row items-center gap-4 overflow-hidden rounded-2xl p-5"
@@ -154,7 +228,9 @@ export default function Perfil() {
             <View className="mt-1 flex-row items-center gap-1">
               <Icon name="location_on" size={14} color="secondary-fixed" />
               <Txt v="label-sm" className="text-surface-bright">
-                {usuario?.ubs}
+                {[territorio.ubs_referencia || usuario?.ubs, territorio.regiao_administrativa]
+                  .filter(Boolean)
+                  .join(' • ')}
               </Txt>
             </View>
           </View>
@@ -165,6 +241,96 @@ export default function Perfil() {
           <Linha icon="cake" label="Data de nascimento" valor={usuario?.nascimento} />
           <Linha icon="smartphone" label="Celular" valor={usuario?.celular} />
           <Linha icon="mail" label="E-mail" valor={usuario?.email} />
+        </Card>
+
+        <Card className="gap-3 px-4 py-3">
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <Txt v="label-md" upper className="flex-1 text-on-surface-variant">
+              Território e UBS de referência
+            </Txt>
+            {!editandoTerritorio && (
+              <Button
+                label="Atualizar CEP"
+                icon="edit_location_alt"
+                variant="surface"
+                size="sm"
+                onPress={abrirEditorTerritorio}
+              />
+            )}
+          </View>
+
+          <Linha icon="pin_drop" label="CEP" valor={territorio.cep || 'Não informado'} />
+          <Linha icon="map" label="Região Administrativa" valor={territorio.regiao_administrativa || 'Não informada'} />
+          <Linha
+            icon="local_hospital"
+            label="UBS de referência"
+            valor={
+              territorio.ubs_cnes
+                ? `${territorio.ubs_referencia || usuario?.ubs || 'Não informada'} (CNES ${territorio.ubs_cnes})`
+                : territorio.ubs_referencia || usuario?.ubs || 'Não informada'
+            }
+          />
+          {infoCriterio && <Linha icon="verified" label="Critério territorial" valor={infoCriterio.titulo} />}
+
+          {editandoTerritorio && (
+            <View className="mt-1 gap-3 border-t border-surface-container pt-3">
+              <CepUbsPicker
+                cep={cepDraft}
+                onChangeCep={(novoCep) => {
+                  setErroTerritorio('');
+                  if (limparCep(novoCep) === limparCep(cepDraft)) {
+                    setCepDraft(novoCep);
+                    return;
+                  }
+                  setCepDraft(novoCep);
+                  setRaDraft('');
+                  setUbsDraft('');
+                  setCnesDraft('');
+                  setEndDraft('');
+                  setSubareaDraft('');
+                  setCriterioDraft('');
+                }}
+                selectedCnes={cnesDraft}
+                selectedUbsName={ubsDraft}
+                onSelect={(sel) => {
+                  setErroTerritorio('');
+                  setCepDraft(sel.cep || cepDraft);
+                  setRaDraft(sel.regiaoAdministrativa);
+                  setUbsDraft(sel.ubsReferencia);
+                  setCnesDraft(sel.ubsCnes);
+                  setEndDraft(sel.ubsEndereco);
+                  setSubareaDraft(sel.subarea);
+                  setCriterioDraft(sel.criterioTerritorial);
+                }}
+                manualRa={raDraft}
+                manualUbs={ubsDraft}
+                onChangeManualRa={setRaDraft}
+                onChangeManualUbs={setUbsDraft}
+                error={erroTerritorio}
+              />
+              <View className="flex-row gap-2">
+                <Button
+                  label="Cancelar"
+                  variant="surface"
+                  size="sm"
+                  className="flex-1"
+                  disabled={salvandoTerritorio}
+                  onPress={() => {
+                    setEditandoTerritorio(false);
+                    setErroTerritorio('');
+                  }}
+                />
+                <Button
+                  label={salvandoTerritorio ? 'Salvando...' : 'Salvar território'}
+                  variant="primary"
+                  size="sm"
+                  className="flex-1"
+                  disabled={salvandoTerritorio}
+                  onPress={salvarTerritorio}
+                />
+              </View>
+            </View>
+          )}
         </Card>
 
         <Card className="px-4 py-2">

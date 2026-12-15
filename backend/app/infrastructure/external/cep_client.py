@@ -47,13 +47,13 @@ class HttpxCepProvider:
         token = context.attach(context.set_value(_CLIENTE_CEP_PRIVADO, True, ctx))
         try:
             async with (
-                asyncio.timeout(8),
+                asyncio.timeout(10),
                 httpx.AsyncClient(
                     transport=self.transport,
-                    timeout=httpx.Timeout(connect=1.5, read=1.5, write=1.0, pool=0.5),
+                    timeout=httpx.Timeout(connect=3.0, read=3.5, write=1.0, pool=0.5),
                     follow_redirects=False,
                     trust_env=False,
-                    headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+                    headers={"Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
                 ) as client,
             ):
                 return await self._consultar(client, cep)
@@ -70,8 +70,9 @@ class HttpxCepProvider:
             lat, lng = _float(dados.get("Y_FINAL")), _float(dados.get("X_FINAL"))
             cnes = None
             if lat is not None and lng is not None and ponto_valido(lat, lng):
+                # Em WFS 1.1.0 o GeoServer da SES-DF usa ordem de eixos EPSG:4326 (lat lng).
                 areas = await self._wfs(
-                    client, "dgie:ubs_sesdf_area", f"INTERSECTS(geom, POINT({lng} {lat}))"
+                    client, "dgie:ubs_sesdf_area", f"INTERSECTS(geom, POINT({lat} {lng}))"
                 )
                 ids = {
                     str(area["cnes"]).zfill(7)
@@ -154,9 +155,10 @@ class HttpxCepProvider:
             async with client.stream("GET", url, params=params) as response:
                 if response.status_code != 200:
                     return None
-                # Recusar codificações inesperadas impede expansão de um bloco comprimido
-                # antes de o consumidor conseguir aplicar o limite.
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                # Recusar codificações fora do padrão suportado pelo streaming do httpx
+                # para manter o teto de bytes descomprimidos aplicável.
+                encoding = response.headers.get("content-encoding", "identity").lower()
+                if encoding not in {"identity", "gzip", "deflate"}:
                     return None
                 declared = response.headers.get("content-length")
                 if declared is not None and not 0 <= int(declared) <= _MAX_BYTES:

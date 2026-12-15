@@ -733,7 +733,10 @@ def executar_especialista_territorial(
                     q=q_busca,
                     limite=8,
                 )
-                ordenados = sorted(nearby.items, key=lambda u: (u.name, u.cnes))
+                ordenados = sorted(
+                    nearby.items,
+                    key=lambda u: (not bool(u.coord_verified), u.name, u.cnes),
+                )
                 sus_unidades = [_serializar_unidade(u) for u in ordenados]
                 sus_status = "OK" if sus_unidades else "EMPTY"
             except SnapshotIndisponivelError:
@@ -749,7 +752,11 @@ def executar_especialista_territorial(
                 pfpb_rows = pfpb_repo.search(ra=resolved_ra, q="")
                 ordenados_pfpb = sorted(
                     pfpb_rows,
-                    key=lambda u: (u.name, u.establishment_id or ""),
+                    key=lambda u: (
+                        not bool(u.coord_verified),
+                        u.name,
+                        u.establishment_id or "",
+                    ),
                 )[:8]
                 pfpb_estabelecimentos = [_serializar_unidade(u) for u in ordenados_pfpb]
                 if ordenados_pfpb:
