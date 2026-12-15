@@ -522,6 +522,23 @@ def _montar_blocos_operacionais(
                         address=str(u.get("address") or ""),
                         ra_canonica=str(u["ra_canonica"]) if u.get("ra_canonica") else None,
                         phone=str(u["phone"]) if u.get("phone") else None,
+                        cep=str(u["cep"]) if u.get("cep") else None,
+                        latitude=(
+                            float(u["latitude"])
+                            if u.get("latitude") is not None
+                            and not isinstance(u.get("latitude"), bool)
+                            else None
+                        ),
+                        longitude=(
+                            float(u["longitude"])
+                            if u.get("longitude") is not None
+                            and not isinstance(u.get("longitude"), bool)
+                            else None
+                        ),
+                        coord_verified=bool(u.get("coord_verified", False)),
+                        google_maps_url=(
+                            str(u["google_maps_url"]) if u.get("google_maps_url") else None
+                        ),
                     )
                     for u in pfpb_data.get("estabelecimentos", [])
                 )
@@ -560,6 +577,7 @@ def _montar_blocos_operacionais(
                         summary=resumo_pfpb,
                         payload=RedeCredenciadaPfpbPayload(
                             ra_consultada=str(ra_label) if ra_label else None,
+                            coord_verified=bool(estabs) and all(e.coord_verified for e in estabs),
                             source_declared_updated_at=(
                                 str(pfpb_data["source_declared_updated_at"])
                                 if pfpb_data.get("source_declared_updated_at")
@@ -1048,6 +1066,7 @@ def _sanitizar_valor_qllm(valor: Any, *, textos_catalogo: Sequence[str] = ()) ->
 
 
 _BLOCOS_COM_ITEM = frozenset({"COBERTURA_NORMATIVA", "ESTOQUE_TEMPORAL"})
+_CAMPOS_PFPB_FORA_DA_QLLM = ("latitude", "longitude", "google_maps_url")
 
 
 def _sem_ids_de_fonte(valor: Any) -> Any:
@@ -1073,6 +1092,12 @@ def _projetar_bloco_para_qllm(bloco: GuidanceBlockDTO) -> dict[str, Any]:
     # canonical_item (ex.: "Gama"), derrubando a síntese no Estágio 4.
     if bloco.block_type not in _BLOCOS_COM_ITEM:
         projecao["canonical_key"] = None
+    # Coordenadas e link do mapa servem ao card e à API, não ao texto: a Q-LLM não os cita e
+    # cada farmácia somaria dezenas de tokens ao prompt (limite por minuto do Groq).
+    if isinstance(bloco.payload, RedeCredenciadaPfpbPayload):
+        for est in projecao.get("payload", {}).get("estabelecimentos", []):
+            for campo in _CAMPOS_PFPB_FORA_DA_QLLM:
+                est.pop(campo, None)
     return projecao
 
 

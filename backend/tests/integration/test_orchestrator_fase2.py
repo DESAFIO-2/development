@@ -297,9 +297,15 @@ def test_separacao_estrita_redes_sus_df_e_pfpb_e_allowlist_proveniencia(
         and e["establishment_id"]
         and e["cnes"] == ""
         and e["stock_realtime"] is False
-        and e["coord_verified"] is False
+        and isinstance(e["coord_verified"], bool)
+        and (
+            (e["latitude"] is not None and e["longitude"] is not None)
+            if e["coord_verified"]
+            else (e["latitude"] is None and e["longitude"] is None)
+        )
         for e in pfpb_estabs
     )
+    assert terr.payload["pfpb"]["coord_verified"] == all(e["coord_verified"] for e in pfpb_estabs)
     prov = state["barrier"].provenance
     assert all(u["cnes"] in prov.allowed_cnes for u in sus_unidades)
     assert all(e["establishment_id"] in prov.allowed_establishment_ids for e in pfpb_estabs)

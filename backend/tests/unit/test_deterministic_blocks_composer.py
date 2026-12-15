@@ -396,3 +396,81 @@ def test_compositor_conflito_suspende_rota_e_distingue_vtm_de_vmp() -> None:
     assert "divergência" in texto.lower()
     assert "500 mg" in texto and "850 mg" in texto
     assert "informe a concentração" in texto.lower()
+
+
+def test_bloco4_pfpb_expoe_coord_verified_por_item_e_bloco_conservador() -> None:
+    norm_hit = RetrievalHitDTO(
+        chunk_id="CHK-NORM-PFPB",
+        score=0.9,
+        source_id="PORTARIA-PFPB",
+        document_title="Regras Farmácia Popular",
+        section="Documentos",
+        page_number=None,
+        route_category="FARMACIA_POPULAR",
+        text="Apresente documento com foto, CPF e receita médica.",
+    )
+    card = _card_vazio("Ceilândia")
+    estab_verificado = {
+        "establishment_id": "pfpb-1",
+        "name": "Drogaria Verificada",
+        "address": "QNM 12",
+        "ra_canonica": "Ceilândia",
+        "cep": "72210-120",
+        "latitude": -15.8136693,
+        "longitude": -48.1065005,
+        "coord_verified": True,
+        "google_maps_url": "https://maps.app.goo.gl/NYG1Q2SqyZccqrpcA",
+    }
+    estab_pendente = {
+        "establishment_id": "pfpb-2",
+        "name": "Drogaria Pendente",
+        "address": "QNO 10",
+        "ra_canonica": "Ceilândia",
+        "coord_verified": False,
+    }
+    for estabs, esperado_bloco in (
+        ([estab_verificado, estab_pendente], False),
+        ([estab_verificado], True),
+    ):
+        barrier = consolidar_barreira_agregadora(
+            outcomes=[
+                SpecialistOutcome(
+                    specialist="specialist_territorial",
+                    status="OK",
+                    intents_covered=("REDE_PFPB",),
+                    canonical_keys=("Ceilândia",),
+                    payload={
+                        "ra_consultada": "Ceilândia",
+                        "sus_df": {"status": "SKIPPED", "unidades": []},
+                        "pfpb": {
+                            "status": "OK",
+                            "stock_realtime": False,
+                            "coord_verified": esperado_bloco,
+                            "source_declared_updated_at": "2026-12-14T00:00:00+00:00",
+                            "estabelecimentos": estabs,
+                        },
+                    },
+                )
+            ],
+            requested_intents=("REDE_PFPB",),
+            audit_hits=[],
+            normative_hits=[norm_hit],
+            resolved_ra="Ceilândia",
+            input_conflict=False,
+            conflict_warnings=(),
+        )
+        blocos = montar_blocos_deterministas(
+            card=card,
+            audit_hits=[],
+            normative_hits=[norm_hit],
+            barrier=barrier,
+            resolved_ra="Ceilândia",
+        )
+        b4 = next(b.payload for b in blocos if isinstance(b.payload, RedeCredenciadaPfpbPayload))
+        assert b4.stock_realtime is False
+        assert b4.coord_verified is esperado_bloco
+        assert b4.estabelecimentos[0].coord_verified is True
+        assert b4.estabelecimentos[0].latitude == -15.8136693
+        if not esperado_bloco:
+            assert b4.estabelecimentos[1].coord_verified is False
+            assert b4.estabelecimentos[1].latitude is None

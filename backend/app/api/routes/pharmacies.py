@@ -21,12 +21,13 @@ from app.application.pharmacy_stock import (
     PharmacyStockRepositoryPort,
     UbsStockResponse,
 )
-from app.container import get_services
+from app.container import get_cep_lookup, get_services
 from app.infrastructure.persistence.repositories.pfpb_repository import LocalPfpbRepository
 from app.infrastructure.persistence.repositories.pharmacy_stock_repository import (
     LocalPharmacyStockRepository,
 )
 from app.infrastructure.persistence.repositories.ubs_stock_repository import LocalUbsStockRepository
+from app.retrieval.text_normalizer import normalizar_texto_pt
 
 router = APIRouter(prefix="/api/v1", tags=["pharmacies"])
 
@@ -46,11 +47,19 @@ def _stock_repo() -> PharmacyStockRepositoryPort:
     },
     dependencies=ROTA_COM_LOGIN,
 )
-def nearby_pharmacies(
+async def nearby_pharmacies(
     ra: str = Query(default="", max_length=150, description="Região Administrativa (RA) no DF"),
     q: str = Query(default="", max_length=150, description="Filtro por nome, tipo ou endereço"),
     lat: float | None = Query(default=None, ge=-90.0, le=90.0, description="Latitude decimal"),
     lng: float | None = Query(default=None, ge=-180.0, le=180.0, description="Longitude decimal"),
+    cep: str | None = Query(
+        default=None,
+        pattern=r"^[0-9]{5}-?[0-9]{3}$",
+        description="CEP no Distrito Federal para busca territorial ou por perímetro",
+    ),
+    raio_km: float | None = Query(
+        default=None, gt=0.0, le=100.0, description="Raio máximo em quilômetros"
+    ),
     limite: int = Query(default=8, ge=1, le=50),
     rede: PharmacyNetwork = "sus_df",
     offset: int = Query(default=0, ge=0),
@@ -61,6 +70,11 @@ def nearby_pharmacies(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Coordenadas lat/lng devem ser números finitos.",
         )
+    if raio_km is not None and not math.isfinite(raio_km):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Parâmetro raio_km deve ser número finito.",
+        )
     if (lat is None) != (lng is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -69,22 +83,86 @@ def nearby_pharmacies(
     guardrail = get_services().guardrail
     ra_segura = guardrail.desidentificar_dados_pessoais(ra).texto_sanitizado if ra else ""
     q_seguro = guardrail.desidentificar_dados_pessoais(q).texto_sanitizado if q else ""
+
+    ra_rotulo = ra_segura
+    if cep is not None and lat is None and lng is None:
+        try:
+            cep_resolvido = await get_cep_lookup().resolver_com_coordenadas(cep)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="CEP inválido. Informe oito dígitos.",
+            ) from None
+        if cep_resolvido is None:
+            if not ra_segura:
+                return _paginar([], "Fora do Distrito Federal", rede, offset, limite, total=0)
+        else:
+            cep_resp, coords = cep_resolvido
+            if not ra_rotulo:
+                ra_rotulo = cep_resp.ra_canonica
+            if coords is not None:
+                lat, lng = coords
+            elif not ra_segura:
+                ra_segura = cep_resp.ra_canonica
+
     if rede == "pfpb":
-        return _paginar(
-            _pfpb_repo().search(ra=ra_segura, q=q_seguro), ra_segura, rede, offset, limite
+        pfpb_items = _pfpb_repo().search(
+            ra=ra_segura,
+            q=q_seguro,
+            lat=lat,
+            lng=lng,
+            raio_km=raio_km,
         )
+        return _paginar(pfpb_items, ra_rotulo or ra_segura, rede, offset, limite)
 
     repo = _stock_repo()
-    janela = offset + limite
+    has_gps = lat is not None and lng is not None
+    janela = max(offset + limite, 500) if has_gps and raio_km is not None else offset + limite
     sus = repo.find_nearby(ra=ra_segura, q=q_seguro, lat=lat, lng=lng, limite=janela)
-    pfpb = _pfpb_repo().search(ra=ra_segura, q=q_seguro) if rede == "todas" else []
+    sus_items = (
+        [
+            it
+            for it in sus.items
+            if it.coord_verified is True
+            and it.distance_km is not None
+            and it.distance_km <= raio_km
+        ]
+        if has_gps and raio_km is not None
+        else sus.items
+    )
+    pfpb = (
+        _pfpb_repo().search(
+            ra=ra_segura,
+            q=q_seguro,
+            lat=lat,
+            lng=lng,
+            raio_km=raio_km,
+        )
+        if rede == "todas"
+        else []
+    )
+    if rede == "todas" and has_gps:
+        combinados = sorted(
+            sus_items + pfpb,
+            key=lambda it: (
+                it.distance_km is None,
+                it.distance_km if it.distance_km is not None else float("inf"),
+                normalizar_texto_pt(it.name),
+            ),
+        )
+    else:
+        combinados = sus_items + pfpb
+    # Sem raio, `sus.items` vem cortado na janela da página: o total da rede SUS é `sus.total`,
+    # senão o total mudaria a cada página. Com raio, a janela já cobre todas as unidades.
+    total_combinado = (len(sus_items) if has_gps and raio_km is not None else sus.total) + len(pfpb)
+
     return _paginar(
-        sus.items + pfpb,
-        sus.ra,
+        combinados,
+        ra_rotulo or sus.ra,
         rede,
         offset,
         limite,
-        total=sus.total + len(pfpb),
+        total=total_combinado,
         schedule=sus.update_schedule,
     )
 

@@ -179,10 +179,14 @@ def executar(base_url: str, *, token: str | None = None) -> None:
             else:
                 raise AssertionError(f"{rota} aceitou consulta sem sessão")
     pfpb = requisitar(base_url, "/api/v1/pharmacies/pfpb?offset=1&limite=1")
-    assert pfpb["total"] == 328 and pfpb["next_offset"] == 2
-    assert pfpb["items"][0]["distance_km"] is None
-    assert pfpb["items"][0]["stock_realtime"] is False
-    assert pfpb["items"][0]["coordinates_verified"] is False
+    # Release pfpb-v1-parcial-2026-12-14: 323 ativas, só parte com coordenada conferida.
+    assert pfpb["total"] == 323 and pfpb["next_offset"] == 2
+    item_pfpb = pfpb["items"][0]
+    assert item_pfpb["distance_km"] is None  # sem GPS na consulta, nunca há distância
+    assert item_pfpb["stock_realtime"] is False
+    # Coordenada só aparece quando conferida; sem conferência, nada de lat/lng.
+    tem_coordenada = item_pfpb["latitude"] is not None and item_pfpb["longitude"] is not None
+    assert item_pfpb["coordinates_verified"] is tem_coordenada
     ambas = requisitar(base_url, "/api/v1/pharmacies/nearby?rede=todas&limite=1")
     assert ambas["total"] >= pfpb["total"] and ambas["has_more"]
     ubs = requisitar(base_url, "/api/v1/ubs-stock?limite=1")

@@ -1,9 +1,12 @@
 {
-  "origin_main_commit": "94be88d90f80a95a045d5eca631a91281a524519",
-  "release_fingerprint": "11a6446e3e6cefc4aa35c9ed84f854ae39db218dce8247a4c4803d1815b36e6b",
-  "canonical_dataset_sha256": "fe41787508bd729baac7d2dc37888b15810bbae76752cdc8eb68d900ac737502",
+  "origin_main_commit": "441795ee52fce3990db12fd4319969703a7c63c9",
+  "origin_branch": "local/pfpb-pontos-credenciadas",
+  "origin_remote_main_commit": "94be88d90f80a95a045d5eca631a91281a524519",
+  "release_path": "data/releases/pfpb-v1-parcial-2026-12-14",
+  "release_fingerprint": "f9514c39aaa74981fd47369b52480eb9e3ff510861baa9f541eb3b7b74c1eb0a",
+  "canonical_dataset_sha256": "e854881f4344ab8809ae2679d073a1165cba3307b46cf4cb0d07a73b86c983f8",
   "consumer_sha256_lf": {
-    "release.json": "73ffee37504108af69f8a0cbfd49068d50ee3950dbc4117289f2799e39257b0e",
-    "establishments.jsonl": "8cbfbb6e188432292c8aed35ea452622d598f31c0d27bd37fbe875e613068256"
+    "release.json": "943e7df9f949a2d8c0b5e55cfc6434f662640c9605f89e3cc4f9dccb00bfae4f",
+    "establishments.jsonl": "ba403e1b5838d1c368538f62c9c04968015d09139125b468e6e1dabd8bafd134"
   }
 }
