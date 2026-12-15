@@ -1,6 +1,8 @@
 """Contratos de resolução territorial e privacidade do CEP."""
 
 import asyncio
+import gzip
+import json
 import logging
 from collections.abc import AsyncIterator
 
@@ -31,6 +33,7 @@ def test_geoserver_utiliza_cnes_oficial_do_catalogo() -> None:
             props = {"Y_FINAL": -15.81, "X_FINAL": -48.11}
         else:
             assert camada == "dgie:ubs_sesdf_area"
+            assert "POINT(-15.81 -48.11)" in request.url.params["CQL_FILTER"]
             props = {"cnes": int(cnes)}
         return httpx.Response(200, json={"features": [{"properties": props}]})
 
@@ -41,6 +44,8 @@ def test_geoserver_utiliza_cnes_oficial_do_catalogo() -> None:
     assert resultado is not None
     assert resultado.criterio == "referencia_territorial"
     assert resultado.unidades[0].cnes == cnes
+    assert len(resultado.unidades) == 3
+    assert len({u.cnes for u in resultado.unidades}) == 3
     assert "72225" not in resultado.model_dump_json()
 
 
@@ -137,3 +142,34 @@ def test_acesso_uvicorn_nao_registra_cep() -> None:
     assert not OmitirAcessoCep().filter(record)
     record.args = ("127.0.0.1", "GET", "/health", "1.1", 200)
     assert OmitirAcessoCep().filter(record)
+
+
+def test_brasilapi_aceita_gzip_e_descarta_zstd_ou_encoding_invalido() -> None:
+    payload = gzip.compress(
+        json.dumps(
+            {
+                "state": "DF",
+                "city": "Brasília",
+                "neighborhood": "Ceilândia Norte",
+                "location": {"coordinates": {"latitude": "-15.8134", "longitude": "-48.1049"}},
+            }
+        ).encode("utf-8")
+    )
+
+    def responder_gzip(request: httpx.Request) -> httpx.Response:
+        assert "gzip" in request.headers.get("accept-encoding", "").lower()
+        if request.url.host == "brasilapi.com.br":
+            return httpx.Response(
+                200,
+                content=payload,
+                headers={"Content-Encoding": "gzip"},
+            )
+        return httpx.Response(404, json={})
+
+    provider = HttpxCepProvider(transport=httpx.MockTransport(responder_gzip))
+    local = asyncio.run(provider.consultar("72210120"))
+    assert local is not None
+    assert local.fonte == "brasilapi"
+    assert local.bairro == "Ceilândia Norte"
+    assert local.latitude == -15.8134
+    assert local.longitude == -48.1049

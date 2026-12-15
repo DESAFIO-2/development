@@ -135,11 +135,13 @@ class LocalPfpbRepository:
         raio_km: float | None = None,
     ) -> list[PharmacyLocationDTO]:
         rows, index, updated_at = self._load()
+        has_q = bool(normalizar_texto_pt(q))
         ids = (
             [hit.chunk_id for hit in index.search(q, top_k=len(rows), min_score=0.01)]
-            if normalizar_texto_pt(q)
+            if has_q
             else sorted(rows, key=lambda key: (normalizar_texto_pt(rows[key]["name"]), key))
         )
+        ordem_busca = {key: idx for idx, key in enumerate(ids)}
         ra_normalizada = normalizar_texto_pt(ra.removesuffix(" - DF"))
         has_gps = lat is not None and lng is not None
         resultados: list[PharmacyLocationDTO] = []
@@ -199,6 +201,16 @@ class LocalPfpbRepository:
                 key=lambda item: (
                     item.distance_km is None,
                     item.distance_km if item.distance_km is not None else float("inf"),
+                    not bool(item.coord_verified),
+                    normalizar_texto_pt(item.name),
+                    item.establishment_id or "",
+                )
+            )
+        else:
+            resultados.sort(
+                key=lambda item: (
+                    not bool(item.coord_verified),
+                    ordem_busca.get(item.establishment_id or "", len(ids)) if has_q else 0,
                     normalizar_texto_pt(item.name),
                     item.establishment_id or "",
                 )

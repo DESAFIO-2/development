@@ -19,7 +19,7 @@ export function Logo({ size = 40 }: { size?: number }) {
   return (
     <View
       className="items-center justify-center rounded-xl bg-surface-container-lowest"
-      style={[{ width: size, height: size }, { boxShadow: '0 4px 12px rgba(0, 37, 77, 0.2)' }]}>
+      style={[{ width: size, height: size }, shadow.brandMark]}>
       <Image source={SIMBOLO} contentFit="contain" style={{ width: size * 0.8, height: size * 0.8 }} accessible={false} />
     </View>
   );

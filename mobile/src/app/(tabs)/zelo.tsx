@@ -1,17 +1,31 @@
+import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Pressable, ScrollView, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { GuidanceBlocksList } from '@/components/chat/guidance-blocks';
 import { AppHeader } from '@/components/layout/app-header';
 import { Icon } from '@/components/ui/icon';
-import { IconButton, Pill, PulseDot } from '@/components/ui/primitives';
+import { Button, IconButton, LinearGradient, Pill, PulseDot } from '@/components/ui/primitives';
 import { Txt } from '@/components/ui/txt';
-import { type AgentResponse, ErroApi, orchestrateAgents } from '@/services/api';
+import { type AgentResponse, ErroApi, type GuidanceBlockDTO, orchestrateAgents } from '@/services/api';
 import { useApp } from '@/state/app-state';
+import { gradients } from '@/theme/gradients';
 import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
+import { canaisApoioParaResposta, type TelefoneApoio } from '@/utils/blocos';
 import { horaAgora } from '@/utils/datas';
 import { extrairFontes, type FonteNormalizada } from '@/utils/fontes';
+import { extrairContextoTerritorial } from '@/utils/territorio';
 
 const SUGESTOES = [
   { icon: 'local_pharmacy', texto: 'Onde retiro remédio de graça?' },
@@ -24,17 +38,16 @@ type Msg =
   | { id: string; de: 'eu'; texto: string; hora: string }
   | {
       id: string;
-      de: 'zelo';
+      de: 'remedia';
       texto: string;
       hora: string;
       aviso?: string;
       alerta?: boolean;
       deterministica?: boolean;
       fontes?: FonteNormalizada[];
+      blocos?: GuidanceBlockDTO[];
+      apoios?: TelefoneApoio[];
     };
-
-/** "UBS 1 - Asa Sul" -> "Asa Sul" (região administrativa usada pela API). */
-const regiaoDaUbs = (ubs: string) => ubs.split(' - ').slice(1).join(' - ').trim();
 
 /** Texto que o cidadão lê, a partir da resposta da API. */
 function textoDaResposta(r: AgentResponse): string {
@@ -46,11 +59,16 @@ function mensagemDeErro(e: unknown): string {
   return 'Não consegui responder agora. Confira a internet e tente de novo. Se for urgente, ligue 136 ou 192.';
 }
 
-function AvatarZelo({ icon = 'spa', bg = 'bg-primary' }: { icon?: string; bg?: string }) {
+function AvatarRemedIA({ icon = 'graphic_eq' }: { icon?: string }) {
   return (
-    <View className={`mt-0.5 h-8 w-8 items-center justify-center rounded-full ${bg}`} style={shadow.sm}>
+    <LinearGradient
+      colors={gradients.brandCard}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      className="mt-0.5 h-8 w-8 items-center justify-center rounded-full"
+      style={shadow.sm}>
       <Icon name={icon} size={16} color="on-primary" />
-    </View>
+    </LinearGradient>
   );
 }
 
@@ -101,10 +119,18 @@ function FontesConsultadas({ fontes }: { fontes: FonteNormalizada[] }) {
   );
 }
 
-function BolhaZelo({ children, hora, rodape = 'RemedIA' }: { children: React.ReactNode; hora: string; rodape?: string }) {
+function BolhaRemedIA({
+  children,
+  hora,
+  rodape = 'RemedIA',
+}: {
+  children: React.ReactNode;
+  hora: string;
+  rodape?: string;
+}) {
   return (
     <View className="max-w-[94%] flex-row items-start gap-2.5">
-      <AvatarZelo />
+      <AvatarRemedIA />
       <View className="flex-1 overflow-hidden rounded-2xl rounded-tl-sm bg-surface-container-lowest p-4" style={shadow.sm}>
         {children}
         <Txt v="label-sm" w="medium" className="mt-2 text-right text-on-surface-variant">
@@ -133,9 +159,11 @@ function BolhaEu({ texto, hora }: { texto: string; hora: string }) {
   );
 }
 
-export default function Zelo() {
+export default function RemedIAScreen() {
   const insets = useSafeAreaInsets();
   const { usuario, toast } = useApp();
+  const territorio = extrairContextoTerritorial(usuario);
+  const [horaSaudacao] = useState(() => horaAgora());
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [texto, setTexto] = useState('');
   const [pensando, setPensando] = useState(false);
@@ -143,6 +171,14 @@ export default function Zelo() {
 
   const espacoTabBar = 64 + Math.max(insets.bottom, 12) + 8;
   const rolar = () => setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 50);
+
+  const resumoTerritorio = [
+    territorio.regiao_administrativa,
+    territorio.ubs_referencia,
+    territorio.cep ? `CEP ${territorio.cep}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   async function enviar(t = texto) {
     const pergunta = t.trim();
@@ -152,27 +188,33 @@ export default function Zelo() {
     setPensando(true);
     rolar();
     try {
-      const regiao = regiaoDaUbs(usuario?.ubs ?? '');
-      const r = await orchestrateAgents({ pergunta_adicional: pergunta, ...(regiao ? { regiao_administrativa: regiao } : {}) });
+      const regiao = territorio.regiao_administrativa;
+      const r = await orchestrateAgents({
+        pergunta_adicional: pergunta,
+        ...(regiao ? { regiao_administrativa: regiao } : {}),
+      });
       const fontes = extrairFontes(r);
+      const apoios = canaisApoioParaResposta(r);
       const deterministica =
         r.primary_route !== 'BLOQUEADO' &&
         (r.generation?.status === 'DETERMINISTICO' || Boolean(r.generation?.fallback_used));
       setMsgs((m) => [
         ...m,
         {
-          id: `z${Date.now()}`,
-          de: 'zelo',
+          id: `r${Date.now()}`,
+          de: 'remedia',
           texto: textoDaResposta(r),
           hora: horaAgora(),
           aviso: r.card.aviso_preservacao_ato_medico,
           alerta: r.card.solicitou_automedicacao,
           deterministica,
           fontes,
+          blocos: r.blocos ?? [],
+          apoios,
         },
       ]);
     } catch (e) {
-      setMsgs((m) => [...m, { id: `z${Date.now()}`, de: 'zelo', texto: mensagemDeErro(e), hora: horaAgora() }]);
+      setMsgs((m) => [...m, { id: `r${Date.now()}`, de: 'remedia', texto: mensagemDeErro(e), hora: horaAgora() }]);
     } finally {
       setPensando(false);
       rolar();
@@ -182,7 +224,7 @@ export default function Zelo() {
   function renderMsg(m: Msg) {
     if (m.de === 'eu') return <BolhaEu key={m.id} texto={m.texto} hora={m.hora} />;
     return (
-      <BolhaZelo key={m.id} hora={m.hora}>
+      <BolhaRemedIA key={m.id} hora={m.hora}>
         {m.alerta && (
           <View className="mb-2 flex-row items-center gap-1.5">
             <Icon name="warning" size={18} color="error" />
@@ -194,6 +236,31 @@ export default function Zelo() {
         <Txt v="body-md" className="text-on-surface">
           {m.texto}
         </Txt>
+
+        {m.apoios && m.apoios.length > 0 && (
+          <View className="mt-2.5 flex-row flex-wrap gap-2">
+            {m.apoios.map((a) => (
+              <Button
+                key={a.id}
+                label={a.label}
+                icon="call"
+                variant={a.urgente ? 'danger' : 'surface'}
+                size="sm"
+                onPress={() => Linking.openURL(a.tel)}
+              />
+            ))}
+          </View>
+        )}
+
+        {m.blocos && m.blocos.length > 0 && (
+          <GuidanceBlocksList
+            blocos={m.blocos}
+            territorio={territorio}
+            onSelecionarApresentacao={(apresentacao) => void enviar(`Orientações para ${apresentacao}`)}
+            onAbrirFarmacias={() => router.navigate('/farmacias')}
+          />
+        )}
+
         {m.deterministica && (
           <Txt v="label-sm" w="medium" className="mt-2 text-secondary">
             Resposta montada diretamente das normas locais do SUS (sem IA externa).
@@ -205,14 +272,14 @@ export default function Zelo() {
             {m.aviso}
           </Txt>
         ) : null}
-      </BolhaZelo>
+      </BolhaRemedIA>
     );
   }
 
   return (
     <View className="flex-1 bg-canvas">
       <AppHeader />
-      <KeyboardAvoidingView className="flex-1" behavior="padding">
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           ref={scroll}
           className="flex-1"
@@ -247,20 +314,22 @@ export default function Zelo() {
           </View>
 
           {/* Cartão da RemedIA */}
-          <View className="overflow-hidden rounded-2xl bg-surface-container-lowest p-4" style={shadow.md}>
+          <View className="gap-3 overflow-hidden rounded-2xl bg-surface-container-lowest p-4" style={shadow.md}>
             <View className="flex-row items-center gap-3">
-              <View
-                className="h-12 w-12 items-center justify-center rounded-full bg-primary-container"
-                style={{ borderWidth: 3, borderColor: 'rgba(167, 200, 255, 0.6)' }}>
-                <Icon name="spa" size={26} color="on-primary" />
+              <LinearGradient
+                colors={gradients.brandCard}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                className="h-12 w-12 items-center justify-center rounded-full">
+                <Icon name="graphic_eq" size={26} color="on-primary" />
                 <View className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-surface-container-lowest bg-secondary" />
-              </View>
+              </LinearGradient>
               <View className="flex-1">
                 <View className="flex-row items-center gap-1.5">
                   <Txt v="title-md" className="text-primary">
                     RemedIA
                   </Txt>
-                  <Pill label="SUS DF" className="bg-primary/10" />
+                  <Pill label="SUS DF" tone="info" />
                 </View>
                 <Txt v="body-sm" className="text-on-surface-variant" numberOfLines={1}>
                   Orientação sobre acesso a remédios no SUS
@@ -273,10 +342,25 @@ export default function Zelo() {
                 </View>
               </View>
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/perfil')}
+              className="flex-row items-center justify-between gap-2 rounded-xl bg-surface-container-low px-3 py-2 active:opacity-80">
+              <View className="flex-1 flex-row items-center gap-1.5">
+                <Icon name="location_on" size={15} color="primary" />
+                <Txt v="label-sm" className="flex-1 text-on-surface-variant" numberOfLines={1}>
+                  {resumoTerritorio || 'Configure seu CEP e UBS no Perfil'}
+                </Txt>
+              </View>
+              <Txt v="label-sm" className="text-primary">
+                Alterar
+              </Txt>
+            </Pressable>
           </View>
 
           {/* Saudação */}
-          <BolhaZelo hora={horaAgora()}>
+          <BolhaRemedIA hora={horaSaudacao}>
             <Txt v="body-md" className="text-on-surface">
               Olá{usuario?.nome ? ', ' : ''}
               {usuario?.nome ? (
@@ -288,13 +372,13 @@ export default function Zelo() {
               remédios pelo SUS, quanto tempo vale uma receita e o que levar na farmácia. Não sou médica: não oriento
               dose nem troca de remédio.
             </Txt>
-          </BolhaZelo>
+          </BolhaRemedIA>
 
           {msgs.map(renderMsg)}
 
           {pensando && (
             <View className="flex-row items-center gap-2.5">
-              <AvatarZelo />
+              <AvatarRemedIA />
               <View className="flex-row items-center gap-2 rounded-2xl rounded-tl-sm bg-surface-container-lowest px-4 py-3" style={shadow.sm}>
                 <ActivityIndicator size="small" color={colors.primary} />
                 <Txt v="body-sm" className="text-on-surface-variant">

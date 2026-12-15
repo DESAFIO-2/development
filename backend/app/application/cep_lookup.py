@@ -108,8 +108,20 @@ class ResolveCepToUbsUseCase:
         if local and local.cnes_referencia:
             for unidade in self.catalogo.unidades:
                 if unidade.cnes == local.cnes_referencia:
+                    alternativas = sorted(
+                        (u for u in self.catalogo.unidades if u.cnes != unidade.cnes),
+                        key=lambda u: (
+                            self._distancia_relativa(local, u),
+                            u.territorio.ra != unidade.territorio.ra,
+                            u.nome,
+                            u.cnes,
+                        ),
+                    )
                     return self._resposta(
-                        local.fonte, unidade.territorio, "referencia_territorial", [unidade]
+                        local.fonte,
+                        unidade.territorio,
+                        "referencia_territorial",
+                        [unidade, *alternativas[:2]],
                     )
         exatas = [u for u in self.catalogo.unidades if u.cep_digits == cep]
         territorios = {u.territorio for u in exatas}

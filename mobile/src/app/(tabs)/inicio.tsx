@@ -18,8 +18,9 @@ import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
 import { type Consulta, porHorario, proximasConsultas, situacaoDose, situacaoReceita, textoMinutos } from '@/state/dados';
 import { shadow } from '@/theme/shadows';
-import { colors } from '@/theme/tokens';
+import { gradients } from '@/theme/gradients';
 import { partesDaData } from '@/utils/datas';
+import { extrairContextoTerritorial } from '@/utils/territorio';
 
 function saudacao() {
   const h = new Date().getHours();
@@ -30,6 +31,7 @@ function saudacao() {
 
 export default function Inicio() {
   const { usuario, remedios, receitas, consultas, doses, carregado, registrarDose, adiarDose, removerConsulta, toast } = useApp();
+  const territorio = extrairContextoTerritorial(usuario);
 
   const hoje = porHorario(remedios).map((r) => ({ r, ...situacaoDose(r, doses[r.id]) }));
   const tomadas = hoje.filter((x) => x.situacao === 'tomada').length;
@@ -69,7 +71,7 @@ export default function Inicio() {
         </View>
 
         <LinearGradient
-          colors={[colors.primary, colors['primary-container'], colors.primary]}
+          colors={gradients.brandHero}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           className="overflow-hidden rounded-xl"
@@ -97,7 +99,13 @@ export default function Inicio() {
             <View className="flex-1 flex-row items-center gap-1.5">
               <Icon name="location_on" size={15} color="secondary-fixed" />
               <Txt v="label-sm" className="text-surface-bright" numberOfLines={1}>
-                {[usuario?.ubs, usuario?.cidade].filter(Boolean).join(' • ')}
+                {[
+                  territorio.ubs_referencia || usuario?.ubs,
+                  territorio.regiao_administrativa ? `${territorio.regiao_administrativa}, DF` : usuario?.cidade,
+                  territorio.cep ? `CEP ${territorio.cep}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
               </Txt>
             </View>
             <Txt v="label-sm" className="text-tertiary-fixed">
@@ -115,7 +123,7 @@ export default function Inicio() {
         style={shadow.md}>
         <View className="flex-1 flex-row items-center gap-3">
           <LinearGradient
-            colors={[colors.primary, colors['primary-container']]}
+            colors={gradients.brandCard}
             start={{ x: 0, y: 1 }}
             end={{ x: 1, y: 0 }}
             className="h-11 w-11 items-center justify-center rounded-xl">
@@ -141,7 +149,7 @@ export default function Inicio() {
       {/* Receita perto de vencer (só aparece se houver) */}
       {vencendo[0] && (
         <LinearGradient
-          colors={[colors['tertiary-fixed'], 'rgba(255, 183, 125, 0.9)']}
+          colors={gradients.warmCard}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
           className="overflow-hidden rounded-xl p-4"

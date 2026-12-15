@@ -49,6 +49,8 @@ class PharmacyLocationDTO(BaseModel):
 
 
 PharmacyNetwork = Literal["sus_df", "pfpb", "todas"]
+SusPharmacyCategory = Literal["todos", "ubs", "alto_custo"]
+NearbyScopeApplied = Literal["perimetro", "ra", "df"]
 
 
 class NearbyPharmaciesResponseDTO(BaseModel):
@@ -58,6 +60,9 @@ class NearbyPharmaciesResponseDTO(BaseModel):
     total: int
     update_schedule: str | None = None
     rede: PharmacyNetwork = "sus_df"
+    tipo_sus: SusPharmacyCategory = "todos"
+    escopo_aplicado: NearbyScopeApplied = "df"
+    raio_km_aplicado: float | None = None
     offset: int = 0
     limite: int = 8
     has_more: bool = False

@@ -32,6 +32,7 @@ import {
 } from '@/services/api';
 import { cofre, sessao } from '@/services/sessao';
 import { mesclarPreferenciasCadastro, type PreferenciasUsuario } from '@/state/dados';
+import { type CriterioTerritorial, extrairContextoTerritorial, formatarCep } from '@/utils/territorio';
 
 export type ConsentimentoLocal = {
   versaoTermo: string;
@@ -49,6 +50,13 @@ export type Usuario = {
   celular: string;
   email: string;
   cns: string;
+  cep: string;
+  regiaoAdministrativa: string;
+  ubsReferencia: string;
+  ubsCnes: string;
+  ubsEndereco: string;
+  subarea: string;
+  criterioTerritorial: CriterioTerritorial;
   ubs: string;
   cidade: string;
   consentimento?: ConsentimentoLocal;
@@ -73,6 +81,11 @@ const nomeCurto = (completo: string) => completo.trim().split(/\s+/).slice(0, 2)
 /** Perfil só com o que se sabe: nada de dado de exemplo no lugar do que falta. */
 export function montarPerfil(dados: Partial<Usuario> & { cpf: string }): Usuario {
   const nomeCompleto = dados.nomeCompleto?.trim() ?? '';
+  const ubs = (dados.ubsReferencia ?? dados.ubs ?? '').trim();
+  const territorio = extrairContextoTerritorial({ ...dados, ubs, ubsReferencia: ubs });
+  const cidade =
+    dados.cidade ??
+    (territorio.regiao_administrativa ? `${territorio.regiao_administrativa}, DF` : 'Brasília, DF');
   return {
     nomeCompleto,
     nome: nomeCurto(nomeCompleto),
@@ -81,8 +94,15 @@ export function montarPerfil(dados: Partial<Usuario> & { cpf: string }): Usuario
     celular: dados.celular ?? '',
     email: dados.email ?? '',
     cns: dados.cns ?? '',
-    ubs: dados.ubs ?? '',
-    cidade: dados.cidade ?? 'Brasília, DF',
+    cep: formatarCep(dados.cep ?? ''),
+    regiaoAdministrativa: territorio.regiao_administrativa,
+    ubsReferencia: territorio.ubs_referencia,
+    ubsCnes: territorio.ubs_cnes,
+    ubsEndereco: (dados.ubsEndereco ?? '').trim(),
+    subarea: (dados.subarea ?? '').trim(),
+    criterioTerritorial: territorio.criterio_territorial,
+    ubs,
+    cidade,
     ...(dados.consentimento ? { consentimento: dados.consentimento } : {}),
   };
 }
@@ -301,6 +321,39 @@ export function useAutenticacao() {
     return { ok: true };
   }, [biometriaDisponivel, encerrarLocal, renovar, sessaoSalva]);
 
+  const atualizarTerritorio = useCallback(
+    async (dadosTerritorio: {
+      cep: string;
+      regiaoAdministrativa: string;
+      ubsReferencia: string;
+      ubsCnes?: string;
+      ubsEndereco?: string;
+      subarea?: string;
+      criterioTerritorial?: CriterioTerritorial;
+    }): Promise<Resultado> => {
+      if (!usuario) return { ok: false, erro: 'Entre na conta para atualizar sua região.' };
+      const atualizado = montarPerfil({
+        ...usuario,
+        cep: dadosTerritorio.cep,
+        regiaoAdministrativa: dadosTerritorio.regiaoAdministrativa,
+        ubsReferencia: dadosTerritorio.ubsReferencia,
+        ubs: dadosTerritorio.ubsReferencia,
+        ubsCnes: dadosTerritorio.ubsCnes ?? '',
+        ubsEndereco: dadosTerritorio.ubsEndereco ?? '',
+        subarea: dadosTerritorio.subarea ?? '',
+        criterioTerritorial: dadosTerritorio.criterioTerritorial ?? '',
+        cidade: dadosTerritorio.regiaoAdministrativa
+          ? `${dadosTerritorio.regiaoAdministrativa}, DF`
+          : 'Brasília, DF',
+      });
+      await sessao.salvarPerfil(atualizado);
+      await cofre.salvar(atualizado.cpf, atualizado, 'perfil');
+      setUsuario(atualizado);
+      return { ok: true };
+    },
+    [usuario]
+  );
+
   const sair = useCallback(async () => {
     const refresh = await sessao.lerRefresh();
     if (refresh) {
@@ -319,6 +372,7 @@ export function useAutenticacao() {
     cadastrar,
     desbloquearComBiometria,
     atualizarConsentimentoConta,
+    atualizarTerritorio,
     sair,
   };
 }

@@ -3,6 +3,7 @@ import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
 
 import { Icon } from './icon';
 import { Txt } from './txt';
+import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
 
 type Props = TextInputProps & {
@@ -26,7 +27,7 @@ export function TextField({ label, icon, hint, error, password, ...input }: Prop
       </Txt>
       <View
         className={`h-14 flex-row items-center gap-2.5 rounded-xl border-2 bg-surface-container-lowest px-3.5 ${border}`}
-        style={{ boxShadow: '0 1px 3px rgba(0, 37, 77, 0.06)' }}>
+        style={shadow.sm}>
         {icon && <Icon name={icon} size={20} color={focused ? 'primary' : 'on-surface-variant'} />}
         <TextInput
           placeholderTextColor={colors.outline}
@@ -106,4 +107,11 @@ export function maskCns(v: string) {
     .replace(/(\d{3})(\d)/, '$1 $2')
     .replace(/(\d{4})(\d)/, '$1 $2')
     .replace(/(\d{4})(\d)/, '$1 $2');
+}
+
+export function maskCep(v: string) {
+  return v
+    .replace(/\D/g, '')
+    .slice(0, 8)
+    .replace(/(\d{5})(\d)/, '$1-$2');
 }

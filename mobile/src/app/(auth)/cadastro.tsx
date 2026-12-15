@@ -1,24 +1,25 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/ui/icon';
 import { Button, Card } from '@/components/ui/primitives';
+import { CepUbsPicker } from '@/components/territorio/cep-ubs-selector';
 import { maskCns, maskCpf, maskDate, maskPhone, TextField } from '@/components/ui/text-field';
 import { Txt } from '@/components/ui/txt';
 import { RESUMO_PRIVACIDADE_CADASTRO, VERSAO_TERMO_LGPD } from '@/legal/termoLgpd';
 import { useApp } from '@/state/app-state';
 import { cpfValido } from '@/utils/cpf';
+import { shadow } from '@/theme/shadows';
 import { colors } from '@/theme/tokens';
+import { cepPertenceAoDf, cepValido, type CriterioTerritorial, limparCep } from '@/utils/territorio';
 
 const PASSOS = [
   { titulo: 'Seus dados', descricao: 'Vamos começar pelo básico. Use os dados do seu documento.' },
-  { titulo: 'Sua saúde', descricao: 'Conecte seu Cartão SUS e a sua unidade de saúde.' },
+  { titulo: 'Sua saúde', descricao: 'Conecte seu Cartão SUS, CEP e a sua unidade de saúde.' },
   { titulo: 'Segurança', descricao: 'Crie uma senha e escolha como quer ser avisado.' },
 ];
-
-const UBS = ['UBS 1 - Asa Sul', 'UBS 2 - Asa Norte', 'UBS 1 - Cruzeiro', 'UBS 3 - Lago Sul'];
 
 function PreferenceRow({
   icon,
@@ -62,6 +63,7 @@ export default function Cadastro() {
   const { cadastrar } = useApp();
   const [passo, setPasso] = useState(0);
   const [carregando, setCarregando] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [form, setForm] = useState({
     nomeCompleto: '',
     cpf: '',
@@ -69,7 +71,13 @@ export default function Cadastro() {
     celular: '',
     cns: '',
     email: '',
-    ubs: UBS[0],
+    cep: '',
+    regiaoAdministrativa: '',
+    subarea: '',
+    ubs: '',
+    ubsCnes: '',
+    ubsEndereco: '',
+    criterioTerritorial: '' as CriterioTerritorial,
     senha: '',
     confirmar: '',
   });
@@ -90,6 +98,15 @@ export default function Cadastro() {
     if (passo === 1) {
       const cns = form.cns.replace(/\D/g, '');
       if (cns.length > 0 && cns.length !== 15) e.cns = 'O Cartão SUS tem 15 números.';
+      const cepDigitos = limparCep(form.cep);
+      if (!cepValido(cepDigitos)) {
+        e.cep = 'Informe seu CEP completo (8 dígitos).';
+      } else if (!cepPertenceAoDf(cepDigitos)) {
+        e.cep = 'Informe um CEP válido do Distrito Federal.';
+      }
+      if (!form.ubs.trim()) {
+        e.ubs = 'Selecione ou informe sua unidade de saúde (UBS).';
+      }
     }
     if (passo === 2) {
       if (form.senha.length < 8) e.senha = 'Use pelo menos 8 caracteres.';
@@ -104,6 +121,7 @@ export default function Cadastro() {
     if (carregando || !validar()) return;
     if (passo < 2) {
       setPasso(passo + 1);
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     setCarregando(true);
@@ -114,7 +132,15 @@ export default function Cadastro() {
         nascimento: form.nascimento,
         celular: form.celular,
         email: form.email,
+        cep: form.cep,
+        regiaoAdministrativa: form.regiaoAdministrativa,
+        ubsReferencia: form.ubs,
+        ubsCnes: form.ubsCnes,
+        ubsEndereco: form.ubsEndereco,
+        subarea: form.subarea,
+        criterioTerritorial: form.criterioTerritorial,
         ubs: form.ubs,
+        cidade: form.regiaoAdministrativa ? `${form.regiaoAdministrativa}, DF` : 'Brasília, DF',
         ...(form.cns ? { cns: form.cns } : {}),
         consentimento: {
           versaoTermo: VERSAO_TERMO_LGPD,
@@ -141,14 +167,16 @@ export default function Cadastro() {
   }
 
   function voltar() {
-    if (passo > 0) setPasso(passo - 1);
-    else router.back();
+    if (passo > 0) {
+      setPasso(passo - 1);
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    } else router.back();
   }
 
   return (
     <KeyboardAvoidingView className="flex-1 bg-canvas" behavior="padding">
       {/* Cabeçalho com progresso */}
-      <View className="gap-4 bg-surface-container-lowest px-4 pb-4" style={{ paddingTop: insets.top + 12, boxShadow: '0 4px 24px rgba(0, 37, 77, 0.06)' }}>
+      <View className="gap-4 bg-surface-container-lowest px-4 pb-4" style={[{ paddingTop: insets.top + 12 }, shadow.header]}>
         <View className="flex-row items-center gap-3">
           <Pressable
             accessibilityRole="button"
@@ -177,6 +205,7 @@ export default function Cadastro() {
       </View>
 
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-4 px-4 pt-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
@@ -247,34 +276,69 @@ export default function Cadastro() {
               value={form.email}
               onChangeText={set('email')}
             />
-            <View className="gap-2">
-              <Txt v="label-md" upper className="text-on-surface-variant">
-                Sua unidade de saúde (UBS)
+            <CepUbsPicker
+              cep={form.cep}
+              onChangeCep={(cepFormatado) => {
+                setErros((x) => ({ ...x, cep: '', ubs: '' }));
+                setForm((f) => {
+                  if (limparCep(cepFormatado) === limparCep(f.cep)) {
+                    return { ...f, cep: cepFormatado };
+                  }
+                  return {
+                    ...f,
+                    cep: cepFormatado,
+                    regiaoAdministrativa: '',
+                    subarea: '',
+                    ubs: '',
+                    ubsCnes: '',
+                    ubsEndereco: '',
+                    criterioTerritorial: '',
+                  };
+                });
+              }}
+              selectedCnes={form.ubsCnes}
+              selectedUbsName={form.ubs}
+              onSelect={(sel) => {
+                setErros((x) => ({ ...x, cep: '', ubs: '' }));
+                setForm((f) => ({
+                  ...f,
+                  cep: sel.cep || f.cep,
+                  regiaoAdministrativa: sel.regiaoAdministrativa,
+                  subarea: sel.subarea,
+                  ubs: sel.ubsReferencia,
+                  ubsCnes: sel.ubsCnes,
+                  ubsEndereco: sel.ubsEndereco,
+                  criterioTerritorial: sel.criterioTerritorial,
+                }));
+              }}
+              manualRa={form.regiaoAdministrativa}
+              manualUbs={form.ubs}
+              onChangeManualRa={(ra) => {
+                setErros((x) => ({ ...x, ubs: '' }));
+                setForm((f) => ({
+                  ...f,
+                  regiaoAdministrativa: ra,
+                  criterioTerritorial: 'manual',
+                }));
+              }}
+              onChangeManualUbs={(ubs) => {
+                setErros((x) => ({ ...x, ubs: '' }));
+                setForm((f) => ({
+                  ...f,
+                  ubs,
+                  ubsCnes: '',
+                  ubsEndereco: '',
+                  subarea: '',
+                  criterioTerritorial: 'manual',
+                }));
+              }}
+              error={erros.cep}
+            />
+            {!!erros.ubs && (
+              <Txt v="label-sm" className="text-error">
+                {erros.ubs}
               </Txt>
-              {UBS.map((u) => {
-                const ativo = form.ubs === u;
-                return (
-                  <Pressable
-                    key={u}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: ativo }}
-                    onPress={() => set('ubs')(u)}
-                    className={`flex-row items-center gap-3 rounded-xl border-2 p-3.5 ${
-                      ativo ? 'border-primary bg-primary-fixed/40' : 'border-transparent bg-surface-container-lowest'
-                    }`}>
-                    <Icon name="local_hospital" size={20} color={ativo ? 'primary' : 'on-surface-variant'} />
-                    <Txt v="label-lg" className={`flex-1 ${ativo ? 'text-primary' : 'text-on-surface'}`}>
-                      {u}
-                    </Txt>
-                    <Icon
-                      name={ativo ? 'radio_button_checked' : 'radio_button_unchecked'}
-                      size={20}
-                      color={ativo ? 'primary' : 'outline'}
-                    />
-                  </Pressable>
-                );
-              })}
-            </View>
+            )}
           </>
         )}
 

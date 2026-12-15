@@ -10,14 +10,14 @@ import { Txt } from '@/components/ui/txt';
 import { useApp } from '@/state/app-state';
 import { porHorario, type Remedio } from '@/state/dados';
 import { accentBorder, shadow } from '@/theme/shadows';
-import { colors } from '@/theme/tokens';
+import { gradients } from '@/theme/gradients';
 
 type Filtro = 'all' | 'priority' | 'continuous';
 
 function Ribbon() {
   return (
     <LinearGradient
-      colors={[colors.tertiary, colors['tertiary-fixed-dim'], colors.tertiary]}
+      colors={gradients.warmHero}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
       className="absolute inset-x-0 top-0 h-1"
@@ -150,7 +150,7 @@ export default function Remedios() {
         iconColor="tertiary-fixed"
         variant="container"
         size="lg"
-        style={{ boxShadow: '0 10px 25px rgba(0, 37, 77, 0.18)' }}
+        style={shadow.floatingAction}
         onPress={() => router.push('/novo-remedio')}
       />
 

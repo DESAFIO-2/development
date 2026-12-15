@@ -58,7 +58,7 @@ function TelaPulseira({ tomado, nome, detalhe, horario }: { tomado: boolean; nom
             {tomado ? (
               <View className="items-center gap-1.5">
                 <View className="h-12 w-12 items-center justify-center rounded-full bg-secondary">
-                  <Icon name="check" size={30} color="#ffffff" />
+                  <Icon name="check" size={30} color="on-primary" />
                 </View>
                 <Txt v="label-md" className="text-center text-white">
                   Dose registrada

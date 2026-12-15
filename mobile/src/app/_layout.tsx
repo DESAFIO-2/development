@@ -20,6 +20,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
 import { AppStateProvider, useApp } from '@/state/app-state';
+import { colors } from '@/theme/tokens';
 import { ACAO_ADIAR, ACAO_TOMEI, configurarAlarmes } from '@/utils/alarms';
 
 SplashScreen.preventAutoHideAsync();
@@ -42,7 +43,7 @@ function RootNavigator() {
   }, [registrarDose, adiarDose]);
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#f8fafc' } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }}>
       <Stack.Protected guard={!logado}>
         <Stack.Screen name="(auth)" />
       </Stack.Protected>
