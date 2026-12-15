@@ -1066,6 +1066,7 @@ def _sanitizar_valor_qllm(valor: Any, *, textos_catalogo: Sequence[str] = ()) ->
 
 
 _BLOCOS_COM_ITEM = frozenset({"COBERTURA_NORMATIVA", "ESTOQUE_TEMPORAL"})
+_CAMPOS_PFPB_FORA_DA_QLLM = ("latitude", "longitude", "google_maps_url")
 
 
 def _sem_ids_de_fonte(valor: Any) -> Any:
@@ -1091,6 +1092,12 @@ def _projetar_bloco_para_qllm(bloco: GuidanceBlockDTO) -> dict[str, Any]:
     # canonical_item (ex.: "Gama"), derrubando a síntese no Estágio 4.
     if bloco.block_type not in _BLOCOS_COM_ITEM:
         projecao["canonical_key"] = None
+    # Coordenadas e link do mapa servem ao card e à API, não ao texto: a Q-LLM não os cita e
+    # cada farmácia somaria dezenas de tokens ao prompt (limite por minuto do Groq).
+    if isinstance(bloco.payload, RedeCredenciadaPfpbPayload):
+        for est in projecao.get("payload", {}).get("estabelecimentos", []):
+            for campo in _CAMPOS_PFPB_FORA_DA_QLLM:
+                est.pop(campo, None)
     return projecao
 
 

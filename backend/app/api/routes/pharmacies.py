@@ -150,12 +150,11 @@ async def nearby_pharmacies(
                 normalizar_texto_pt(it.name),
             ),
         )
-        total_combinado = len(combinados)
     else:
         combinados = sus_items + pfpb
-        total_combinado = (len(sus_items) if has_gps and raio_km is not None else sus.total) + len(
-            pfpb
-        )
+    # Sem raio, `sus.items` vem cortado na janela da página: o total da rede SUS é `sus.total`,
+    # senão o total mudaria a cada página. Com raio, a janela já cobre todas as unidades.
+    total_combinado = (len(sus_items) if has_gps and raio_km is not None else sus.total) + len(pfpb)
 
     return _paginar(
         combinados,
