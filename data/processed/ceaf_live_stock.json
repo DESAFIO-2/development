@@ -2,40 +2,41 @@
   "source_url": "https://info.saude.df.gov.br/saude-do-cidadao/painel-infosaude-farmacias-de-alto-custo/estoque-de-medicamentos/",
   "powerbi_api_endpoint": "https://wabi-brazil-south-api.analysis.windows.net/public/reports/querydata?synchronous=true",
   "resource_key": "a665320c-1f2b-43cd-8380-6d39f535daf9",
-  "panel_updated_at_utc": "2026-12-04T09:01:40+00:00",
-  "synced_at_utc": "2026-12-04T09:35:04.281858+00:00",
+  "panel_updated_at_utc": "2026-12-18T20:01:01+00:00",
+  "synced_at_utc": "2026-12-18T21:48:22.921050+00:00",
   "update_schedule": "Diária (00:00 BRT e atualização intradiária ~13:45-14:37 BRT)",
   "total_records": 857,
   "distinct_medications": 294,
   "stock_by_status": {
-    "COM ESTOQUE": 593,
-    "SEM DEMANDA": 96,
-    "SEM ESTOQUE": 72,
-    "PROGRAMADO - SEM ESTOQUE": 4,
-    "PROGRAMADO - COM ESTOQUE": 84,
+    "COM ESTOQUE": 581,
+    "SEM DEMANDA": 92,
+    "SEM ESTOQUE": 89,
+    "PROGRAMADO - COM ESTOQUE": 83,
     "RECÉM PADRONIZADO": 7,
+    "PROGRAMADO - SEM ESTOQUE": 4,
     "INDISPONÍVEL": 1
   },
   "stock_by_unit": {
     "Asa Sul": {
       "COM ESTOQUE": 200,
-      "SEM ESTOQUE": 30,
-      "SEM DEMANDA": 27,
-      "PROGRAMADO - SEM ESTOQUE": 4,
-      "PROGRAMADO - COM ESTOQUE": 28,
-      "RECÉM PADRONIZADO": 2
+      "SEM ESTOQUE": 33,
+      "SEM DEMANDA": 24,
+      "PROGRAMADO - COM ESTOQUE": 30,
+      "RECÉM PADRONIZADO": 2,
+      "PROGRAMADO - SEM ESTOQUE": 2
     },
     "Ceilândia": {
-      "COM ESTOQUE": 197,
-      "SEM ESTOQUE": 23,
+      "COM ESTOQUE": 190,
+      "SEM ESTOQUE": 31,
       "SEM DEMANDA": 32,
-      "PROGRAMADO - COM ESTOQUE": 30,
-      "RECÉM PADRONIZADO": 2
+      "PROGRAMADO - COM ESTOQUE": 27,
+      "RECÉM PADRONIZADO": 2,
+      "PROGRAMADO - SEM ESTOQUE": 2
     },
     "Gama": {
-      "COM ESTOQUE": 196,
-      "SEM DEMANDA": 37,
-      "SEM ESTOQUE": 19,
+      "COM ESTOQUE": 191,
+      "SEM DEMANDA": 36,
+      "SEM ESTOQUE": 25,
       "PROGRAMADO - COM ESTOQUE": 26,
       "RECÉM PADRONIZADO": 3,
       "INDISPONÍVEL": 1
@@ -298,7 +299,7 @@
       "cod_produto": "13802",
       "desc_produto": "MESALAZINA 500 MG COMP GRUPO 2",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -316,7 +317,7 @@
       "cod_produto": "13803",
       "desc_produto": "AMANTADINA 100 MG COMP GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -325,7 +326,7 @@
       "cod_produto": "13803",
       "desc_produto": "AMANTADINA 100 MG COMP GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -334,7 +335,7 @@
       "cod_produto": "13803",
       "desc_produto": "AMANTADINA 100 MG COMP GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1387,7 +1388,7 @@
       "cod_produto": "30990",
       "desc_produto": "DEFERIPRONA 500 MG COMP GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1423,7 +1424,7 @@
       "cod_produto": "31982",
       "desc_produto": "AMBRISENTANA 5 MG COMP REV GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1450,7 +1451,7 @@
       "cod_produto": "32161",
       "desc_produto": "AMBRISENTANA 10 MG COMP REV GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1495,7 +1496,7 @@
       "cod_produto": "34677",
       "desc_produto": "PIRFENIDONA CÁPSULA 267MG",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1558,7 +1559,7 @@
       "cod_produto": "35337",
       "desc_produto": "DICLORIDRATO DE SAPROPTERINA 100 MG COMP GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1567,7 +1568,7 @@
       "cod_produto": "35337",
       "desc_produto": "DICLORIDRATO DE SAPROPTERINA 100 MG COMP GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1963,7 +1964,7 @@
       "cod_produto": "38399",
       "desc_produto": "SELEXIPAGUE 200 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -1981,7 +1982,7 @@
       "cod_produto": "38401",
       "desc_produto": "SELEXIPAGUE 800 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2053,15 +2054,6 @@
       "cod_produto": "38598",
       "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "38598",
-      "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
-      "unidade": "Ceilândia",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
@@ -2070,8 +2062,17 @@
     {
       "cod_produto": "38598",
       "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
-      "unidade": "Gama",
+      "unidade": "Ceilândia",
       "disp_estoque": "SEM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "38598",
+      "desc_produto": "FORMOTEROL 12 MCG CAP INAL GRUPO 2",
+      "unidade": "Gama",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2143,7 +2144,7 @@
       "cod_produto": "38856",
       "desc_produto": "NINTEDANIBE (ESILATO) CÁPSULA MOLE 150 MG",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2152,7 +2153,7 @@
       "cod_produto": "38856",
       "desc_produto": "NINTEDANIBE (ESILATO) CÁPSULA MOLE 150 MG",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2161,7 +2162,7 @@
       "cod_produto": "38856",
       "desc_produto": "NINTEDANIBE (ESILATO) CÁPSULA MOLE 150 MG",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2206,7 +2207,7 @@
       "cod_produto": "38951",
       "desc_produto": "PRODUTO DE CANNABIS (CANABIDIOL 50MG/ML) SOLUÇÃO ORAL COM SERINGA DOSADORA OU SOLUÇÃO GOTAS FRASCO 30 ML ELENCO ESTADUAL",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2242,7 +2243,7 @@
       "cod_produto": "39002",
       "desc_produto": "SELEXIPAGUE 1000MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2260,7 +2261,7 @@
       "cod_produto": "39004",
       "desc_produto": "SELEXIPAGUE 1400 MCG COMPRIMIDO GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2287,7 +2288,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2296,7 +2297,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2305,7 +2306,7 @@
       "cod_produto": "39026",
       "desc_produto": "MEPOLIZUMABE SOLUÇÃO INJETÁVEL 100 MG/ML CANETA APLICADORA OU SERINGA PREENCHIDA GRUPO 1.B",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2584,7 +2585,7 @@
       "cod_produto": "4822",
       "desc_produto": "GABAPENTINA 400 MG CAP GRUPO 2",
       "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Psicotrópicos",
       "ultima_atualizacao": ""
@@ -2602,7 +2603,7 @@
       "cod_produto": "4822",
       "desc_produto": "GABAPENTINA 400 MG CAP GRUPO 2",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Psicotrópicos",
       "ultima_atualizacao": ""
@@ -2673,6 +2674,87 @@
     {
       "cod_produto": "5292",
       "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5292",
+      "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
+      "unidade": "Gama",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5312",
+      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
+      "unidade": "Asa Sul",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5312",
+      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5312",
+      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
+      "unidade": "Gama",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5528",
+      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
+      "unidade": "Asa Sul",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5528",
+      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5528",
+      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
+      "unidade": "Gama",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Psicotrópicos",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5561",
+      "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
+      "unidade": "Asa Sul",
+      "disp_estoque": "SEM ESTOQUE",
+      "origem_abastecimento": "SES-DF",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "5561",
+      "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
       "unidade": "Ceilândia",
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
@@ -2680,91 +2762,10 @@
       "ultima_atualizacao": ""
     },
     {
-      "cod_produto": "5292",
-      "desc_produto": "RITUXIMABE 10 MG/ML SOLUÇÃO INJETÁVEL 50 ML ELENCO ESTADUAL",
-      "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5312",
-      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
-      "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5312",
-      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
-      "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5312",
-      "desc_produto": "GABAPENTINA 300 MG CAP GRUPO 2",
-      "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5528",
-      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
-      "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5528",
-      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
-      "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5528",
-      "desc_produto": "TOPIRAMATO 50 MG COMP GRUPO 2",
-      "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Psicotrópicos",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5561",
-      "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
-      "unidade": "Asa Sul",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "5561",
-      "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
-      "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
-      "origem_abastecimento": "SES-DF",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
       "cod_produto": "5561",
       "desc_produto": "TACROLIMO 1 MG CÁPSULA ELENCO ESTADUAL",
       "unidade": "Gama",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -2890,7 +2891,7 @@
       "cod_produto": "609",
       "desc_produto": "CALCITONINA 200 UI POR DOSE SPRAY NAS (FR) GRUPO 2",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -3322,7 +3323,7 @@
       "cod_produto": "8763",
       "desc_produto": "CLOBAZAM 10 MG COMP GRUPO 2",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Psicotrópicos",
       "ultima_atualizacao": ""
@@ -3376,7 +3377,7 @@
       "cod_produto": "8784",
       "desc_produto": "OLANZAPINA 10 MG COMPRIMIDO ELENCO ESTADUAL",
       "unidade": "Ceilândia",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Psicotrópicos",
       "ultima_atualizacao": ""
@@ -3484,7 +3485,7 @@
       "cod_produto": "90041",
       "desc_produto": "MORFINA 100 MG CAP LIBERAÇÃO CONTROLADA GRUPO 2",
       "unidade": "Ceilândia",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -3880,7 +3881,7 @@
       "cod_produto": "90963",
       "desc_produto": "CICLOSPORINA 50 MG CAP GRUPO 2",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -3889,7 +3890,7 @@
       "cod_produto": "90963",
       "desc_produto": "CICLOSPORINA 50 MG CAP GRUPO 2",
       "unidade": "Ceilândia",
-      "disp_estoque": "SEM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "SES-DF",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -4483,7 +4484,7 @@
       "cod_produto": "MS18078",
       "desc_produto": "SILDENAFILA 50 MG COMP GRUPO 1.A",
       "unidade": "Ceilândia",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -4582,15 +4583,6 @@
       "cod_produto": "MS20187",
       "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM ESTOQUE",
-      "origem_abastecimento": "Ministério da Saúde",
-      "psicotropico": "Outros",
-      "ultima_atualizacao": ""
-    },
-    {
-      "cod_produto": "MS20187",
-      "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
-      "unidade": "Ceilândia",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
@@ -4599,6 +4591,15 @@
     {
       "cod_produto": "MS20187",
       "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
+      "unidade": "Ceilândia",
+      "disp_estoque": "COM ESTOQUE",
+      "origem_abastecimento": "Ministério da Saúde",
+      "psicotropico": "Outros",
+      "ultima_atualizacao": ""
+    },
+    {
+      "cod_produto": "MS20187",
+      "desc_produto": "MICOFENOLATO DE SÓDIO 180 MG COMP GRUPO 1.A",
       "unidade": "Gama",
       "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
@@ -5023,7 +5024,7 @@
       "cod_produto": "MS22604",
       "desc_produto": "ALFATALIGLICERASE 200 UI PÓ LIOF INJ (FR-AMP) GRUPO 1.A",
       "unidade": "Ceilândia",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "SEM DEMANDA",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -5311,7 +5312,7 @@
       "cod_produto": "MS27582",
       "desc_produto": "USTEQUINUMABE 45/0,5 MG/ML SOL INJ (SER PREENC) 0,5 ML GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6043,7 +6044,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "2026-12-04 00:00:00-03"
+      "ultima_atualizacao": "2026-12-18 00:00:00-03"
     },
     {
       "cod_produto": "MS35706",
@@ -6052,7 +6053,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "2026-12-04 00:00:00-03"
+      "ultima_atualizacao": "2026-12-18 00:00:00-03"
     },
     {
       "cod_produto": "MS35706",
@@ -6061,7 +6062,7 @@
       "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
-      "ultima_atualizacao": "04/12/2026 06:01:40"
+      "ultima_atualizacao": "18/12/2026 17:01:01"
     },
     {
       "cod_produto": "MS36095",
@@ -6229,7 +6230,7 @@
       "cod_produto": "MS37771",
       "desc_produto": "BARICITINIBE 2 MG COMPRIMIDO GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6391,7 +6392,7 @@
       "cod_produto": "MS38249",
       "desc_produto": "RISANQUIZUMABE 150 MG/ML SOLUÇÂO INJETÁVEL (CANETA APLICADORA) 1 ML GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6400,7 +6401,7 @@
       "cod_produto": "MS38249",
       "desc_produto": "RISANQUIZUMABE 150 MG/ML SOLUÇÃO INJETÁVEL C/ SISTEMA DE APLICA GRUPO 1.A",
       "unidade": "Ceilândia",
-      "disp_estoque": "PROGRAMADO - COM ESTOQUE",
+      "disp_estoque": "PROGRAMADO - SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -6895,7 +6896,7 @@
       "cod_produto": "MS5276",
       "desc_produto": "RIVASTIGMINA 1,5 MG CAP GRUPO 1.A",
       "unidade": "Asa Sul",
-      "disp_estoque": "SEM DEMANDA",
+      "disp_estoque": "COM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Outros",
       "ultima_atualizacao": ""
@@ -7399,7 +7400,7 @@
       "cod_produto": "MS708",
       "desc_produto": "ZIPRASIDONA 40 MG CAP GRUPO 1.A",
       "unidade": "Gama",
-      "disp_estoque": "COM ESTOQUE",
+      "disp_estoque": "SEM ESTOQUE",
       "origem_abastecimento": "Ministério da Saúde",
       "psicotropico": "Psicotrópicos",
       "ultima_atualizacao": ""
